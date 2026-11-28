@@ -23,11 +23,27 @@
       : (configurationSet?.[field] || '');
   }
 
+  // Name the built-in workflow is seeded with (database/default_data_seed.go).
+  const BUILTIN_WORKFLOW_SEED_NAME = 'Default Workflow';
+
+  // Names the built-in screens are seeded with (database/default_data_seed.go).
+  const BUILTIN_SCREEN_SEED_NAMES = {
+    default: 'Default Screen',
+    default_create: 'Default Create Screen',
+  };
+
   function getSystemReferenceName(value, builtinKey, type) {
     if (!value) return t('settings.configSets.noneAssigned');
     if (!builtinKey) return value;
-    if (type === 'workflow') return t('workflows.defaults.default.name');
+    // A renamed built-in workflow keeps its new name; only the seeded default
+    // name is swapped for the locale's label.
+    if (type === 'workflow') {
+      return value === BUILTIN_WORKFLOW_SEED_NAME ? t('workflows.defaults.default.name') : value;
+    }
     if (type === 'screen') {
+      // A renamed built-in screen keeps its new name; only the seeded default
+      // name is swapped for the locale's label.
+      if (value !== BUILTIN_SCREEN_SEED_NAMES[builtinKey]) return value;
       const key = `screensPage.defaults.${builtinKey}.name`;
       const translated = t(key);
       return translated !== key ? translated : value;

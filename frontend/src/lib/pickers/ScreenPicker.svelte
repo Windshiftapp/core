@@ -21,9 +21,12 @@
     return Boolean(screen?.builtin_key);
   }
 
-  // Built-in screens resolve their display name/description from the locale by
-  // builtin key; fall back to the stored value when no translation exists.
+  // Prefer the server-resolved display value: it covers built-in names in the
+  // request locale and an admin's rename (display-name override). Otherwise
+  // built-in screens resolve from the locale by builtin key, then the stored value.
   function getScreenDisplayValue(screen, field) {
+    const serverValue = screen?.[`display_${field}`];
+    if (serverValue) return serverValue;
     if (isDefaultSystemScreen(screen)) {
       const key = `screensPage.defaults.${screen.builtin_key}.${field}`;
       const translated = t(key);

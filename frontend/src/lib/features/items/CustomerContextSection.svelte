@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   // Customer context for external requests (WI-1139): requester, organisation,
   // and the organisation's other requests plus linked assets. It reuses the
   // existing requester/organisation/linked-asset endpoints and only loads when
@@ -142,7 +143,7 @@
                     <div class="flex items-center justify-between gap-2">
                       <ItemKey item={ticket} clickable={false} />
                       {#if ticket.status_name}
-                        <Lozenge color="gray">{ticket.status_name}</Lozenge>
+                        <Lozenge color="gray">{objectDisplayName({ name: ticket.status_name }, 'status')}</Lozenge>
                       {/if}
                     </div>
                     <div class="mt-1 text-sm truncate" style="color: var(--ds-text);">

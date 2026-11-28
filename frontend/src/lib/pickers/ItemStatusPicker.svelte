@@ -33,7 +33,7 @@
   let editorOptions = $derived(collectionEditorOptions.get(workspaceId));
   let selectedStatus = $derived(
     [...editorOptions.statuses, ...statuses].find((s) => s.id === statusId) ||
-      (statusName ? { name: statusName, builtin_key: statusBuiltinKey, category_id: null } : null)
+      (statusName ? { id: statusId, name: statusName, builtin_key: statusBuiltinKey, category_id: null } : null)
   );
   let color = $derived(
     statusCategories.find((sc) => sc.id === selectedStatus?.category_id)?.color ||

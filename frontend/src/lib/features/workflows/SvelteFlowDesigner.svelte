@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import { untrack } from 'svelte';
   import {
     SvelteFlow,
@@ -687,7 +688,7 @@
               style="background-color: {status.category_color};"
             ></div>
             <div class="flex-1">
-              <div class="font-medium text-sm status-title">{status.name}</div>
+              <div class="font-medium text-sm status-title">{objectDisplayName(status, 'status')}</div>
               <div class="text-xs status-subtitle">{status.category_name}</div>
             </div>
           </div>

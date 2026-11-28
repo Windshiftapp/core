@@ -176,7 +176,9 @@ class ScreenEditorStore extends DragStateStore {
     this.showCreateForm = true;
   }
 
-  async saveScreen() {
+  // `close: false` keeps the form (and editingScreen) open so the caller can
+  // save related data, such as display-name overrides, before closing it.
+  async saveScreen({ close = true } = {}) {
     try {
       if (this.editingScreen) {
         await screens.update(this.editingScreen.id, this.formData);
@@ -184,7 +186,7 @@ class ScreenEditorStore extends DragStateStore {
         await screens.create(this.formData);
       }
       await this.loadScreens();
-      this.cancelForm();
+      if (close) this.cancelForm();
     } catch (err) {
       console.error('Failed to save screen:', err);
       throw err;

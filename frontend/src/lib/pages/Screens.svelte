@@ -23,6 +23,7 @@
   import { toHotkeyString } from '../utils/keyboardShortcuts.js';
   import { useDebouncedAction } from '../composables/useDebouncedAction.svelte.js';
   import LocalizedObjectFields from '../settings/LocalizedObjectFields.svelte';
+  import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
   import { objectDisplayValue } from '../utils/systemLabels.js';
   import ScreenFieldLayoutEditor from '../editors/ScreenFieldLayoutEditor.svelte';
 
@@ -100,10 +101,23 @@
         setFormData('name', screenCanonicalName);
         setFormData('description', screenCanonicalDescription);
       }
+      // Save the screen and its display-name overrides while the dialog is still
+      // open, then close it: closing clears editingScreen and unmounts the editor.
+      // Capture this dialog's editor and screen so a slow save never writes to,
+      // or closes, a different dialog opened in the meantime.
       const editor = translationEditor;
-      await screenEditorStore.saveScreen();
-      await editor?.save();
+      const session = screenEditorStore.editingScreen;
+      await screenEditorStore.saveScreen({ close: false });
+      try {
+        if (screenEditorStore.editingScreen !== session) return;
+        await editor?.save();
+      } finally {
+        // Screen labels elsewhere resolve from the cached catalog; refresh it
+        // even if saving the display-name overrides failed.
+        referenceDisplayCache.invalidateCatalog('screens');
+      }
       await screenEditorStore.loadScreens();
+      if (screenEditorStore.editingScreen === session) screenEditorStore.cancelForm();
     } catch (error) {
       errorToast(t('dialogs.alerts.failedToSave', { error: error.message || error }));
     }
@@ -232,15 +246,15 @@
       <div class="px-6 py-4">
         <form onsubmit={(e) => { e.preventDefault(); saveScreen(); }}>
           {#if editingScreen}
-            {#key editingScreen.id}
+            {#key editingScreen?.id}
               <LocalizedObjectFields
                 bind:this={translationEditor}
                 objectType="screen"
-                objectId={editingScreen.id}
+                objectId={editingScreen?.id}
                 bind:canonicalName={screenCanonicalName}
                 bind:canonicalDescription={screenCanonicalDescription}
-                displayName={editingScreen.display_name || editingScreen.name}
-                displayDescription={editingScreen.display_description || editingScreen.description}
+                displayName={editingScreen?.display_name || editingScreen?.name}
+                displayDescription={editingScreen?.display_description || editingScreen?.description}
               />
             {/key}
           {:else}

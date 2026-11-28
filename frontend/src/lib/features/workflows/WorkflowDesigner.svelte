@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import { onMount } from 'svelte';
   import { currentRoute, navigate } from '../../router.js';
   import { statusCategories as statusCategoriesApi, statuses as statusesApi, workflows } from '../../api/workflows.js';
@@ -91,7 +92,7 @@
           />
           <div>
             <h1 class="text-xl font-medium" style="color: var(--ds-text);">
-              {workflow?.name || t('nav.loading')} - {t('workflows.workflowDesigner')}
+              {(workflow && objectDisplayName(workflow, 'workflow')) || t('nav.loading')} - {t('workflows.workflowDesigner')}
             </h1>
             <p class="text-sm mt-1" style="color: var(--ds-text-subtle);">
               {t('workflows.designerHint')}

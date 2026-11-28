@@ -1,10 +1,11 @@
 <script>
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import IconBarrierBlock from '@tabler/icons-svelte-runes/icons/barrier-block';
   import Lozenge from '../components/Lozenge.svelte';
   import { t } from '../stores/i18n.svelte.js';
   import { conditionSets as api } from '../api/conditionSets.js';
   import SetListPage from './SetListPage.svelte';
-  import { transitionFromLabel } from './transitionLabels.js';
+  import { transitionFromLabel, transitionToLabel } from './transitionLabels.js';
 
   const config = {
     api,
@@ -33,7 +34,7 @@
       key: 'workflow_name',
       label: t('conditionSets.workflow'),
       sortable: true,
-      render: (cs) => cs.workflow_name || t('common.none'),
+      render: (cs) => (cs.workflow_name && objectDisplayName({ id: cs.workflow_id, name: cs.workflow_name }, 'workflow')) || t('common.none'),
     },
     { key: 'gated', label: t('conditionSets.transitions'), slot: 'gated' },
   ];
@@ -53,7 +54,7 @@
 {#snippet gatedCell(cs)}
   <div class="flex items-center gap-1.5 flex-wrap">
     {#each cs.gated_transitions || [] as gt (gt.transition_id)}
-      <Lozenge color="blue" text={`${transitionFromLabel(gt)} → ${gt.to_status_name}`} />
+      <Lozenge color="blue" text={`${transitionFromLabel(gt)} → ${transitionToLabel(gt)}`} />
     {:else}
       <span style="color: var(--ds-text-subtle);">{t('common.none')}</span>
     {/each}

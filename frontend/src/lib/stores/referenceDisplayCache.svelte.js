@@ -1,5 +1,8 @@
 import { assets } from '../api/assets.js';
+import { screens as screensApi } from '../api/configuration.js';
 import { getUsers } from '../api/users.js';
+import { statuses as statusesApi, workflows as workflowsApi } from '../api/workflows.js';
+import { surfaceError } from './toasts.svelte.js';
 
 const ASSET_CACHE_TTL_MS = 5 * 60_000;
 const MAX_ASSET_CACHE_ENTRIES = 2000;
@@ -10,12 +13,32 @@ function validAssetID(value) {
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 
+// Load state for one lazily loaded catalog. `revision` changes on invalidate or
+// reset, so a response from an older request is never accepted.
+function catalogState(load) {
+  return { load, loaded: false, promise: null, revision: 0 };
+}
+
 class ReferenceDisplayCache {
   users = $state([]);
   usersLoading = $state(false);
   assets = $state(new Map());
+  // Localized catalogs (display names include admin overrides), loaded lazily
+  // the first time a label needs them.
+  statuses = $state([]);
+  screens = $state([]);
+  workflows = $state([]);
 
   #usersPromise = null;
+  #catalogs = {
+    statuses: catalogState((options) => statusesApi.getAll({}, options)),
+    screens: catalogState((options) => screensApi.getAll({}, options)),
+    workflows: catalogState((options) => workflowsApi.getAll({}, options)),
+  };
+  // Only the authenticated app shell may fetch catalogs: the portal and public
+  // boards share these label helpers but have no app session, and a 401 there
+  // would be treated as an expired login.
+  #catalogsEnabled = false;
   #pendingAssetLoads = [];
   #flushScheduled = false;
   #generation = 0;
@@ -47,6 +70,89 @@ class ReferenceDisplayCache {
       });
     this.#usersPromise = request;
     return this.#usersPromise;
+  }
+
+  /** The localized catalog status with this id, or undefined (safe while rendering). */
+  getStatus(id) {
+    return this.#catalogEntry('statuses', id);
+  }
+
+  /** The localized catalog status with this stored name (names are unique). */
+  getStatusByName(name) {
+    if (!name) return undefined;
+    this.#ensureCatalog('statuses');
+    return this.statuses.find((entry) => entry.name === name);
+  }
+
+  /** The localized catalog screen with this id, or undefined (safe while rendering). */
+  getScreen(id) {
+    return this.#catalogEntry('screens', id);
+  }
+
+  /** The localized catalog workflow with this id, or undefined (safe while rendering). */
+  getWorkflow(id) {
+    return this.#catalogEntry('workflows', id);
+  }
+
+  /** Called by the authenticated shell once a signed-in session exists. */
+  enableCatalogs() {
+    this.#catalogsEnabled = true;
+  }
+
+  /** Drop a catalog so the next lookup reloads it (after an admin edit). */
+  invalidateCatalog(name) {
+    const catalog = this.#catalogs[name];
+    if (!catalog) return;
+    catalog.loaded = false;
+    catalog.promise = null;
+    // In-flight requests started before this point no longer apply.
+    catalog.revision += 1;
+    this[name] = [];
+  }
+
+  #catalogEntry(name, id) {
+    const entryID = validAssetID(id);
+    if (!entryID) return undefined;
+    this.#ensureCatalog(name);
+    return this[name].find((entry) => entry.id === entryID);
+  }
+
+  // A missing catalog is fetched once, outside the current render.
+  #ensureCatalog(name) {
+    const catalog = this.#catalogs[name];
+    if (this.#catalogsEnabled && !catalog.loaded && !catalog.promise) {
+      queueMicrotask(() => this.#loadCatalog(name));
+    }
+  }
+
+  async #loadCatalog(name) {
+    const catalog = this.#catalogs[name];
+    if (!this.#catalogsEnabled || catalog.loaded) return this[name];
+    if (catalog.promise) return catalog.promise;
+
+    const generation = this.#generation;
+    const revision = catalog.revision;
+    const current = () => generation === this.#generation && revision === catalog.revision;
+    const request = Promise.resolve(catalog.load({ signal: this.#controller.signal }))
+      .then((list) => {
+        if (!current()) return [];
+        this[name] = list || [];
+        catalog.loaded = true;
+        return this[name];
+      })
+      .catch((error) => {
+        if (!current()) return [];
+        // Labels fall back to the stored or built-in names. Don't retry on
+        // every render; invalidateCatalog() or reset() allows another attempt.
+        surfaceError(error, { context: `${name} display references`, silent: true });
+        catalog.loaded = true;
+        return this[name];
+      })
+      .finally(() => {
+        if (catalog.promise === request) catalog.promise = null;
+      });
+    catalog.promise = request;
+    return request;
   }
 
   getAsset(id) {
@@ -152,6 +258,16 @@ class ReferenceDisplayCache {
     this.usersLoading = false;
     this.assets = new Map();
     this.#usersPromise = null;
+    this.statuses = [];
+    this.screens = [];
+    this.workflows = [];
+    for (const catalog of Object.values(this.#catalogs)) {
+      catalog.loaded = false;
+      catalog.promise = null;
+      catalog.revision += 1;
+    }
+    // #catalogsEnabled survives resets: scope navigation resets this cache
+    // inside the authenticated shell, and only that shell ever enables it.
     this.#pendingAssetLoads.splice(0).forEach((request) => request.resolve());
     this.#flushScheduled = false;
   }

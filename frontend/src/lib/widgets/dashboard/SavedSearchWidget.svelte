@@ -297,6 +297,7 @@
             href={`/workspaces/${item.workspace_id}/items/${item.id}`}
             statusName={item.status_name}
             statusBuiltinKey={item.status_builtin_key}
+            statusId={item.status_id}
             statusColor={item.status_color}
             priorityName={item.priority_name}
             priorityBuiltinKey={item.priority_builtin_key}

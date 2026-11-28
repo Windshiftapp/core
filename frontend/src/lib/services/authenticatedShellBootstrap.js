@@ -34,6 +34,7 @@ export async function runAuthenticatedShellBootstrap({
   onMeasured = null,
 }) {
   resetAuthenticatedShellState();
+  referenceDisplayCache.enableCatalogs();
   beginPermissionProfileGeneration();
   const startedAt = now();
 
