@@ -244,7 +244,7 @@ func (s *ItemUpdateService) BulkPatchItems(ctx context.Context, req BulkPatchIte
 		if err := s.recordItemHistory(tx, history); err != nil {
 			return nil, fmt.Errorf("record item %d history: %w", original.ID, err)
 		}
-		sqlStatements += len(history)
+		sqlStatements += repository.HistoryInsertStatements(len(history))
 		metadata := mergeItemEventMetadata(req.EventMetadata, itemEventMetadata(req.UserID, "application", nil))
 		if metadata.OccurredAt.IsZero() {
 			metadata.OccurredAt = history[0].ChangedAt
