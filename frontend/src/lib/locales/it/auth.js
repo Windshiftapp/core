@@ -15,6 +15,7 @@ export default {
     usePasskey: 'Usa una passkey per accedere.',
     contactAdmin: 'Contatta l’amministratore per ottenere accesso.',
     passkeyHint: 'Lascia vuoto il nome utente per scegliere una passkey, oppure inseriscilo per una vecchia chiave di sicurezza. Invio senza password usa una passkey.',
+    passkeyNotFound: 'Nessuna passkey su questo dispositivo? Accedi con la tua password.',
     enrollFirstPasskey: 'Configura la tua prima passkey',
     enrollmentPasswordHint: 'Usa la password solo per verificare la tua identità e registrare la prima passkey. La sola password non consente l’accesso.',
     login: 'Accedi',

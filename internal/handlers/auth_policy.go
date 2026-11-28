@@ -75,8 +75,16 @@ type AffectedUsersPage struct {
 type AuthPolicyHandler struct {
 	db              database.Database
 	fallbackEnabled bool // Whether admin fallback is enabled via --enable-fallback flag
+	passkeyEnabled  bool // Whether WebAuthn ceremonies are configured for this installation
 	userService     *services.UserReadService
 	auditor         *logger.Auditor
+}
+
+// SetPasskeyEnabled records whether this installation can run WebAuthn
+// ceremonies at all. Installations whose relying party cannot be derived run
+// without a WebAuthn handler, and the login page must not offer passkeys there.
+func (h *AuthPolicyHandler) SetPasskeyEnabled(enabled bool) {
+	h.passkeyEnabled = enabled
 }
 
 // NewAuthPolicyHandlerWithFallback creates a new authentication policy handler with explicit fallback setting
@@ -521,6 +529,11 @@ type PublicPolicyStatus struct {
 	HidePasswordForm      bool `json:"hide_password_form"` // True if password form should be hidden
 	SSOEnabled            bool `json:"sso_enabled"`        // True if SSO is configured
 	PasskeyRequired       bool `json:"passkey_required"`   // True if passkey authentication is required
+	// PasskeyAvailable reports whether offering passkey sign-in can lead
+	// anywhere: WebAuthn must be configured and at least one account must
+	// have a passkey enrolled. Login is user-agnostic, so this is the most
+	// the page can know before a credential identifies its owner.
+	PasskeyAvailable bool `json:"passkey_available"`
 }
 
 // GetPublicPolicyStatus returns the auth policy status for the login page (no auth required)
@@ -552,7 +565,30 @@ func (h *AuthPolicyHandler) GetPublicPolicyStatus(w http.ResponseWriter, r *http
 	// credential, so its form remains available; SSO-primary hides it.
 	status.HidePasswordForm = !h.fallbackEnabled && policy == AuthPolicySSOPrimary && !previewMode
 
+	// Discoverable passkey sign-in can only resolve a credential that exists,
+	// so the login page suppresses the passkey option until one does.
+	status.PasskeyAvailable = h.passkeyEnabled && h.hasAnyEnrolledPasskey()
+
 	respondJSONOK(w, status)
+}
+
+// hasAnyEnrolledPasskey reports whether any account that can sign in has a
+// passkey on this installation.
+func (h *AuthPolicyHandler) hasAnyEnrolledPasskey() bool {
+	var exists bool
+	err := h.db.QueryRow(`
+		SELECT EXISTS(
+			SELECT 1
+			FROM webauthn_credentials wc
+			JOIN users u ON u.id = wc.user_id
+			WHERE u.is_active = true AND u.is_agent = false
+		)
+	`).Scan(&exists)
+	if err != nil {
+		slog.Warn("failed to check for enrolled passkeys", "error", err)
+		return false
+	}
+	return exists
 }
 
 // LogAuditEvent logs an auth policy related event

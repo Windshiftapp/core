@@ -21,6 +21,7 @@ export default {
     usePasskey: 'Veuillez utiliser une clé d’accès pour vous connecter.',
     contactAdmin: 'Contactez votre administrateur pour obtenir l’accès.',
     passkeyHint: 'Laissez le nom d’utilisateur vide pour choisir une clé d’accès, ou saisissez-le pour une ancienne clé de sécurité. Entrée sans mot de passe utilise une clé d’accès.',
+    passkeyNotFound: 'Aucune clé d’accès sur cet appareil ? Connectez-vous avec votre mot de passe.',
     enrollFirstPasskey: 'Configurer votre première clé d’accès',
     enrollmentPasswordHint: 'Utilisez votre mot de passe uniquement pour vérifier votre identité et configurer votre première clé d’accès. Le mot de passe seul ne donne pas accès.',
     login: 'Se connecter',

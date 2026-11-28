@@ -897,6 +897,9 @@ func (s *Server) initialize() error {
 	if webAuthnHandler != nil {
 		webAuthnHandler.SetAuthPolicyHandler(authPolicyHandler)
 	}
+	// Without a WebAuthn handler no passkey ceremony can run, so the login
+	// page must not advertise passkey sign-in.
+	authPolicyHandler.SetPasskeyEnabled(webAuthnHandler != nil)
 
 	authHandler := handlers.NewAuthHandler(
 		repository.NewUserRepository(s.db),

@@ -21,6 +21,7 @@ export default {
     usePasskey: 'Usa una clave de acceso para iniciar sesión.',
     contactAdmin: 'Contacta con tu administrador para obtener acceso.',
     passkeyHint: 'Deja el usuario vacío para elegir una clave de acceso, o introdúcelo para una llave de seguridad antigua. Intro sin contraseña usa una clave de acceso.',
+    passkeyNotFound: '¿No hay ninguna clave de acceso en este dispositivo? Inicia sesión con tu contraseña.',
     enrollFirstPasskey: 'Configurar tu primera clave de acceso',
     enrollmentPasswordHint: 'Usa tu contraseña solo para verificar tu identidad y registrar tu primera clave de acceso. La contraseña por sí sola no da acceso.',
     login: 'Iniciar sesión',

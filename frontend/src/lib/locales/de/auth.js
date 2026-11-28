@@ -15,6 +15,7 @@ export default {
     usePasskey: 'Bitte melde dich mit einem Passkey an.',
     contactAdmin: 'Wende dich für den Zugang an deine Administration.',
     passkeyHint: 'Lass den Benutzernamen leer, um einen Passkey auszuwählen, oder gib ihn für einen älteren Sicherheitsschlüssel ein. Enter ohne Passwort verwendet einen Passkey.',
+    passkeyNotFound: 'Kein Passkey auf diesem Gerät? Melde dich mit deinem Passwort an.',
     enrollFirstPasskey: 'Ersten Passkey einrichten',
     enrollmentPasswordHint: 'Verwende dein Passwort nur zur Identitätsprüfung und Einrichtung deines ersten Passkeys. Ein Passwort allein gewährt keinen Zugang.',
     login: 'Anmelden',

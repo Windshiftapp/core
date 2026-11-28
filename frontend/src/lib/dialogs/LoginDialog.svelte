@@ -20,6 +20,7 @@
   import AlertBox from '../components/AlertBox.svelte';
   import Spinner from '../components/Spinner.svelte';
   import { isConditionalMediationAvailable, isWebAuthnSupported } from '../utils/webauthn-utils.js';
+  import { hasUsedPasskeySignIn, rememberPasskeySignIn } from '../utils/passkeyPreference.js';
   import {
     deriveFidoError,
     performFidoLogin
@@ -49,24 +50,34 @@
   let ssoRequiredMessage = $state(null);
   let loginOptionsReady = $state(false);
   let retryingOptions = $state(false);
+  // This browser has completed a passkey sign-in here before, so the passkey
+  // call to action keeps the prominent slot instead of the quiet one.
+  let passkeyRemembered = $state(false);
 
   // Auth policy status (fetched on mount)
   let policyStatus = $state({
     hide_password_form: false,
     sso_enabled: false,
     passkey_required: false,
-    password_first_required: false
+    password_first_required: false,
+    passkey_available: true
   });
 
   // Focus the first input when dialog opens
   let emailInput = $state(null);
   const busy = $derived(activeAttempt || $authStore.loading);
-  const standalonePasskey = $derived(!policyStatus.password_first_required &&
-    (!policyStatus.hide_password_form || policyStatus.passkey_required));
+  // A missing flag means an older backend; keep offering passkeys then.
+  const passkeyAvailable = $derived(policyStatus.passkey_available !== false);
+  const standalonePasskey = $derived(
+    passkeyAvailable && !policyStatus.password_first_required &&
+      (!policyStatus.hide_password_form || policyStatus.passkey_required)
+  );
   const passkeyPrimary = $derived(standalonePasskey && policyStatus.passkey_required);
+  const passkeyLeads = $derived(passkeyPrimary || passkeyRemembered);
 
   // Initialize SSO status and auth policy on mount
   onMount(async () => {
+    passkeyRemembered = hasUsedPasskeySignIn();
     try {
       await Promise.all([
         ssoStore.initStatus(),
@@ -128,7 +139,7 @@
     } catch (err) {
       console.warn('Failed to load auth policy status:', err);
       // Default to showing password form on error
-      policyStatus = { hide_password_form: false, sso_enabled: false, passkey_required: false, password_first_required: false };
+      policyStatus = { hide_password_form: false, sso_enabled: false, passkey_required: false, password_first_required: false, passkey_available: true };
     }
   }
 
@@ -192,6 +203,14 @@
     await runPasskey(controller);
   }
 
+  // A WebAuthn request that finds no credential fails exactly like a cancelled
+  // prompt, so the copy has to cover both without telling an attacker which
+  // one happened. Offering the password form keeps the way forward visible.
+  function passkeyDismissedMessage(error) {
+    if (error?.name !== 'NotAllowedError' || policyStatus.hide_password_form) return '';
+    return t('auth.passkeyNotFound');
+  }
+
   async function runPasskey(controller, conditional = false) {
     if (!isWebAuthnSupported()) {
       validationError = t('security.webAuthnNotSupported');
@@ -220,6 +239,8 @@
       if (loginResult.success || loginResult.status === 'success') {
         await authStore.completePasskeyLogin(loginResult.user, { signal: controller.signal });
         if (controller.signal.aborted || destroyed || !isOpen) return;
+        rememberPasskeySignIn();
+        passkeyRemembered = true;
         isOpen = false;
         onsuccess?.();
       } else {
@@ -227,7 +248,7 @@
       }
     } catch (error) {
       if (!controller.signal.aborted && !destroyed && isOpen && (!conditional || committingPasskey)) {
-        validationError = deriveFidoError(error);
+        validationError = passkeyDismissedMessage(error) || deriveFidoError(error);
         authStore.clearError();
       }
     } finally {
@@ -478,32 +499,8 @@
         </div>
       </div>
 
-      {#if standalonePasskey}
-        <p id="login-passkey-hint" class="text-xs text-[var(--ds-text-subtle)]">{t('auth.passkeyHint')}</p>
-        <Button
-          variant={passkeyPrimary ? 'primary' : 'default'}
-          fullWidth={true}
-          loading={tryingFido}
-          disabled={busy}
-          onclick={handleFidoLogin}
-          dataTestid="login-passkey"
-          icon={Key}
-        >
-          {tryingFido ? t('auth.passkeyProgress') : t('auth.signInWithPasskey')}
-        </Button>
-      {/if}
-
-      {#if tryingFido && !committingPasskey}
-        <Button fullWidth onclick={cancelPasskey} dataTestid="login-cancel-passkey">{t('common.cancel')}</Button>
-      {/if}
-
-      {#if passkeyPrimary && !policyStatus.hide_password_form}
-        <Button variant="link" disabled={busy} onclick={() => { conditionalController?.abort(); enrollment = !enrollment; password = ''; clearErrors(); }} dataTestid="login-enrollment">
-          {t('auth.enrollFirstPasskey')}
-        </Button>
-        {#if enrollment}
-          <p class="text-sm text-[var(--ds-text-subtle)]">{t('auth.enrollmentPasswordHint')}</p>
-        {/if}
+      {#if standalonePasskey && passkeyLeads}
+        {@render passkeyActions()}
       {/if}
 
       {#if !policyStatus.hide_password_form && (!passkeyPrimary || enrollment)}
@@ -574,6 +571,12 @@
         {$authStore.loading ? t('auth.loggingIn') : passkeyPrimary ? t('auth.enrollFirstPasskey') : t('auth.signIn')}
       </Button>
       {/if}
+
+      <!-- Browsers that have never used a passkey here keep the call to action
+           in the quieter slot below the password form. -->
+      {#if standalonePasskey && !passkeyLeads}
+        {@render passkeyActions()}
+      {/if}
     </form>
     {/if}
     {/if}
@@ -581,6 +584,34 @@
   </div>
 </div>
 {/if}
+
+{#snippet passkeyActions()}
+  <p id="login-passkey-hint" class="text-xs text-[var(--ds-text-subtle)]">{t('auth.passkeyHint')}</p>
+  <Button
+    variant={passkeyPrimary ? 'primary' : 'default'}
+    fullWidth={true}
+    loading={tryingFido}
+    disabled={busy}
+    onclick={handleFidoLogin}
+    dataTestid="login-passkey"
+    icon={Key}
+  >
+    {tryingFido ? t('auth.passkeyProgress') : t('auth.signInWithPasskey')}
+  </Button>
+
+  {#if tryingFido && !committingPasskey}
+    <Button fullWidth onclick={cancelPasskey} dataTestid="login-cancel-passkey">{t('common.cancel')}</Button>
+  {/if}
+
+  {#if passkeyPrimary && !policyStatus.hide_password_form}
+    <Button variant="link" disabled={busy} onclick={() => { conditionalController?.abort(); enrollment = !enrollment; password = ''; clearErrors(); }} dataTestid="login-enrollment">
+      {t('auth.enrollFirstPasskey')}
+    </Button>
+    {#if enrollment}
+      <p class="text-sm text-[var(--ds-text-subtle)]">{t('auth.enrollmentPasswordHint')}</p>
+    {/if}
+  {/if}
+{/snippet}
 
 <style>
   :global(button.github-login) {

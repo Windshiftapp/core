@@ -21,6 +21,7 @@ export default {
     usePasskey: 'Gebruik een passkey om je aan te melden.',
     contactAdmin: 'Neem contact op met je beheerder voor toegang.',
     passkeyHint: 'Laat de gebruikersnaam leeg om een passkey te kiezen, of vul deze in voor een oudere beveiligingssleutel. Aanmelden zonder wachtwoord gebruikt een passkey.',
+    passkeyNotFound: 'Geen passkey op dit apparaat? Log in met je wachtwoord.',
     enrollFirstPasskey: 'Stel je eerste passkey in',
     enrollmentPasswordHint: 'Gebruik je wachtwoord alleen om je identiteit te verifiëren en je eerste passkey te registreren. Alleen een wachtwoord geeft geen toegang.',
     login: 'Inloggen',

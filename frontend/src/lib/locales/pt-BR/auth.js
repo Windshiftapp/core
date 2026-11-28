@@ -11,6 +11,7 @@ export default {
     usePasskey: 'Use uma chave de acesso para entrar.',
     contactAdmin: 'Entre em contato com o administrador para obter acesso.',
     passkeyHint: 'Deixe o usuário vazio para escolher uma chave de acesso ou informe-o para uma chave de segurança antiga. Enter sem senha usa uma chave de acesso.',
+    passkeyNotFound: 'Nenhuma chave de acesso neste dispositivo? Entre com sua senha.',
     enrollFirstPasskey: 'Configurar sua primeira chave de acesso',
     enrollmentPasswordHint: 'Use sua senha apenas para verificar sua identidade e cadastrar a primeira chave de acesso. A senha sozinha não concede acesso.',
     login: 'Entrar',

@@ -274,7 +274,12 @@ export async function authenticateWithCredential(
     return processCredentialRequestResponse(/** @type {any} */ (credential));
   } catch (error) {
     if (error.name === 'NotAllowedError') {
-      throw new Error('Authentication was cancelled or timed out');
+      // The prompt was cancelled, dismissed, or had no credential to offer.
+      // Keep the name so callers can tell this apart from a broken ceremony
+      // while the message stays user-facing.
+      const dismissed = new Error('Authentication was cancelled or timed out');
+      dismissed.name = 'NotAllowedError';
+      throw dismissed;
     }
     throw error;
   }

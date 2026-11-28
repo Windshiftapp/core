@@ -21,6 +21,7 @@ export default {
     usePasskey: 'Please use a passkey to sign in.',
     contactAdmin: 'Contact your administrator for access.',
     passkeyHint: 'Leave the username empty to choose a passkey, or enter it for an older security key. Enter without a password uses a passkey.',
+    passkeyNotFound: 'No passkey on this device? Use your password to sign in.',
     enrollFirstPasskey: 'Set up your first passkey',
     enrollmentPasswordHint: 'Use your password only to verify your identity and enroll your first passkey. A password alone does not grant access.',
     login: 'Log In',

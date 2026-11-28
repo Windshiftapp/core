@@ -21,6 +21,7 @@ export default {
     usePasskey: 'Użyj klucza dostępu, aby się zalogować.',
     contactAdmin: 'Skontaktuj się z administratorem, aby uzyskać dostęp.',
     passkeyHint: 'Pozostaw nazwę pustą, aby wybrać klucz dostępu, lub wpisz ją dla starszego klucza bezpieczeństwa. Enter bez hasła używa klucza dostępu.',
+    passkeyNotFound: 'Brak klucza dostępu na tym urządzeniu? Zaloguj się hasłem.',
     enrollFirstPasskey: 'Skonfiguruj pierwszy klucz dostępu',
     enrollmentPasswordHint: 'Użyj hasła tylko do potwierdzenia tożsamości i rejestracji pierwszego klucza dostępu. Samo hasło nie zapewnia dostępu.',
     login: 'Zaloguj się',

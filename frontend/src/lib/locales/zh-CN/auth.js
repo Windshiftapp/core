@@ -11,6 +11,7 @@ export default {
     usePasskey: '请使用通行密钥登录。',
     contactAdmin: '请联系管理员获取访问权限。',
     passkeyHint: '将用户名留空以选择通行密钥，或输入用户名以使用旧版安全密钥。不输入密码时按回车将使用通行密钥。',
+    passkeyNotFound: '此设备上没有通行密钥？请使用密码登录。',
     enrollFirstPasskey: '设置首个通行密钥',
     enrollmentPasswordHint: '密码仅用于验证身份并注册首个通行密钥，不能单独授予访问权限。',
     login: '登录',

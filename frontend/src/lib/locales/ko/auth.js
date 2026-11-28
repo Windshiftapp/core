@@ -12,6 +12,7 @@ export default {
     "usePasskey": "패스키로 로그인하세요.",
     "contactAdmin": "접근 권한은 관리자에게 문의하세요.",
     "passkeyHint": "패스키를 선택하려면 사용자 이름을 비워 두고, 기존 보안 키를 사용하려면 이름을 입력하세요. 비밀번호 없이 Enter를 누르면 패스키를 사용합니다.",
+    "passkeyNotFound": "이 기기에 패스키가 없나요? 비밀번호로 로그인하세요.",
     "enrollFirstPasskey": "첫 패스키 설정",
     "enrollmentPasswordHint": "비밀번호는 본인 확인 및 첫 패스키 등록에만 사용됩니다. 비밀번호만으로는 접근할 수 없습니다.",
     "login": "로그인",
