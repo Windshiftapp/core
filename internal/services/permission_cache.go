@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,6 +34,11 @@ type PermissionService struct {
 	everyone           atomic.Pointer[everyoneTable]
 	everyoneGeneration atomic.Uint64
 	everyoneLoads      singleflight.Group
+
+	// snapshotLoads coalesces concurrent cold snapshot builds per user so a
+	// cache miss stampede reads the same grants once instead of once per
+	// request.
+	snapshotLoads singleflight.Group
 
 	workspaceAccess *workspaceAccessCache
 	closeOnce       sync.Once
@@ -192,11 +198,33 @@ func (ps *PermissionService) effectivePermissionSnapshot(userID int) (*models.Us
 	return cached, nil
 }
 
-// buildAndStoreUserPermissionCache prevents a snapshot that started before an
-// invalidation from being written back after the invalidation completed.
-// Permission builds intentionally happen outside the commit lock so unrelated
-// reads remain concurrent; the generation check makes the final write linear.
+// buildAndStoreUserPermissionCache coalesces concurrent cold builds for one
+// user, then prevents a snapshot that started before an invalidation from
+// being written back after the invalidation completed. Permission builds
+// intentionally happen outside the commit lock so unrelated reads remain
+// concurrent; the generation check makes the final write linear.
 func (ps *PermissionService) buildAndStoreUserPermissionCache(userID int) (*models.UserPermissionCache, error) {
+	result, err, _ := ps.snapshotLoads.Do(strconv.Itoa(userID), func() (any, error) {
+		// A caller can miss the cache, be descheduled, and reach the flight
+		// after an earlier build stored the snapshot. Re-check inside the
+		// flight so that late caller shares the build instead of starting a
+		// second one.
+		if cached, cacheErr := ps.getUserPermissionCache(userID); cacheErr == nil {
+			return cached, nil
+		}
+		return ps.buildAndStoreUserPermissionCacheOnce(userID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	cached, ok := result.(*models.UserPermissionCache)
+	if !ok {
+		return nil, fmt.Errorf("unexpected permission snapshot type %T", result)
+	}
+	return cached, nil
+}
+
+func (ps *PermissionService) buildAndStoreUserPermissionCacheOnce(userID int) (*models.UserPermissionCache, error) {
 	for {
 		generation := ps.cacheGeneration.Load()
 		cached, err := ps.buildUserPermissionCache(userID)
@@ -834,10 +862,11 @@ func (ps *PermissionService) buildUserPermissionCache(userID int) (*models.UserP
 		}
 		return builder.cached, nil
 	}
-	// The Everyone fallback is shared across users. Rebuild it here so a workspace
-	// or role assignment written since the last build is visible, and so an
-	// incomplete load fails the snapshot closed instead of caching a partial one.
-	if _, err := ps.refreshEveryoneTable(); err != nil {
+	// The Everyone fallback is shared across users. Load it through the
+	// generation-guarded singleflight so concurrent cold builds share one
+	// instance-global table instead of each rebuilding it, and so an incomplete
+	// load fails the snapshot closed instead of caching a partial one.
+	if _, err := ps.ensureEveryoneTable(); err != nil {
 		return nil, err
 	}
 	if err := builder.loadGlobalPermissions(); err != nil {

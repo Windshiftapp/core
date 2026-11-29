@@ -175,19 +175,6 @@ func (ps *PermissionService) buildEveryoneTable(generation uint64) (*everyoneTab
 	return table, nil
 }
 
-// refreshEveryoneTable rebuilds the shared table from current database state.
-// Snapshot builds call it so a workspace or role assignment written since the
-// last build is visible without waiting for a TTL.
-func (ps *PermissionService) refreshEveryoneTable() (*everyoneTable, error) {
-	generation := ps.everyoneGeneration.Add(1)
-	table, err := ps.buildEveryoneTable(generation)
-	if err != nil {
-		return nil, err
-	}
-	ps.everyone.Store(table)
-	return table, nil
-}
-
 // ensureEveryoneTable returns the shared Everyone table, rebuilding it after an
 // authorization mutation advanced the generation. Concurrent callers share one
 // build.
