@@ -35,6 +35,7 @@
   import { useCollectionEventStream } from '../../composables/useCollectionEventStream.svelte.js';
   import { useCollectionDragDrop } from '../../composables/useCollectionDragDrop.js';
   import { useItemBulkSelection } from '../../composables/useItemBulkSelection.svelte.js';
+  import { provideBacklogSelection } from './backlogSelectionContext.svelte.js';
   import { errorToast, successToast, warningToast } from '../../stores/toasts.svelte.js';
   import { getIncompleteIterationItems } from './iterationCompletion.js';
   import CompleteIterationDialog from '../../dialogs/CompleteIterationDialog.svelte';
@@ -254,6 +255,10 @@
     const end = Math.max(from, to);
     selection.selectedIds = [...new Set([...selection.selectedIds, ...ids.slice(start, end + 1)])];
   }
+
+  // Rows read this mounted instance directly instead of forwarding selection
+  // mode, ids, and callbacks through iteration sections and render paths.
+  provideBacklogSelection({ selection, selectRangeTo });
 
   useEventListener(() => window, 'keydown', (event) => {
     const target = event.target;
@@ -844,8 +849,6 @@
                   onToggleCollapse={toggleCollapse} onStartIteration={startIteration}
                   onCompleteIteration={completeIteration} onRemoveGlobal={removeGlobalIteration}
                   sectionDndAction={registerBacklogSection}
-                  selectionMode={selection.selectionMode} selectedIds={selection.selectedIdSet}
-                  onSelect={selection.toggleSelected} onShiftSelect={selectRangeTo}
                 />
               {:else if entry.kind === 'empty'}
                 <div use:virtual.attach use:registerBacklogSection={entry.sectionId}
@@ -862,10 +865,6 @@
                   onAssignItemToIteration={assignItemToIteration}
                   {storyPointsConfiguredForItem} storyPointsPendingItemIds={pendingStoryPointsItemIds}
                   onUpdateStoryPoints={updateStoryPoints} itemDndAction={registerBacklogItem}
-                  selectionMode={selection.selectionMode}
-                  selected={selection.selectedIdSet.has(entry.item.id)}
-                  onSelect={selection.toggleSelected}
-                  onShiftSelect={selectRangeTo}
                 />
               {/if}
             {/snippet}

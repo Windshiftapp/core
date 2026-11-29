@@ -8,6 +8,7 @@
   import BacklogItemActions from './BacklogItemActions.svelte';
   import { t } from '../../stores/i18n.svelte.js';
   import { isMenuTriggerEvent } from '../../utils/menuTrigger.js';
+  import { useBacklogSelection } from './backlogSelectionContext.svelte.js';
 
   let {
     item, sectionId, workspace, itemTypes, statuses, priorities = [], statusCategories, styles, dragState,
@@ -15,8 +16,12 @@
     visibleFields = [], onOpenItem, onMoveItemToBoundary, onAssignItemToIteration,
     storyPointsConfiguredForItem = null, storyPointsPendingItemIds = new Set(),
     onUpdateStoryPoints, itemDndAction = () => {}, deferred = true, virtualRow = null,
-    selectionMode = false, selected = false, onSelect = null, onShiftSelect = null,
   } = $props();
+  const backlogSelection = useBacklogSelection();
+  const selectionMode = $derived(backlogSelection?.selection.selectionMode ?? false);
+  const selected = $derived(backlogSelection?.selection.selectedIdSet.has(item.id) ?? false);
+  const onSelect = $derived(backlogSelection?.selection.toggleSelected ?? null);
+  const onShiftSelect = $derived(backlogSelection?.selectRangeTo ?? null);
   const visibleFieldSet = $derived(new Set(visibleFields));
   function virtualAttachment(node) { return virtualRow?.attach(node); }
 
