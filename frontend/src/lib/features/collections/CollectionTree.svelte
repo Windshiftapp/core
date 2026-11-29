@@ -20,6 +20,7 @@
   import LinkComponent from '../../components/Link.svelte';
   import TestCaseViewModal from '../../dialogs/TestCaseViewModal.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
+  import Button from '../../components/Button.svelte';
   import TableHeaderBar from '../../components/TableHeaderBar.svelte';
   import { moduleSettings } from '../../stores/moduleSettings.js';
   import { collectionEditorOptions } from '../../stores/collectionEditorOptions.svelte.js';
@@ -491,6 +492,34 @@
           <CollectionLevelFilter {workspaceId} {collectionId} />
         </div>
         <div class="flex items-center gap-2">
+          {#if allItems.length > 0}
+            <Button
+              variant="context"
+              size="medium"
+              dataTestid="tree-expand-toggle"
+              icon={hierarchy.expandedCount === 0 ? ChevronDown : Minus}
+              onclick={toggleExpandCollapse}
+            >
+              {hierarchy.expandedCount === 0 ? t('collectionTree.expandAll') : t('collectionTree.collapseAll')}
+            </Button>
+
+            <!-- Test Case Toggle Button (only show if module enabled) -->
+            {#if $moduleSettings.test_management_enabled}
+              <Button
+                variant="context"
+                size="medium"
+                dataTestid="tree-show-tests"
+                pressed={showTestCases}
+                icon={FileCheck}
+                loading={loadingTestCases}
+                onclick={toggleShowTestCases}
+                style={showTestCases ? 'color: var(--ds-accent-green);' : ''}
+              >
+                {showTestCases ? t('collectionTree.hideTests') : t('collectionTree.showTests')}
+              </Button>
+            {/if}
+          {/if}
+
           <ColumnSelector
             columns={listColumns}
             {customFieldDefinitions}
@@ -508,46 +537,6 @@
           description={t('collectionTree.createFirstWorkItem')}
         />
       {:else}
-        <!-- Tree Controls -->
-        <div class="flex justify-between items-center mb-4">
-          <div class="flex items-center gap-2">
-            <button
-              data-testid="tree-expand-toggle"
-              class="flex items-center gap-2 px-3 py-2 text-sm border rounded-md transition-colors"
-              style="{styles.glassStyle(12)} {styles.glassTextStyle}"
-              onclick={toggleExpandCollapse}
-            >
-              {#if hierarchy.expandedCount === 0}
-                <ChevronDown class="w-4 h-4" />
-                {t('collectionTree.expandAll')}
-              {:else}
-                <Minus class="w-4 h-4" />
-                {t('collectionTree.collapseAll')}
-              {/if}
-            </button>
-
-            <!-- Test Case Toggle Button (only show if module enabled) -->
-            {#if $moduleSettings.test_management_enabled}
-              <button
-                data-testid="tree-show-tests"
-                aria-pressed={showTestCases}
-                class="flex items-center gap-2 px-3 py-2 text-sm border rounded-md transition-colors"
-                style="{styles.glassStyle(12)} {showTestCases ? 'color: var(--ds-accent-green);' : styles.glassTextStyle}"
-                onclick={toggleShowTestCases}
-                disabled={loadingTestCases}
-              >
-                {#if loadingTestCases}
-                  <div class="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin"></div>
-                {:else}
-                  <FileCheck class="w-4 h-4" />
-                {/if}
-                {showTestCases ? t('collectionTree.hideTests') : t('collectionTree.showTests')}
-              </button>
-            {/if}
-          </div>
-
-        </div>
-
         <!-- Table Container -->
         <div class="rounded-xl border shadow-sm overflow-x-auto" style="{styles.tableStyle(12)}">
           <!-- Table Header -->
