@@ -58,9 +58,17 @@
   // The router keeps this root component mounted while switching between the
   // channel list and individual form URLs. The channel catalog only needs one
   // load per slug; later route changes derive their selection from it.
+  let lastAttemptKey = null;
   $effect(() => {
-    if (loadState.slug === slug) return;
-    void loadFormChannel(slug);
+    const routeSlug = slug;
+    const routeFormId = requestedFormId;
+    if (loadState.slug === routeSlug && !loadState.error) return;
+    // One attempt per navigation: a failed request must not retry on its own,
+    // but the next route change may recover without a page reload.
+    const attemptKey = `${routeSlug}:${routeFormId ?? ''}`;
+    if (lastAttemptKey === attemptKey) return;
+    lastAttemptKey = attemptKey;
+    void loadFormChannel(routeSlug);
   });
 
   // Tell the parent window (widget.js iframe host) how tall we are so it can
@@ -188,17 +196,22 @@
             class="{embed ? '' : 'rounded-lg border p-5 sm:p-6'}"
             style={embed ? '' : 'background-color: var(--ds-surface-card); border-color: var(--ds-border);'}
           >
-            <FormRenderer
-              formSlug={slug}
-              formId={selectedFormId}
-              formConfig={selectedForm?.config}
-              attachmentConfig={selectedForm?.config?.allow_attachments ? channel?.attachments : null}
-              initialDetail={selectedFormDetail}
-              authenticationRequired={selectedForm?.config?.require_auth === true && !$authStore.isAuthenticated}
-              {embed}
-              {brandColor}
-              {isDarkMode}
-            />
+            <!-- The renderer owns debounced draft timers. Remount per form so
+                 a pending autosave from the previous form cannot write under
+                 the destination form's draft key. -->
+            {#key selectedFormId}
+              <FormRenderer
+                formSlug={slug}
+                formId={selectedFormId}
+                formConfig={selectedForm?.config}
+                attachmentConfig={selectedForm?.config?.allow_attachments ? channel?.attachments : null}
+                initialDetail={selectedFormDetail}
+                authenticationRequired={selectedForm?.config?.require_auth === true && !$authStore.isAuthenticated}
+                {embed}
+                {brandColor}
+                {isDarkMode}
+              />
+            {/key}
           </div>
         </div>
       {:else if forms.length === 0}
