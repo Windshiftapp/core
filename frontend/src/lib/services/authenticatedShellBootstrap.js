@@ -19,6 +19,10 @@ export function resetAuthenticatedShellState() {
   collectionEditorOptions.reset();
   collectionFieldLinks.reset();
   referenceDisplayCache.reset();
+  // Leaving the shell must also stop catalog loads: scope navigation resets
+  // keep them enabled, but without a session a late lookup would hit an
+  // authenticated endpoint and look like an expired login.
+  referenceDisplayCache.disableCatalogs();
   timeLogStore.reset();
 }
 
@@ -34,6 +38,7 @@ export async function runAuthenticatedShellBootstrap({
   onMeasured = null,
 }) {
   resetAuthenticatedShellState();
+  referenceDisplayCache.enableCatalogs();
   beginPermissionProfileGeneration();
   const startedAt = now();
 

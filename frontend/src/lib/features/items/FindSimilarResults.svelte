@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import Lozenge from '../../components/Lozenge.svelte';
   import DescriptionText from '../../components/DescriptionText.svelte';
@@ -51,7 +52,7 @@
                   {getSimilarityLabel(item.similarity)}
                 </Lozenge>
                 {#if item.status_name}
-                  <Lozenge color="gray" size="sm">{item.status_name}</Lozenge>
+                  <Lozenge color="gray" size="sm">{objectDisplayName({ id: item.status_id, name: item.status_name }, 'status')}</Lozenge>
                 {/if}
               </div>
               <p class="text-sm truncate" style="color: var(--ds-text);">{item.title}</p>

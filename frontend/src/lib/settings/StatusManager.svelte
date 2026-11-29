@@ -12,6 +12,7 @@
   import { loadStatusManagerData } from './statusManagerData.js';
   import { objectDisplayName, objectDisplayValue } from '../utils/systemLabels.js';
   import StatusModal from '../dialogs/StatusModal.svelte';
+  import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
   import EntityManagerPage from './EntityManagerPage.svelte';
 
   let statusCategories = $state([]);
@@ -72,9 +73,16 @@
     if (editingId) {
       translationEditor?.validate();
       await statusesApi.update(editingId, formData);
-      await translationEditor?.save();
+      try {
+        await translationEditor?.save();
+      } finally {
+        // Status labels elsewhere resolve from the cached catalog; refresh it
+        // even if saving the display-name overrides failed.
+        referenceDisplayCache.invalidateCatalog('statuses');
+      }
     } else {
       await statusesApi.create(formData);
+      referenceDisplayCache.invalidateCatalog('statuses');
     }
   }
 

@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import { onDestroy, onMount } from 'svelte';
   import { useEventListener } from 'runed';
   import Copy from '@lucide/svelte/icons/copy';
@@ -165,7 +166,7 @@
               <div class="flex items-center justify-between gap-2">
                 <ItemKey item={ticket} clickable={false} />
                 {#if ticket.status_name}
-                  <Lozenge color="gray">{ticket.status_name}</Lozenge>
+                  <Lozenge color="gray">{objectDisplayName({ name: ticket.status_name }, 'status')}</Lozenge>
                 {/if}
               </div>
               <div class="mt-1 text-sm truncate" style="color: var(--ds-text);">
@@ -207,7 +208,7 @@
                   <Lozenge color="purple">{t('items.aiSuggested')}</Lozenge>
                 </div>
                 {#if entry.status_name}
-                  <Lozenge color="gray">{entry.status_name}</Lozenge>
+                  <Lozenge color="gray">{objectDisplayName({ name: entry.status_name }, 'status')}</Lozenge>
                 {/if}
               </div>
               <div class="mt-1 text-sm truncate" style="color: var(--ds-text);">

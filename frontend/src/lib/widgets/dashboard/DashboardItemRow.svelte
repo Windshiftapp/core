@@ -15,6 +15,8 @@
     unread = false,
     statusName = null,
     statusBuiltinKey = null,
+    // Lets a renamed built-in status resolve its display name from the catalog.
+    statusId = null,
     statusColor = null,
     priorityName = null,
     priorityBuiltinKey = null,
@@ -29,7 +31,7 @@
   const hasPriority = $derived(!!(priorityName && priorityColor));
   const hasStatus = $derived(!!statusName);
   const localizedPriorityName = $derived(objectDisplayName({ name: priorityName, builtin_key: priorityBuiltinKey }, 'priority'));
-  const localizedStatusName = $derived(objectDisplayName({ name: statusName, builtin_key: statusBuiltinKey }, 'status'));
+  const localizedStatusName = $derived(objectDisplayName({ id: statusId, name: statusName, builtin_key: statusBuiltinKey }, 'status'));
   const rowPadding = $derived(density === 'compact' ? 'p-1.5' : 'p-2');
   const rowClass = $derived(
     `dashboard-item-row w-full flex items-center justify-between gap-3 ${rowPadding} rounded border text-left transition-colors`

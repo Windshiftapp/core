@@ -25,7 +25,7 @@
   import BasePicker from '../pickers/BasePicker.svelte';
   import RolePicker from '../pickers/RolePicker.svelte';
   import DescriptionText from '../components/DescriptionText.svelte';
-  import { transitionFromLabel } from './transitionLabels.js';
+  import { transitionFromLabel, transitionToLabel } from './transitionLabels.js';
   import { isSelectableTransition } from './transitionSelection.js';
   import TransitionOverrideWarning from '../components/TransitionOverrideWarning.svelte';
 	import TextareaField from '../components/TextareaField.svelte';
@@ -362,7 +362,7 @@
 
   function getTransitionLabel(trans) {
     if (!trans) return '';
-    return `${transitionFromLabel(trans)} → ${trans.to_status_name}`;
+    return `${transitionFromLabel(trans)} → ${transitionToLabel(trans)}`;
   }
 
   function getConditionSummary(conditions) {

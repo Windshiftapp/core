@@ -5,6 +5,7 @@
   // of the staged graph save (WI-1835).
   import X from '@lucide/svelte/icons/x';
   import Monitor from '@lucide/svelte/icons/monitor';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import Plus from '@lucide/svelte/icons/plus';
   import { transitions as transitionsApi } from '../../api/transitions.js';
   import { screens as screensApi } from '../../api/configuration.js';
@@ -64,10 +65,10 @@
   const screen = $derived(governance?.screen ?? transition?.screen ?? null);
 
   const fromName = $derived(
-    statuses.find((status) => status.id === transition?.from_status_id)?.name || '?'
+    objectDisplayName(statuses.find((status) => status.id === transition?.from_status_id), 'status') || '?'
   );
   const toName = $derived(
-    statuses.find((status) => status.id === transition?.to_status_id)?.name || '?'
+    objectDisplayName(statuses.find((status) => status.id === transition?.to_status_id), 'status') || '?'
   );
 
   // The screens list has no counts, so derive them from the fields when the
@@ -207,7 +208,7 @@
 
         {#if screen}
           <div class="rounded border p-3 mb-2" style="border-color: var(--workflow-border);">
-            <div class="text-sm font-medium" data-testid="transition-inspector-screen-name">{screen.name}</div>
+            <div class="text-sm font-medium" data-testid="transition-inspector-screen-name">{objectDisplayName(screen, 'screen')}</div>
             <div class="text-xs mt-0.5" style="color: var(--workflow-text-subtle);" data-testid="transition-inspector-field-summary">
               {t('workflowInspector.fieldSummary', { fields: screen.field_count, required: screen.required_field_count })}
             </div>
@@ -231,7 +232,7 @@
             >
               <option value="">{t('workflowInspector.changeScreen')}</option>
               {#each screens as option (option.id)}
-                <option value={option.id}>{option.name}</option>
+                <option value={option.id}>{objectDisplayName(option, 'screen')}</option>
               {/each}
             </select>
             <button
@@ -258,7 +259,7 @@
           >
             <option value="">{t('workflowInspector.chooseScreen')}</option>
             {#each screens as option (option.id)}
-              <option value={option.id}>{option.name}</option>
+              <option value={option.id}>{objectDisplayName(option, 'screen')}</option>
             {/each}
           </select>
         {/if}
@@ -305,7 +306,7 @@
     dataTestid="transition-screen-field-editor"
   >
     <ModalHeader
-      title={t('workflowInspector.editFieldsTitle', { name: fieldEditorScreen.name })}
+      title={t('workflowInspector.editFieldsTitle', { name: objectDisplayName(fieldEditorScreen, 'screen') })}
       showCloseButton={false}
     />
     <div class="px-6 py-4">

@@ -1,4 +1,5 @@
 <script>
+  import { referenceDisplayCache } from '../../stores/referenceDisplayCache.svelte.js';
   import { onMount } from 'svelte';
   import { statuses as statusesApi, workflows as workflowsApi } from '../../api/workflows.js';
   import { navigate } from '../../router.js';
@@ -147,7 +148,13 @@
     try {
       translationEditor?.validate();
       await workflowsApi.update(editingId, editWorkflow);
-      await translationEditor?.save();
+      try {
+        await translationEditor?.save();
+      } finally {
+        // Workflow labels elsewhere resolve from the cached catalog; refresh it
+        // even if saving the display-name overrides failed.
+        referenceDisplayCache.invalidateCatalog('workflows');
+      }
       await loadWorkflows();
       editingId = null;
     } catch (error) {

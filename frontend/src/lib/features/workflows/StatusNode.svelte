@@ -1,9 +1,14 @@
 <script>
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import { Handle, Position } from '@xyflow/svelte';
   import X from '@lucide/svelte/icons/x';
   import { t } from '../../stores/i18n.svelte.js';
 
   let { data, selected = false, dragging = false, ...rest } = $props();
+
+  // Nodes store the status's stored name; show its display name (locale label
+  // or an admin's rename) like every other status label.
+  const label = $derived(objectDisplayName({ id: data.statusId, name: data.name }, 'status'));
 
   function handleRemove(event) {
     event.stopPropagation();
@@ -96,8 +101,8 @@
         class="w-2 h-2 rounded border flex-shrink-0 status-dot"
         style="background-color: {data.category_color};"
       ></div>
-      <div class="font-medium text-xs truncate status-label" title={data.name} style="font-size: 8px;">
-        {data.name}
+      <div class="font-medium text-xs truncate status-label" title={label} style="font-size: 8px;">
+        {label}
       </div>
     </div>
   </div>

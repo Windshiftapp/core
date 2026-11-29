@@ -23,7 +23,7 @@
   import { toHotkeyString } from '../utils/keyboardShortcuts.js';
   import { useDebouncedAction } from '../composables/useDebouncedAction.svelte.js';
   import LocalizedObjectFields from '../settings/LocalizedObjectFields.svelte';
-  import { objectDisplayValue } from '../utils/systemLabels.js';
+  import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
   import ScreenFieldLayoutEditor from '../editors/ScreenFieldLayoutEditor.svelte';
 
   // Bind to store values
@@ -61,9 +61,15 @@
   let screenCanonicalName = $state('');
   let screenCanonicalDescription = $state('');
   let translationEditor = $state(null);
+  // Identifies one dialog opening. A create dialog's editingScreen is null for
+  // every opening, so the screen itself cannot tell two dialogs apart.
+  let formSession = $state(0);
 
   function getScreenDisplayValue(screen, field) {
-    return objectDisplayValue(screen, field, 'screen');
+    // Directory rows are already localized by the paged endpoint. Resolving
+    // them through the shared catalog would fetch the entire (unpaginated)
+    // screen directory whenever a screen has no description.
+    return screen?.[`display_${field}`] ?? screen?.[field] ?? '';
   }
 
   onMount(async () => {
@@ -71,12 +77,14 @@
   });
 
   function startCreate() {
+    formSession += 1;
     screenEditorStore.startCreate();
   }
 
   function startEdit(screen) {
     screenCanonicalName = screen.name || '';
     screenCanonicalDescription = screen.description || '';
+    formSession += 1;
     screenEditorStore.startEdit(screen);
   }
 
@@ -100,10 +108,23 @@
         setFormData('name', screenCanonicalName);
         setFormData('description', screenCanonicalDescription);
       }
+      // Save the screen and its display-name overrides while the dialog is still
+      // open, then close it: closing clears editingScreen and unmounts the editor.
+      // Capture this dialog's editor and screen so a slow save never writes to,
+      // or closes, a different dialog opened in the meantime.
       const editor = translationEditor;
-      await screenEditorStore.saveScreen();
-      await editor?.save();
+      const session = formSession;
+      await screenEditorStore.saveScreen({ close: false });
+      try {
+        if (formSession !== session) return;
+        await editor?.save();
+      } finally {
+        // Screen labels elsewhere resolve from the cached catalog; refresh it
+        // even if saving the display-name overrides failed.
+        referenceDisplayCache.invalidateCatalog('screens');
+      }
       await screenEditorStore.loadScreens();
+      if (formSession === session) screenEditorStore.cancelForm();
     } catch (error) {
       errorToast(t('dialogs.alerts.failedToSave', { error: error.message || error }));
     }
@@ -232,15 +253,15 @@
       <div class="px-6 py-4">
         <form onsubmit={(e) => { e.preventDefault(); saveScreen(); }}>
           {#if editingScreen}
-            {#key editingScreen.id}
+            {#key editingScreen?.id}
               <LocalizedObjectFields
                 bind:this={translationEditor}
                 objectType="screen"
-                objectId={editingScreen.id}
+                objectId={editingScreen?.id}
                 bind:canonicalName={screenCanonicalName}
                 bind:canonicalDescription={screenCanonicalDescription}
-                displayName={editingScreen.display_name || editingScreen.name}
-                displayDescription={editingScreen.display_description || editingScreen.description}
+                displayName={editingScreen?.display_name || editingScreen?.name}
+                displayDescription={editingScreen?.display_description || editingScreen?.description}
               />
             {/key}
           {:else}

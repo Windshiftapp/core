@@ -1,5 +1,10 @@
 import { assets } from '../api/assets.js';
+import { screens as screensApi } from '../api/configuration.js';
+import { notificationSettings as notificationSettingsApi } from '../api/notifications.js';
 import { getUsers } from '../api/users.js';
+import { statuses as statusesApi, workflows as workflowsApi } from '../api/workflows.js';
+import { i18n } from './i18n.svelte.js';
+import { surfaceError } from './toasts.svelte.js';
 
 const ASSET_CACHE_TTL_MS = 5 * 60_000;
 const MAX_ASSET_CACHE_ENTRIES = 2000;
@@ -10,12 +15,38 @@ function validAssetID(value) {
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 
+// Load state for one lazily loaded catalog. `revision` changes on invalidate or
+// reset, and `locale` records which language the loaded labels belong to, so
+// responses from an older request or another locale are never accepted.
+function catalogState(load) {
+  return { load, loaded: false, promise: null, revision: 0, retryAt: 0, locale: null };
+}
+
+// After a failed catalog load, labels fall back for this long before retrying.
+const CATALOG_RETRY_DELAY_MS = 30_000;
+
 class ReferenceDisplayCache {
   users = $state([]);
   usersLoading = $state(false);
   assets = $state(new Map());
+  // Localized catalogs (display names include admin overrides), loaded lazily
+  // the first time a label needs them.
+  statuses = $state([]);
+  screens = $state([]);
+  workflows = $state([]);
+  notification_settings = $state([]);
 
   #usersPromise = null;
+  #catalogs = {
+    statuses: catalogState((options) => statusesApi.getAll({}, options)),
+    screens: catalogState((options) => screensApi.getAll({}, options)),
+    workflows: catalogState((options) => workflowsApi.getAll({}, options)),
+    notification_settings: catalogState((options) => notificationSettingsApi.getAll({}, options)),
+  };
+  // Only the authenticated app shell may fetch catalogs: the portal and public
+  // boards share these label helpers but have no app session, and a 401 there
+  // would be treated as an expired login.
+  #catalogsEnabled = false;
   #pendingAssetLoads = [];
   #flushScheduled = false;
   #generation = 0;
@@ -47,6 +78,146 @@ class ReferenceDisplayCache {
       });
     this.#usersPromise = request;
     return this.#usersPromise;
+  }
+
+  /** The localized catalog status with this id, or undefined (safe while rendering). */
+  getStatus(id) {
+    return this.#catalogEntry('statuses', id);
+  }
+
+  /** The localized catalog status with this stored name (names are unique). */
+  getStatusByName(name) {
+    if (!name) return undefined;
+    this.#ensureCatalog('statuses');
+    if (!this.#catalogMatchesLocale('statuses')) return undefined;
+    return this.statuses.find((entry) => entry.name === name);
+  }
+
+  /** The localized catalog screen with this id, or undefined (safe while rendering). */
+  getScreen(id) {
+    return this.#catalogEntry('screens', id);
+  }
+
+  /** The localized catalog workflow with this id, or undefined (safe while rendering). */
+  getWorkflow(id) {
+    return this.#catalogEntry('workflows', id);
+  }
+
+  /** The localized notification scheme with this id, or undefined (safe while rendering). */
+  getNotificationSetting(id) {
+    return this.#catalogEntry('notification_settings', id);
+  }
+
+  /** Called by the authenticated shell once a signed-in session exists. */
+  enableCatalogs() {
+    this.#catalogsEnabled = true;
+  }
+
+  /**
+   * Stop loading catalogs when the authenticated shell tears down. Ordinary
+   * scope-navigation resets keep them enabled; only leaving the shell turns
+   * this off, so a late lookup cannot reach an authenticated endpoint without
+   * a session.
+   */
+  disableCatalogs() {
+    this.#catalogsEnabled = false;
+    this.#clearCatalogs();
+  }
+
+  /** Drop a catalog so the next lookup reloads it (after an admin edit). */
+  invalidateCatalog(name) {
+    const catalog = this.#catalogs[name];
+    if (!catalog) return;
+    catalog.loaded = false;
+    catalog.promise = null;
+    catalog.locale = null;
+    // In-flight requests started before this point no longer apply.
+    catalog.revision += 1;
+    catalog.retryAt = 0;
+    this[name] = [];
+  }
+
+  #catalogEntry(name, id) {
+    const entryID = validAssetID(id);
+    if (!entryID) return undefined;
+    this.#ensureCatalog(name);
+    if (!this.#catalogMatchesLocale(name)) return undefined;
+    return this[name].find((entry) => entry.id === entryID);
+  }
+
+  #catalogMatchesLocale(name) {
+    return this.#catalogs[name].locale === i18n.getLocale();
+  }
+
+  // A missing catalog is fetched once, outside the current render. A catalog
+  // loaded for another locale is dropped and reloaded from a microtask, so
+  // labels follow the active language without mutating state during a render.
+  #ensureCatalog(name) {
+    const catalog = this.#catalogs[name];
+    const locale = i18n.getLocale();
+    if (catalog.locale !== null && catalog.locale !== locale) {
+      queueMicrotask(() => this.#reloadCatalogForLocale(name));
+      return;
+    }
+    if (
+      this.#catalogsEnabled &&
+      !catalog.loaded &&
+      !catalog.promise &&
+      Date.now() >= catalog.retryAt
+    ) {
+      queueMicrotask(() => this.#loadCatalog(name));
+    }
+  }
+
+  #reloadCatalogForLocale(name) {
+    const catalog = this.#catalogs[name];
+    // The language may have changed back, or another lookup may already have
+    // restarted the load for the current language.
+    if (catalog.locale === i18n.getLocale()) return;
+    catalog.loaded = false;
+    catalog.promise = null;
+    // The in-flight request belongs to the old language; ignore its response.
+    catalog.revision += 1;
+    catalog.retryAt = 0;
+    catalog.locale = null;
+    this[name] = [];
+    this.#ensureCatalog(name);
+  }
+
+  async #loadCatalog(name) {
+    const catalog = this.#catalogs[name];
+    if (!this.#catalogsEnabled || catalog.loaded) return this[name];
+    if (catalog.promise) return catalog.promise;
+
+    const generation = this.#generation;
+    const revision = catalog.revision;
+    const locale = i18n.getLocale();
+    catalog.locale = locale;
+    const current = () =>
+      generation === this.#generation &&
+      revision === catalog.revision &&
+      locale === i18n.getLocale();
+    const request = Promise.resolve(catalog.load({ signal: this.#controller.signal }))
+      .then((list) => {
+        if (!current()) return [];
+        this[name] = list || [];
+        catalog.loaded = true;
+        catalog.locale = locale;
+        return this[name];
+      })
+      .catch((error) => {
+        if (!current()) return [];
+        // Labels fall back to the stored or built-in names; retry after a
+        // short delay rather than on every render.
+        surfaceError(error, { context: `${name} display references`, silent: true });
+        catalog.retryAt = Date.now() + CATALOG_RETRY_DELAY_MS;
+        return this[name];
+      })
+      .finally(() => {
+        if (catalog.promise === request) catalog.promise = null;
+      });
+    catalog.promise = request;
+    return request;
   }
 
   getAsset(id) {
@@ -142,6 +313,17 @@ class ReferenceDisplayCache {
     }
   }
 
+  #clearCatalogs() {
+    for (const [name, catalog] of Object.entries(this.#catalogs)) {
+      catalog.loaded = false;
+      catalog.promise = null;
+      catalog.revision += 1;
+      catalog.retryAt = 0;
+      catalog.locale = null;
+      this[name] = [];
+    }
+  }
+
   reset() {
     this.#generation += 1;
     this.#controller.abort();
@@ -152,6 +334,10 @@ class ReferenceDisplayCache {
     this.usersLoading = false;
     this.assets = new Map();
     this.#usersPromise = null;
+    this.#clearCatalogs();
+    // #catalogsEnabled survives resets: scope navigation resets this cache
+    // inside the authenticated shell, and only that shell ever enables it.
+    // Shell teardown calls disableCatalogs() explicitly.
     this.#pendingAssetLoads.splice(0).forEach((request) => request.resolve());
     this.#flushScheduled = false;
   }

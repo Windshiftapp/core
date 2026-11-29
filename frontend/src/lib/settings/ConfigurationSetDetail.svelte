@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import FormField from '../components/FormField.svelte';
   import { onMount } from 'svelte';
   import { t } from '../stores/i18n.svelte.js';
@@ -485,7 +486,7 @@
                         showUnassigned={true}
                         unassignedLabel={t('settings.configSets.notificationSettings')}
                         getValue={(item) => item.id}
-                        getLabel={(item) => item.name}
+                        getLabel={(item) => objectDisplayName(item, 'notification_setting')}
                       />
                       </FormField>
                     </div>
@@ -539,7 +540,7 @@
                         showUnassigned={true}
                         unassignedLabel={t('settings.configSets.firstAvailable')}
                         getValue={(item) => item.id}
-                        getLabel={(item) => item.name}
+                        getLabel={(item) => objectDisplayName(item, 'item_type')}
                       />
                       </FormField>
                       <DescriptionText>

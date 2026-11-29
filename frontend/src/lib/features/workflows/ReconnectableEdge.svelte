@@ -7,6 +7,7 @@
   } from '@xyflow/svelte';
   import { t } from '../../stores/i18n.svelte.js';
   import Monitor from '@lucide/svelte/icons/monitor';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let {
     id,
@@ -81,7 +82,7 @@
   <foreignObject x={labelX - 12} y={labelY + 18} width="24" height="20" style="overflow: visible;">
     <div
       class="edge-screen-badge"
-      title={data.screen.name}
+      title={objectDisplayName(data.screen, 'screen')}
       data-testid="transition-screen-badge"
     >
       <Monitor class="w-3 h-3" />

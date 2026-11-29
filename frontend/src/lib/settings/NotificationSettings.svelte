@@ -1,4 +1,6 @@
 <script>
+  import { objectDisplayDescription, objectDisplayName } from '../utils/systemLabels.js';
+  import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
   import FormField from '../components/FormField.svelte';
   import { notificationSettings as notificationSettingsApi } from '../api/notifications.js';
   import { authStore } from '../stores/auth.svelte.js';
@@ -114,7 +116,13 @@
     if (editingSetting) {
       translationEditor?.validate();
       await notificationSettingsApi.update(editingSetting.id, formData);
-      await translationEditor?.save();
+      try {
+        await translationEditor?.save();
+      } finally {
+        // Scheme labels elsewhere resolve from the cached catalog; refresh it
+        // even if saving the display-name overrides failed.
+        referenceDisplayCache.invalidateCatalog('notification_settings');
+      }
     } else {
       formData.created_by = authStore.currentUser?.id;
       await notificationSettingsApi.create(formData);
@@ -161,8 +169,12 @@
     {
       key: 'setting_info',
       label: t('settings.notifications.setting'),
-      render: (setting) =>
-        setting.name + (setting.description ? ` - ${setting.description}` : ''),
+      render: (setting) => {
+        // Display name/description include an admin's rename of the built-in scheme.
+        const name = objectDisplayName(setting, 'notification_setting');
+        const description = objectDisplayDescription(setting, 'notification_setting');
+        return name + (description ? ` - ${description}` : '');
+      },
     },
     {
       key: 'event_rules_info',
@@ -222,7 +234,7 @@
   onOpenCreate={openCreate}
   onOpenEdit={openEdit}
   confirmDeleteMessage={(setting) =>
-    t('settings.notifications.confirmDelete', { name: setting.name })}
+    t('settings.notifications.confirmDelete', { name: objectDisplayName(setting, 'notification_setting') })}
   createTitle={t('settings.notifications.createSetting')}
   editTitle={t('settings.notifications.editSetting')}
   confirmTestid="dialog-confirm"

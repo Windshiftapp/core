@@ -44,6 +44,7 @@
           href={`/workspaces/${task.workspace_id}/items/${task.id}`}
           statusName={task.status_name}
           statusBuiltinKey={task.status_builtin_key}
+          statusId={task.status_id}
           statusColor={task.status_color}
           priorityName={task.priority_name}
           priorityBuiltinKey={task.priority_builtin_key}

@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import { onMount } from 'svelte';
   import StateDisplay from '../components/StateDisplay.svelte';
   import { issueSync } from '../api/scm.js';
@@ -266,7 +267,7 @@
   });
 
   const statusOptions = $derived(
-    statuses.map(s => ({ value: String(s.id), label: s.name }))
+    statuses.map(s => ({ value: String(s.id), label: objectDisplayName(s, 'status') }))
   );
 
   const repoOptions = $derived(
@@ -386,7 +387,7 @@
           <div class="space-y-2">
             {#each statuses as status}
               <div class="flex items-center gap-3">
-                <span class="text-sm w-40 truncate" style="color: var(--ds-text);">{status.name}</span>
+                <span class="text-sm w-40 truncate" style="color: var(--ds-text);">{objectDisplayName(status, 'status')}</span>
                 <span class="text-xs" style="color: var(--ds-text-subtle);">{t('issueSync.mapsTo')}</span>
                 <NativeSelect
                   value={formData.reverse_status_mapping[String(status.id)] || ''}
