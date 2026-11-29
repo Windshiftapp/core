@@ -24,7 +24,6 @@
   import { useDebouncedAction } from '../composables/useDebouncedAction.svelte.js';
   import LocalizedObjectFields from '../settings/LocalizedObjectFields.svelte';
   import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
-  import { objectDisplayValue } from '../utils/systemLabels.js';
   import ScreenFieldLayoutEditor from '../editors/ScreenFieldLayoutEditor.svelte';
 
   // Bind to store values
@@ -62,9 +61,15 @@
   let screenCanonicalName = $state('');
   let screenCanonicalDescription = $state('');
   let translationEditor = $state(null);
+  // Identifies one dialog opening. A create dialog's editingScreen is null for
+  // every opening, so the screen itself cannot tell two dialogs apart.
+  let formSession = $state(0);
 
   function getScreenDisplayValue(screen, field) {
-    return objectDisplayValue(screen, field, 'screen');
+    // Directory rows are already localized by the paged endpoint. Resolving
+    // them through the shared catalog would fetch the entire (unpaginated)
+    // screen directory whenever a screen has no description.
+    return screen?.[`display_${field}`] ?? screen?.[field] ?? '';
   }
 
   onMount(async () => {
@@ -72,12 +77,14 @@
   });
 
   function startCreate() {
+    formSession += 1;
     screenEditorStore.startCreate();
   }
 
   function startEdit(screen) {
     screenCanonicalName = screen.name || '';
     screenCanonicalDescription = screen.description || '';
+    formSession += 1;
     screenEditorStore.startEdit(screen);
   }
 
@@ -106,10 +113,10 @@
       // Capture this dialog's editor and screen so a slow save never writes to,
       // or closes, a different dialog opened in the meantime.
       const editor = translationEditor;
-      const session = screenEditorStore.editingScreen;
+      const session = formSession;
       await screenEditorStore.saveScreen({ close: false });
       try {
-        if (screenEditorStore.editingScreen !== session) return;
+        if (formSession !== session) return;
         await editor?.save();
       } finally {
         // Screen labels elsewhere resolve from the cached catalog; refresh it
@@ -117,7 +124,7 @@
         referenceDisplayCache.invalidateCatalog('screens');
       }
       await screenEditorStore.loadScreens();
-      if (screenEditorStore.editingScreen === session) screenEditorStore.cancelForm();
+      if (formSession === session) screenEditorStore.cancelForm();
     } catch (error) {
       errorToast(t('dialogs.alerts.failedToSave', { error: error.message || error }));
     }

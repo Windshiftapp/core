@@ -1,5 +1,5 @@
 <script>
-  import { objectDisplayName } from '../utils/systemLabels.js';
+  import { hasCatalogMatch, objectDisplayName } from '../utils/systemLabels.js';
   import { configurationSets } from '../api/configuration.js';
   import Settings from '@lucide/svelte/icons/settings';
   import Workflow from '@lucide/svelte/icons/workflow';
@@ -40,11 +40,16 @@
   function getSystemReferenceName(value, builtinKey, type, id = null) {
     if (!value) return t('settings.configSets.noneAssigned');
     // Prefer the localized catalog entry: it carries an admin's rename even
-    // when only the display name (not the stored name) was changed.
+    // when only the display name (not the stored name) was changed. A catalog
+    // match that keeps the stored name is still a match, so an explicit
+    // override equal to the seeded name must not fall through to the locale
+    // default below.
     const objectType = REFERENCE_OBJECT_TYPES[type];
     if (objectType && id != null) {
-      const resolved = objectDisplayName({ id, name: value }, objectType);
-      if (resolved && resolved !== value) return resolved;
+      const reference = { id, name: value };
+      if (hasCatalogMatch(reference, objectType)) {
+        return objectDisplayName(reference, objectType) || value;
+      }
     }
     if (!builtinKey) return value;
     // A renamed built-in workflow keeps its new name; only the seeded default

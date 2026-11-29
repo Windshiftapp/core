@@ -267,7 +267,7 @@
   });
 
   const statusOptions = $derived(
-    statuses.map(s => ({ value: String(s.id), label: s.name }))
+    statuses.map(s => ({ value: String(s.id), label: objectDisplayName(s, 'status') }))
   );
 
   const repoOptions = $derived(
