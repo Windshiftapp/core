@@ -31,6 +31,8 @@ const CATALOG_LOOKUPS = {
   screen: (record) => referenceDisplayCache.getScreen(record.screen_id ?? record.id),
   // Workflow names are not unique, so workflows resolve by id only.
   workflow: (record) => referenceDisplayCache.getWorkflow(record.workflow_id ?? record.id),
+  notification_setting: (record) =>
+    referenceDisplayCache.getNotificationSetting(record.notification_setting_id ?? record.id),
 };
 
 function catalogDisplayValue(record, objectType, displayField) {

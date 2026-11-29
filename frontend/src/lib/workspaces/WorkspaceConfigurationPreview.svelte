@@ -1,4 +1,5 @@
 <script>
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import { configurationSets } from '../api/configuration.js';
   import Settings from '@lucide/svelte/icons/settings';
   import Workflow from '@lucide/svelte/icons/workflow';
@@ -25,6 +26,7 @@
 
   // Name the built-in workflow is seeded with (database/default_data_seed.go).
   const BUILTIN_WORKFLOW_SEED_NAME = 'Default Workflow';
+  const BUILTIN_NOTIFICATION_SEED_NAME = 'Default Notifications';
 
   // Names the built-in screens are seeded with (database/default_data_seed.go).
   const BUILTIN_SCREEN_SEED_NAMES = {
@@ -32,8 +34,18 @@
     default_create: 'Default Create Screen',
   };
 
-  function getSystemReferenceName(value, builtinKey, type) {
+  // Object-translation type for each referenced record kind.
+  const REFERENCE_OBJECT_TYPES = { screen: 'screen', workflow: 'workflow', notifications: 'notification_setting' };
+
+  function getSystemReferenceName(value, builtinKey, type, id = null) {
     if (!value) return t('settings.configSets.noneAssigned');
+    // Prefer the localized catalog entry: it carries an admin's rename even
+    // when only the display name (not the stored name) was changed.
+    const objectType = REFERENCE_OBJECT_TYPES[type];
+    if (objectType && id != null) {
+      const resolved = objectDisplayName({ id, name: value }, objectType);
+      if (resolved && resolved !== value) return resolved;
+    }
     if (!builtinKey) return value;
     // A renamed built-in workflow keeps its new name; only the seeded default
     // name is swapped for the locale's label.
@@ -48,7 +60,9 @@
       const translated = t(key);
       return translated !== key ? translated : value;
     }
-    if (type === 'notifications') return t('settings.configSets.defaults.notifications.name');
+    if (type === 'notifications') {
+      return value === BUILTIN_NOTIFICATION_SEED_NAME ? t('settings.configSets.defaults.notifications.name') : value;
+    }
     return value;
   }
 
@@ -127,7 +141,7 @@
         <div class="text-sm">
           <div style="color: var(--ds-text-subtle);">{t('settings.configSets.workflow')}</div>
           <div class="font-medium" style="color: var(--ds-text);">
-            {getSystemReferenceName(configurationSet.workflow_name, configurationSet.workflow_builtin_key, 'workflow')}
+            {getSystemReferenceName(configurationSet.workflow_name, configurationSet.workflow_builtin_key, 'workflow', configurationSet.workflow_id)}
           </div>
         </div>
       </div>
@@ -140,15 +154,15 @@
           <div class="space-y-1">
             <div class="flex justify-between">
               <span style="color: var(--ds-text-subtle);">{t('settings.configSets.createScreen')}</span>
-              <span class="font-medium" style="color: var(--ds-text);">{getSystemReferenceName(configurationSet.create_screen_name, configurationSet.create_screen_builtin_key, 'screen')}</span>
+              <span class="font-medium" style="color: var(--ds-text);">{getSystemReferenceName(configurationSet.create_screen_name, configurationSet.create_screen_builtin_key, 'screen', configurationSet.create_screen_id)}</span>
             </div>
             <div class="flex justify-between">
               <span style="color: var(--ds-text-subtle);">{t('settings.configSets.editScreen')}</span>
-              <span class="font-medium" style="color: var(--ds-text);">{getSystemReferenceName(configurationSet.edit_screen_name, configurationSet.edit_screen_builtin_key, 'screen')}</span>
+              <span class="font-medium" style="color: var(--ds-text);">{getSystemReferenceName(configurationSet.edit_screen_name, configurationSet.edit_screen_builtin_key, 'screen', configurationSet.edit_screen_id)}</span>
             </div>
             <div class="flex justify-between">
               <span style="color: var(--ds-text-subtle);">{t('settings.configSets.viewScreen')}</span>
-              <span class="font-medium" style="color: var(--ds-text);">{getSystemReferenceName(configurationSet.view_screen_name, configurationSet.view_screen_builtin_key, 'screen')}</span>
+              <span class="font-medium" style="color: var(--ds-text);">{getSystemReferenceName(configurationSet.view_screen_name, configurationSet.view_screen_builtin_key, 'screen', configurationSet.view_screen_id)}</span>
             </div>
           </div>
         </div>
@@ -160,7 +174,7 @@
         <div class="text-sm">
           <div style="color: var(--ds-text-subtle);">{t('settings.configSets.notifications')}</div>
           <div class="font-medium" style="color: var(--ds-text);">
-            {getSystemReferenceName(configurationSet.notification_setting_name, configurationSet.notification_setting_builtin_key, 'notifications')}
+            {getSystemReferenceName(configurationSet.notification_setting_name, configurationSet.notification_setting_builtin_key, 'notifications', configurationSet.notification_setting_id)}
           </div>
         </div>
       </div>

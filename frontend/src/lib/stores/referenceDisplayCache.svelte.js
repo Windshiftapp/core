@@ -1,5 +1,6 @@
 import { assets } from '../api/assets.js';
 import { screens as screensApi } from '../api/configuration.js';
+import { notificationSettings as notificationSettingsApi } from '../api/notifications.js';
 import { getUsers } from '../api/users.js';
 import { statuses as statusesApi, workflows as workflowsApi } from '../api/workflows.js';
 import { surfaceError } from './toasts.svelte.js';
@@ -16,8 +17,11 @@ function validAssetID(value) {
 // Load state for one lazily loaded catalog. `revision` changes on invalidate or
 // reset, so a response from an older request is never accepted.
 function catalogState(load) {
-  return { load, loaded: false, promise: null, revision: 0 };
+  return { load, loaded: false, promise: null, revision: 0, retryAt: 0 };
 }
+
+// After a failed catalog load, labels fall back for this long before retrying.
+const CATALOG_RETRY_DELAY_MS = 30_000;
 
 class ReferenceDisplayCache {
   users = $state([]);
@@ -28,12 +32,14 @@ class ReferenceDisplayCache {
   statuses = $state([]);
   screens = $state([]);
   workflows = $state([]);
+  notification_settings = $state([]);
 
   #usersPromise = null;
   #catalogs = {
     statuses: catalogState((options) => statusesApi.getAll({}, options)),
     screens: catalogState((options) => screensApi.getAll({}, options)),
     workflows: catalogState((options) => workflowsApi.getAll({}, options)),
+    notification_settings: catalogState((options) => notificationSettingsApi.getAll({}, options)),
   };
   // Only the authenticated app shell may fetch catalogs: the portal and public
   // boards share these label helpers but have no app session, and a 401 there
@@ -94,6 +100,11 @@ class ReferenceDisplayCache {
     return this.#catalogEntry('workflows', id);
   }
 
+  /** The localized notification scheme with this id, or undefined (safe while rendering). */
+  getNotificationSetting(id) {
+    return this.#catalogEntry('notification_settings', id);
+  }
+
   /** Called by the authenticated shell once a signed-in session exists. */
   enableCatalogs() {
     this.#catalogsEnabled = true;
@@ -107,6 +118,7 @@ class ReferenceDisplayCache {
     catalog.promise = null;
     // In-flight requests started before this point no longer apply.
     catalog.revision += 1;
+    catalog.retryAt = 0;
     this[name] = [];
   }
 
@@ -120,7 +132,12 @@ class ReferenceDisplayCache {
   // A missing catalog is fetched once, outside the current render.
   #ensureCatalog(name) {
     const catalog = this.#catalogs[name];
-    if (this.#catalogsEnabled && !catalog.loaded && !catalog.promise) {
+    if (
+      this.#catalogsEnabled &&
+      !catalog.loaded &&
+      !catalog.promise &&
+      Date.now() >= catalog.retryAt
+    ) {
       queueMicrotask(() => this.#loadCatalog(name));
     }
   }
@@ -142,10 +159,10 @@ class ReferenceDisplayCache {
       })
       .catch((error) => {
         if (!current()) return [];
-        // Labels fall back to the stored or built-in names. Don't retry on
-        // every render; invalidateCatalog() or reset() allows another attempt.
+        // Labels fall back to the stored or built-in names; retry after a
+        // short delay rather than on every render.
         surfaceError(error, { context: `${name} display references`, silent: true });
-        catalog.loaded = true;
+        catalog.retryAt = Date.now() + CATALOG_RETRY_DELAY_MS;
         return this[name];
       })
       .finally(() => {
@@ -261,10 +278,12 @@ class ReferenceDisplayCache {
     this.statuses = [];
     this.screens = [];
     this.workflows = [];
+    this.notification_settings = [];
     for (const catalog of Object.values(this.#catalogs)) {
       catalog.loaded = false;
       catalog.promise = null;
       catalog.revision += 1;
+      catalog.retryAt = 0;
     }
     // #catalogsEnabled survives resets: scope navigation resets this cache
     // inside the authenticated shell, and only that shell ever enables it.
