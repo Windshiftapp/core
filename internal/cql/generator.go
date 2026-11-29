@@ -393,6 +393,56 @@ func (g *SQLGenerator) generateWorkspaceInExpression(node *ASTNode) (sql string,
 	return fmt.Sprintf("(%s OR %s)", nameMatch, keyMatch), args, nil
 }
 
+func isKeyRangeOperator(op string) bool {
+	switch op {
+	case "<", "<=", ">", ">=":
+		return true
+	}
+	return false
+}
+
+// splitItemKey parses a KEY-NUMBER item key. The split is right-anchored
+// because legacy personal-workspace keys may contain dashes, so the item
+// number is everything after the last dash.
+func splitItemKey(raw string) (workspaceKey string, itemNumber int, ok bool) {
+	raw = strings.TrimSpace(raw)
+	lastDash := strings.LastIndex(raw, "-")
+	if lastDash <= 0 {
+		return "", 0, false
+	}
+	numPart := raw[lastDash+1:]
+	if numPart == "" {
+		return "", 0, false
+	}
+	for i := 0; i < len(numPart); i++ {
+		if numPart[i] < '0' || numPart[i] > '9' {
+			return "", 0, false
+		}
+	}
+	num, err := strconv.Atoi(numPart)
+	if err != nil || num <= 0 {
+		return "", 0, false
+	}
+	return raw[:lastDash], num, true
+}
+
+// generateKeyRangeComparison compares item keys numerically within the
+// referenced workspace rather than lexicographically on "KEY-NUMBER".
+func (g *SQLGenerator) generateKeyRangeComparison(node *ASTNode) (sql string, args []any, err error) {
+	if node.Right == nil ||
+		(node.Right.Type != NodeIdentifier && (node.Right.Type != NodeLiteral || node.Right.DataType != STRING)) {
+		return "", nil, fmt.Errorf("key comparison with %s requires a KEY-NUMBER value", node.Operator)
+	}
+	workspaceKey, itemNumber, ok := splitItemKey(node.Right.Value)
+	if !ok {
+		return "", nil, fmt.Errorf("invalid item key %q for %s comparison: expected KEY-NUMBER format", node.Right.Value, node.Operator)
+	}
+	prefix := g.aliasPrefix
+	return fmt.Sprintf("(LOWER(%sw.key) = LOWER(?) AND %si.workspace_item_number %s ?)", prefix, prefix, node.Operator),
+		[]any{workspaceKey, itemNumber},
+		nil
+}
+
 // generateLabelComparison matches global labels attached through item_labels.
 func (g *SQLGenerator) generateLabelComparison(node *ASTNode) (sql string, args []any, err error) {
 	prefix := g.aliasPrefix
@@ -610,6 +660,15 @@ func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any
 	// Milestones use the item_milestones junction.
 	if node.Left.Type == NodeIdentifier && isMilestoneField(node.Left.Value) {
 		return g.generateMilestoneComparison(node)
+	}
+
+	// Item key range comparisons compare the numeric item number within the
+	// referenced workspace instead of doing lexicographical string comparison.
+	if g.entityType == EntityTypeItem &&
+		node.Left.Type == NodeIdentifier &&
+		strings.EqualFold(node.Left.Value, "key") &&
+		isKeyRangeOperator(node.Operator) {
+		return g.generateKeyRangeComparison(node)
 	}
 
 	// Non-scalar custom fields need storage-shape-specific SQL.
