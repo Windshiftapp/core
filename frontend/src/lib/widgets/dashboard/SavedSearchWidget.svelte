@@ -9,6 +9,8 @@
   import { t } from '../../stores/i18n.svelte.js';
   import { itemModalStore } from '../../stores/itemModalStore.svelte.js';
   import DashboardItemRow from './DashboardItemRow.svelte';
+  import Button from '../../components/Button.svelte';
+  import { toHotkeyString } from '../../utils/keyboardShortcuts.js';
   import {
     resolveDensity,
     resolveRowCount,
@@ -233,16 +235,17 @@
       {:else if collections.length === 0}
         <div class="flex flex-col items-center gap-3">
           <p class="text-xs">{t('widgets.savedSearch.noCollections')}</p>
-          <button
-            type="button"
-            class="inline-flex items-center gap-2 rounded border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-[var(--ds-background-neutral-hovered)] focus:outline-none focus:ring-2 focus:ring-[var(--ds-border-focused)]"
-            style="border-color: var(--ds-border); color: var(--ds-text); background-color: var(--ds-surface-raised);"
+          <Button
+            variant="secondary"
+            size="small"
+            icon={Plus}
             onclick={createCollection}
-            data-testid="saved-search-create-collection"
+            dataTestid="saved-search-create-collection"
+            keyboardHint="A"
+            hotkeyConfig={{ key: toHotkeyString('collections', 'add'), guard: () => true }}
           >
-            <Plus class="h-4 w-4" />
             {t('collections.newCollection')}
-          </button>
+          </Button>
         </div>
       {:else}
         <div class="w-full max-w-sm text-left">

@@ -6,6 +6,7 @@
   import Settings from '@tabler/icons-svelte-runes/icons/settings';
   import Toggle from '../components/Toggle.svelte';
   import Tooltip from '../components/Tooltip.svelte';
+  import Button from '../components/Button.svelte';
   import {
     COLLECTION_VIEW_IDS,
     testNavigationItems,
@@ -284,17 +285,16 @@
     </section>
 
     {#if isCollectionScope}
-      <button
-        type="button"
-        class="mt-6 inline-flex items-center gap-2 text-sm rounded px-3 py-2 transition-colors hover:bg-[var(--ds-background-neutral)] disabled:opacity-50"
-        style="color: var(--ds-text-subtle);"
-        data-testid="nav-config-reset"
+      <Button
+        variant="ghost"
+        class="mt-6"
+        dataTestid="nav-config-reset"
         disabled={saving}
         onclick={resetToInherited}
       >
         <Rotate size={15} />
         {t('navConfig.resetToInherited')}
-      </button>
+      </Button>
     {/if}
   {/if}
 </div>

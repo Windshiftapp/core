@@ -46,6 +46,7 @@
   import ItemKey from '../../components/ItemKey.svelte';
   import { SYSTEM_FIELDS } from '../../stores/fieldConfig.js';
   import Button from '../../components/Button.svelte';
+  import ButtonGroup from '../../components/ButtonGroup.svelte';
   import StateDisplay from '../../components/StateDisplay.svelte';
   import VirtualRows from '../../components/VirtualRows.svelte';
   import { useRoadmapVirtualRows } from './useRoadmapVirtualRows.svelte';
@@ -1324,18 +1325,21 @@
       <div class="flex items-center justify-between mb-4 gap-3">
         <div class="flex items-center gap-2">
           <!-- Zoom controls -->
-          <div class="flex rounded overflow-hidden" style="border: 1px solid var(--ctx-border, var(--ds-border)); background-color: var(--ctx-surface, var(--ds-surface));">
-            {#each [['week', t('collections.roadmapZoomWeek')], ['month', t('collections.roadmapZoomMonth')], ['quarter', t('collections.roadmapZoomQuarter')]] as [z, label]}
-              <button
-                data-testid="roadmap-zoom-{z}"
-                class="px-3 py-1.5 text-xs font-medium transition-colors"
-                style={zoom === z ? 'background-color: var(--ds-accent-blue-subtle); color: var(--ds-text-info);' : `color: var(--ds-text-subtle);`}
-                onclick={() => zoom = z}
-              >
-                {label}
-              </button>
-            {/each}
-          </div>
+          <ButtonGroup testid="roadmap-zoom-group">
+            {#snippet children(segment)}
+              {#each [['week', t('collections.roadmapZoomWeek')], ['month', t('collections.roadmapZoomMonth')], ['quarter', t('collections.roadmapZoomQuarter')]] as [z, label]}
+                <button
+                  type="button"
+                  class={segment}
+                  data-active={zoom === z}
+                  data-testid="roadmap-zoom-{z}"
+                  onclick={() => zoom = z}
+                >
+                  {label}
+                </button>
+              {/each}
+            {/snippet}
+          </ButtonGroup>
 
           <!-- Navigation -->
           <Tooltip content={t('collections.roadmapScrollLeft')}>
@@ -1372,17 +1376,16 @@
 
         <div class="flex items-center justify-end">
           {#if isAwayFromToday}
-            <button
-              data-testid="roadmap-return-today"
-              class="inline-flex items-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-colors"
-              style="color: var(--ds-text-subtle); border: 1px solid var(--ds-border-subtle, var(--ds-border)); background-color: transparent;"
+            <Button
+              variant="ghost"
+              size="small"
+              dataTestid="roadmap-return-today"
+              icon={RotateCcw}
               title={t('collections.roadmapToday')}
-              aria-label={t('collections.roadmapToday')}
               onclick={goToToday}
             >
-              <RotateCcw class="h-3.5 w-3.5" />
               {t('collections.roadmapToday')}
-            </button>
+            </Button>
           {/if}
         </div>
 
@@ -1404,13 +1407,13 @@
       {#if !roadmapConfig.start_field_id}
         <div class="flex flex-col items-center justify-center py-20" style="color: var(--ctx-text-subtle, var(--ds-text-subtle));">
           <p class="text-sm">{t('collections.roadmapNoConfig')}</p>
-          <button
-            class="mt-3 px-4 py-2 text-sm font-medium rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            style="background-color: var(--ds-accent-blue-subtle); color: var(--ds-text-info);"
+          <Button
+            variant="primary"
+            class="mt-3"
             onclick={() => settingsOpen = true}
           >
             {t('collections.roadmapSettings')}
-          </button>
+          </Button>
         </div>
       {:else}
         <!-- Split layout: Tree Panel + Resize Handle + Timeline -->

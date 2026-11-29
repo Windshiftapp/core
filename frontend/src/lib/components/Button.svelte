@@ -5,7 +5,7 @@
     import { cn } from '../utils/cn.js';
 
   let {
-    /** @type {'default'|'primary'|'secondary'|'context'|'danger'|'danger-ghost'|'selected'|'ghost'|'link'} */
+    /** @type {'default'|'primary'|'secondary'|'context'|'danger'|'danger-ghost'|'selected'|'ghost'|'link'|'warning'} */
     variant = 'default',
     /** @type {'small'|'medium'|'large'|'sm'} */
     size = 'medium',
@@ -114,6 +114,7 @@
     context: 'bg-[var(--ctx-surface,var(--ds-background-neutral))] hover:bg-[var(--ctx-hover-bg,var(--ds-surface-hovered))] focus:ring-2 focus:ring-[var(--ctx-border-focused,var(--ds-border-focused))] text-[var(--ds-text)]',
     danger: 'bg-[var(--ds-background-danger-bold)] hover:bg-[var(--ds-background-danger-bold-hovered)] text-[var(--ds-text-on-danger)]',
     'danger-ghost': 'bg-transparent text-[var(--ds-text-danger)] hover:bg-[var(--ds-background-danger-bold)] hover:text-[var(--ds-text-on-danger)]',
+    warning: 'bg-[var(--ds-accent-yellow-subtle)] text-[var(--ds-text-warning)] hover:opacity-90',
     selected: 'bg-[var(--ds-background-brand-bold-pressed)] hover:bg-[var(--ds-background-brand-bold-hovered)] text-[var(--ds-text-on-interactive-pressed)] hover:text-[var(--ds-text-on-interactive-hovered)]',
     ghost: 'bg-transparent hover:bg-[var(--ctx-active-bg,var(--ds-background-neutral-hovered,#f3f4f6))] focus:ring-2 focus:ring-ds-border-bold text-[var(--ctx-text,var(--ds-text,#374151))]',
     link: 'bg-transparent hover:underline focus-visible:underline text-[var(--ds-text-link)] hover:text-[var(--ds-text-link-hovered)] border-none p-0'
@@ -137,6 +138,7 @@
     context: 'bg-[var(--ds-background-neutral)] border-[var(--ctx-border,var(--ds-border))] text-[var(--ds-text)]',
     danger: 'bg-[var(--ds-background-danger-bold-hovered)] border-[var(--ds-danger)] text-[var(--ds-text-on-danger)]',
     'danger-ghost': 'bg-[var(--ds-background-danger-bold-hovered)] border-[var(--ds-danger)] text-[var(--ds-text-on-danger)]',
+    warning: 'bg-[var(--ds-accent-yellow-subtle)] border-[var(--ds-border)] text-[var(--ds-text-warning)]',
     selected: 'border-[var(--ds-border)] text-current',
     ghost: 'bg-[var(--ds-background-neutral)] border-[var(--ds-border)] text-[var(--ds-text-subtle)]',
     link: 'bg-[var(--ds-background-neutral)] border-[var(--ds-border)] text-[var(--ds-text-subtle)]'

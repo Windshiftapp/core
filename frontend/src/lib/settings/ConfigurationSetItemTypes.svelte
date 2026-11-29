@@ -8,6 +8,7 @@
   import WorkflowPicker from '../pickers/WorkflowPicker.svelte';
   import ConditionSetPicker from '../pickers/ConditionSetPicker.svelte';
   import ApprovalSetPicker from '../pickers/ApprovalSetPicker.svelte';
+  import Button from '../components/Button.svelte';
   import { objectDisplayName } from '../utils/systemLabels.js';
 
   let {
@@ -229,19 +230,14 @@
                   />
                 </td>
                 <td class="px-4 py-3">
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1.5 px-2 py-1 rounded text-sm hover:opacity-80"
-                    style="color: var(--ds-text-subtle);"
+                  <Button
+                    variant="ghost"
+                    size="small"
+                    icon={expandedScreenRows.has(itemType.id) ? ChevronDown : ChevronRight}
                     onclick={() => toggleScreens(itemType.id)}
                   >
-                    {#if expandedScreenRows.has(itemType.id)}
-                      <ChevronDown class="w-4 h-4" />
-                    {:else}
-                      <ChevronRight class="w-4 h-4" />
-                    {/if}
-                    <span>{screenSummary(config)}</span>
-                  </button>
+                    {screenSummary(config)}
+                  </Button>
                 </td>
               </tr>
               {#if expandedScreenRows.has(itemType.id)}

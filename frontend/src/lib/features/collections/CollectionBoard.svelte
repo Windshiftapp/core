@@ -2416,20 +2416,19 @@
         <!-- Load More -->
         {#if activeItemsHasMore}
           <div class="mt-6 text-center">
-            <button
-              data-testid="board-load-more"
+            <Button
+              variant="context"
+              dataTestid="board-load-more"
+              loading={activeItemsLoadingMore}
               onclick={() => searchActive
                 ? search.loadMore()
                 : collectionStore.loadMoreItems()}
-              disabled={activeItemsLoadingMore}
-              class="px-4 py-2 text-sm  rounded-lg border transition-colors"
-              style="{styles.glassStyle?.(12) ?? ''} {styles.glassTextStyle ?? ''}"
             >
               {activeItemsLoadingMore ? t('common.loading') : t('common.loadMore')}
-              {#if activeItemsRemainingCount > 0 && !iterationFilterId}
+              {#if !activeItemsLoadingMore && activeItemsRemainingCount > 0 && !iterationFilterId}
                 ({activeItemsRemainingCount} {t('common.remaining')})
               {/if}
-            </button>
+            </Button>
           </div>
         {/if}
 

@@ -1509,15 +1509,15 @@ import NativeSelect from '../../components/NativeSelect.svelte';
               </span>
             </div>
             <div class="flex items-center gap-2">
-              <button
-                onclick={openFullDetails}
-                class="inline-flex items-center gap-2 px-3 py-1.5 bg-[var(--ds-interactive)] text-white rounded hover:bg-[var(--ds-interactive-hovered)] transition-colors text-sm font-medium"
+              <Button
+                variant="primary"
+                icon={ExternalLink}
                 title="Open full details (⇧F)"
+                keyboardHint="⇧F"
+                onclick={openFullDetails}
               >
-                <ExternalLink class="w-4 h-4" />
                 {t('items.fullDetails')}
-                <span class="ml-1 px-1.5 py-0.5 bg-[var(--ds-interactive-hovered)] bg-opacity-50 rounded text-xs font-mono">⇧F</span>
-              </button>
+              </Button>
               <button
                 onclick={closeModal}
                 class="modal-close p-2 rounded transition-colors"

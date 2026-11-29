@@ -10,6 +10,7 @@
   import { agentRuns } from '../../api/agentRuns.js';
   import Lozenge from '../../components/Lozenge.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
+  import Button from '../../components/Button.svelte';
   import { formatAuthenticatedDateTime as formatDateTimeLocale } from '../../utils/authenticatedDateFormatter.js';
   import { formatCostUSD, hasMeteredUsage } from '../../utils/llmUsage.js';
   import { t } from '../../stores/i18n.svelte.js';
@@ -302,34 +303,33 @@
       </span>
       <div class="flex items-center gap-2">
         {#if canCancel && activeRun}
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            style="border: 1px solid var(--ds-border-danger, #f87171); color: var(--ds-text-danger, #b91c1c); background-color: transparent;"
+          <Button
+            variant="danger-ghost"
+            size="small"
+            icon={Ban}
+            loading={canceling}
             onclick={() => doCancel(cancelRequested)}
-            disabled={canceling}
             title={cancelRequested
               ? 'The run is still active — force it to canceled regardless of the runner'
               : 'Ask the runner to stop this run'}
-            data-testid="agent-cancel-button"
+            dataTestid="agent-cancel-button"
           >
-            <Ban class="w-3 h-3" />
             {canceling ? 'Canceling…' : cancelRequested ? 'Force cancel' : 'Cancel run'}
-          </button>
+          </Button>
         {/if}
         {#if canRerun}
-          <button
-            type="button"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            style="border: 1px solid var(--ds-border); color: var(--ds-text); background-color: transparent;"
-            onclick={doRerun}
+          <Button
+            variant="secondary"
+            size="small"
+            icon={RefreshCw}
+            loading={rerunning}
             disabled={rerunning || hasActiveRun}
+            onclick={doRerun}
             title={hasActiveRun ? t('items.agentRerunBusy') : t('items.agentRerunTitle')}
-            data-testid="agent-rerun-button"
+            dataTestid="agent-rerun-button"
           >
-            <RefreshCw class={`w-3 h-3 ${rerunning ? 'animate-spin' : ''}`} />
             {rerunning ? t('items.agentRerunStarting') : hasActiveRun ? t('items.agentRerunBusy') : t('items.agentRerunLabel')}
-          </button>
+          </Button>
         {/if}
       </div>
     </div>

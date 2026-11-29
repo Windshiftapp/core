@@ -43,6 +43,7 @@
   import { isSystemFieldAvailableInEffectiveConfig } from '../../utils/screenFields.js';
   import BacklogFieldSelector from './BacklogFieldSelector.svelte';
   import BulkActionToolbar from './BulkActionToolbar.svelte';
+  import Button from '../../components/Button.svelte';
   import ButtonGroup from '../../components/ButtonGroup.svelte';
   import CheckSquare from '@lucide/svelte/icons/square-check';
   import { useListColumnConfig } from './listColumnConfig.svelte.js';
@@ -873,18 +874,17 @@
           <!-- Load More -->
           {#if collectionStore.backlogHasMore}
             <div class="mt-6 text-center">
-              <button
-                data-testid="backlog-load-more"
+              <Button
+                variant="context"
+                dataTestid="backlog-load-more"
+                loading={collectionStore.backlogLoadingMore}
                 onclick={() => collectionStore.loadMoreBacklog()}
-                disabled={collectionStore.backlogLoadingMore}
-                class="px-4 py-2 text-sm font-medium rounded-lg border transition-colors"
-                style="{styles.glassStyle?.(12) ?? ''} {styles.glassTextStyle ?? ''}"
               >
                 {collectionStore.backlogLoadingMore ? t('common.loading') : t('common.loadMore')}
-                {#if collectionStore.backlogPagination?.total_items}
+                {#if !collectionStore.backlogLoadingMore && collectionStore.backlogPagination?.total_items}
                   ({backlogRemaining} {t('common.remaining')})
                 {/if}
-              </button>
+              </Button>
             </div>
           {/if}
 

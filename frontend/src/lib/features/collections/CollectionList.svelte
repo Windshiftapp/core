@@ -493,18 +493,17 @@
         {#if search.active}
           {#if search.hasMore}
             <div class="mt-6 text-center">
-              <button
-                data-testid="list-search-load-more"
+              <Button
+                variant="context"
+                dataTestid="list-search-load-more"
+                loading={search.loadingMore}
                 onclick={() => search.loadMore()}
-                disabled={search.loadingMore}
-                class="px-4 py-2 text-sm rounded-lg border transition-colors"
-                style="border-color: var(--ctx-border, var(--ds-border)); color: var(--ds-text);"
               >
                 {search.loadingMore ? t('common.loading') : t('common.loadMore')}
-                {#if search.remainingCount > 0}
+                {#if !search.loadingMore && search.remainingCount > 0}
                   ({search.remainingCount} {t('common.remaining')})
                 {/if}
-              </button>
+              </Button>
             </div>
           {:else}
             <div class="mt-4 text-sm text-center" style="color: var(--ctx-text-subtle, var(--ds-text-subtle));" data-testid="list-search-summary">

@@ -8,6 +8,7 @@
   import IconSun from '@tabler/icons-svelte-runes/icons/sun';
   import IconX from '@tabler/icons-svelte-runes/icons/x';
   import Card from '../../components/Card.svelte';
+  import Button from '../../components/Button.svelte';
   import StatCard from '../../components/StatCard.svelte';
   import DataTable from '../../components/DataTable.svelte';
   import { getLLMProviderStatus, getBriefingFailures, getBriefingHealth } from '../../api/diagnostics.js';
@@ -205,15 +206,15 @@
                 {/if}
               </div>
               {#if p.has_dynamic_models}
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1.5 text-sm px-2.5 py-1.5 rounded-md transition-colors flex-shrink-0"
-                  style="color: var(--ds-text); background-color: var(--ds-surface-raised); border: 1px solid var(--ds-border-subtle);"
+                <Button
+                  variant="secondary"
+                  size="small"
+                  loading={refreshing[p.type]}
                   onclick={() => refreshProvider(p.type)}
-                  disabled={refreshing[p.type]}
+                  class="flex-shrink-0"
                 >
                   {refreshing[p.type] ? 'Refreshing…' : 'Refresh catalog'}
-                </button>
+                </Button>
               {/if}
             </div>
           </Card>

@@ -7,6 +7,7 @@
   import { zammadTickets } from '../api/integrations.js';
   import { authStore } from '../stores/auth.svelte.js';
   import { t } from '../stores/i18n.svelte.js';
+  import Button from '../components/Button.svelte';
   import { formatDateTimeLocale, getUserTimezone } from '../utils/dateFormatter.js';
   import { safeHref } from '../utils/sanitize';
   import {
@@ -179,18 +180,17 @@
     <div class="space-y-4" data-testid="zammad-support-overview">
       <div class="flex items-center justify-between gap-2">
         <p class="text-xs" style="color: var(--ds-text-subtle);">{t('zammad.overview.observedHint')}</p>
-        <button
-          type="button"
-          class="inline-flex flex-shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+        <Button
+          variant="link"
+          size="small"
+          icon={RefreshCw}
+          loading={loading}
           onclick={() => loadOverview(workspaceId)}
-          disabled={loading}
           title={t('zammad.overview.refresh')}
-          aria-label={t('zammad.overview.refresh')}
-          style="color: var(--ds-link);"
+          class="flex-shrink-0"
         >
-          <RefreshCw class={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span>{t('zammad.overview.refresh')}</span>
-        </button>
+          {t('zammad.overview.refresh')}
+        </Button>
       </div>
 
       <dl class="grid grid-cols-2 sm:grid-cols-4 gap-2">

@@ -5,6 +5,7 @@
   import IconTrash from '@tabler/icons-svelte-runes/icons/trash';
   import Card from '../../components/Card.svelte';
   import Input from '../../components/Input.svelte';
+  import Button from '../../components/Button.svelte';
 
   let {
     title,
@@ -89,16 +90,15 @@
       {/if}
     </div>
     {#if showRefresh}
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="small"
+        icon={IconRefresh}
+        loading={loading}
         onclick={refresh}
-        disabled={loading}
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border"
-        style="border-color: var(--ds-border); background-color: var(--ds-surface-raised); color: var(--ds-text);"
       >
-        <IconRefresh size={14} stroke={1.75} />
         {loading ? loadingLabel : refreshLabel}
-      </button>
+      </Button>
     {/if}
   </div>
 
@@ -133,15 +133,14 @@
           />
           <span style="color: var(--ds-text-subtle);">{purgeHint}</span>
         </div>
-        <button
-          type="button"
+        <Button
+          variant="danger-ghost"
+          size="small"
+          loading={purging}
           onclick={onPurge}
-          disabled={purging}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border"
-          style="border-color: var(--ds-border-danger); background-color: var(--ds-surface-raised); color: var(--ds-text-danger);"
         >
           {purging ? purgeLoadingLabel : purgeButtonLabel}
-        </button>
+        </Button>
       </div>
     </Card>
   {/if}

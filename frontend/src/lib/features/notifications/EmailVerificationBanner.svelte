@@ -4,6 +4,7 @@
   import X from '@lucide/svelte/icons/x';
   import { auth } from '../../api/auth.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import Button from '../../components/Button.svelte';
 
   let { show = false, ondismiss } = $props();
 
@@ -57,19 +58,15 @@
           {:else if resendError}
             <span class="text-sm" style="color: var(--ds-text-danger);">{resendError}</span>
           {/if}
-          <button
+          <Button
+            variant="warning"
+            size="small"
+            icon={RefreshCw}
+            loading={resending}
             onclick={handleResend}
-            disabled={resending}
-            class="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-ds-text-warning bg-ds-accent-yellow-subtle rounded-md hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ds-warning disabled:opacity-50"
           >
-            {#if resending}
-              <RefreshCw class="h-4 w-4 animate-spin" />
-              {t('notifications.sending')}
-            {:else}
-              <RefreshCw class="h-4 w-4" />
-              {t('notifications.resendEmail')}
-            {/if}
-          </button>
+            {resending ? t('notifications.sending') : t('notifications.resendEmail')}
+          </Button>
           <button
             onclick={handleDismiss}
             class="p-1.5 text-ds-icon-warning hover:opacity-80 hover:bg-ds-accent-yellow-subtle rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ds-warning"
