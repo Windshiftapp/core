@@ -988,14 +988,18 @@ import NativeSelect from '../../components/NativeSelect.svelte';
   }
 
   // Reactive statement to handle itemId changes for navigation between items.
-  // Stale-while-revalidate: keep the previous item rendered while the new one
-  // loads so the swap is atomic instead of skeleton-flashing.
+  // A switch is an atomic swap: the destination is loaded with first-load
+  // placeholders, so a new destination supersedes an in-flight load instead of
+  // waiting for it. Only a reload of the identity that is already loading is
+  // skipped to avoid a duplicate request.
   $effect(() => {
     const lookupKey = lookupIdentity(workspaceKey, itemNumber);
     const lookupChanged = lookupKey != null && lookupKey !== previousLookupKey;
+    const reloadsLoadingItem =
+      itemDetailStore.loading && String(itemId) === String(itemDetailStore.itemId);
     if (
       (String(itemId) !== String(previousItemId) || lookupChanged) &&
-      !itemDetailStore.loading
+      !reloadsLoadingItem
     ) {
       previousItemId = itemId;
       previousLookupKey = lookupKey;
