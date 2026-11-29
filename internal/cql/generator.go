@@ -383,6 +383,66 @@ func (g *SQLGenerator) generateWorkspaceInExpression(node *ASTNode) (sql string,
 	return fmt.Sprintf("(%s OR %s)", nameMatch, keyMatch), args, nil
 }
 
+// isUserField identifies user-ID-backed fields whose string/identifier values
+// resolve against users (username, email, full name) and groups (group name).
+func isUserField(entityType EntityType, fieldName string) bool {
+	switch strings.ToLower(fieldName) {
+	case "creator", "creator_id", "creatorid":
+		return true
+	case "assignee", "assignee_id", "assigneeid", "reporter", "reporter_id", "reporterid":
+		return entityType == EntityTypeItem
+	case "createdby", "created_by":
+		return entityType == EntityTypeAsset
+	}
+	return false
+}
+
+func isUserNameNode(node *ASTNode) bool {
+	if node == nil {
+		return false
+	}
+	return node.Type == NodeIdentifier || (node.Type == NodeLiteral && node.DataType == STRING)
+}
+
+// generateUserComparison resolves string/identifier user values on =, !=, and ~
+// against users (username, email, full name) and — for equality — group names,
+// keeping numeric ID and function comparisons on the direct integer path.
+func (g *SQLGenerator) generateUserComparison(node *ASTNode) (sql string, args []any, err error) {
+	leftSQL, leftArgs, err := g.generateNode(node.Left)
+	if err != nil {
+		return "", nil, err
+	}
+	value := node.Right.Value
+
+	switch node.Operator {
+	case "=", "!=", "<>":
+		groupSubquery := "SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.name) = LOWER(?)"
+		userSubquery := "SELECT u.id FROM users u WHERE LOWER(u.username) = LOWER(?) OR LOWER(u.email) = LOWER(?) OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) = LOWER(?)"
+		subquery := groupSubquery + " UNION " + userSubquery
+
+		args = make([]any, 0, 2*len(leftArgs)+4)
+		args = append(args, leftArgs...)
+		args = append(args, leftArgs...)
+		args = append(args, value, value, value, value)
+		if node.Operator == "=" {
+			return fmt.Sprintf("(%s IS NOT NULL AND %s IN (%s))", leftSQL, leftSQL, subquery), args, nil
+		}
+		return fmt.Sprintf("(%s IS NOT NULL AND %s NOT IN (%s))", leftSQL, leftSQL, subquery), args, nil
+
+	case "~":
+		escaped := escapeLikePattern(value)
+		subquery := `SELECT u.id FROM users u WHERE LOWER(u.username) LIKE '%' || LOWER(?) || '%' ESCAPE '\' OR LOWER(u.email) LIKE '%' || LOWER(?) || '%' ESCAPE '\' OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) LIKE '%' || LOWER(?) || '%' ESCAPE '\'`
+		args = make([]any, 0, 2*len(leftArgs)+3)
+		args = append(args, leftArgs...)
+		args = append(args, leftArgs...)
+		args = append(args, escaped, escaped, escaped)
+		return fmt.Sprintf("(%s IS NOT NULL AND %s IN (%s))", leftSQL, leftSQL, subquery), args, nil
+
+	default:
+		return "", nil, fmt.Errorf("operator %q is not supported for user name comparisons", node.Operator)
+	}
+}
+
 // generateLabelComparison matches global labels attached through item_labels.
 func (g *SQLGenerator) generateLabelComparison(node *ASTNode) (sql string, args []any, err error) {
 	prefix := g.aliasPrefix
@@ -600,6 +660,12 @@ func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any
 	// Milestones use the item_milestones junction.
 	if node.Left.Type == NodeIdentifier && isMilestoneField(node.Left.Value) {
 		return g.generateMilestoneComparison(node)
+	}
+
+	// User fields with string/identifier values resolve against users and groups
+	// instead of comparing an integer FK column against text.
+	if node.Left.Type == NodeIdentifier && isUserField(g.entityType, node.Left.Value) && isUserNameNode(node.Right) {
+		return g.generateUserComparison(node)
 	}
 
 	// Non-scalar custom fields need storage-shape-specific SQL.
@@ -822,14 +888,9 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 	}
 
 	// Smart reference field handling: use the name field when any value is a name.
-	hasStringValue := false
 	hasReferenceNameValue := false
 	for _, valueNode := range node.Values.Arguments {
-		if valueNode.DataType == STRING {
-			hasStringValue = true
-			hasReferenceNameValue = true
-		}
-		if valueNode.DataType == IDENTIFIER && semantics.referenceNameField != "" {
+		if valueNode.DataType == STRING || (valueNode.DataType == IDENTIFIER && semantics.referenceNameField != "") {
 			hasReferenceNameValue = true
 			break
 		}
@@ -845,20 +906,22 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 		}
 	}
 
-	// User field IN with string values: resolve group names to member user IDs via subquery
+	// User field IN with string/identifier values: resolve group names and user
+	// usernames, emails, and full names to user IDs via subquery.
 	isUserFieldIn := false
-	if node.Field.Type == NodeIdentifier && hasStringValue {
-		fn := strings.ToLower(node.Field.Value)
-		if fn == "assignee" || fn == "assignee_id" || fn == "assigneeid" ||
-			fn == "creator" || fn == "creator_id" || fn == "creatorid" ||
-			fn == "reporter" || fn == "reporter_id" || fn == "reporterid" {
-			isUserFieldIn = true
+	if node.Field.Type == NodeIdentifier && isUserField(g.entityType, node.Field.Value) {
+		for _, valueNode := range node.Values.Arguments {
+			if valueNode.DataType == STRING || valueNode.DataType == IDENTIFIER {
+				isUserFieldIn = true
+				break
+			}
 		}
 	}
 
 	if isUserFieldIn {
-		var placeholders []string
-		var valueArgs []any
+		placeholders := make([]string, 0, len(node.Values.Arguments))
+		valueArgs := make([]any, 0, len(node.Values.Arguments))
+		args = append(args, fieldArgs...)
 		args = append(args, fieldArgs...)
 		for _, valueNode := range node.Values.Arguments {
 			placeholders = append(placeholders, "LOWER(?)")
@@ -866,7 +929,8 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 		}
 		placeholderList := strings.Join(placeholders, ", ")
 
-		// Append value args 3x: group name match, username match, email match
+		// Append value args 4x: group name, username, email, and full name match
+		args = append(args, valueArgs...)
 		args = append(args, valueArgs...)
 		args = append(args, valueArgs...)
 		args = append(args, valueArgs...)
@@ -876,8 +940,8 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 			placeholderList,
 		)
 		userSubquery := fmt.Sprintf(
-			"SELECT u.id FROM users u WHERE LOWER(u.username) IN (%s) OR LOWER(u.email) IN (%s)",
-			placeholderList, placeholderList,
+			"SELECT u.id FROM users u WHERE LOWER(u.username) IN (%s) OR LOWER(u.email) IN (%s) OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) IN (%s)",
+			placeholderList, placeholderList, placeholderList,
 		)
 		subquery := groupSubquery + " UNION " + userSubquery
 
