@@ -4,7 +4,7 @@ import { items } from '../api/items.js';
 import { getDiagrams } from '../api/misc.js';
 import { time } from '../api/time.js';
 import { childItemTypesForParent } from '../utils/hierarchy.js';
-import { buildDetailScreenFieldConfig, isMainColumnScreenField } from '../utils/screenFields.js';
+import { buildDetailScreenFieldConfig } from '../utils/screenFields.js';
 import { authStore } from './auth.svelte.js';
 import { workspaceDataStore } from './workspaceDataStore.svelte.js';
 
@@ -84,7 +84,11 @@ const DEFAULT_EDITING_STATE = {
   project: { active: false, value: null },
   assignee: { active: false, value: null },
   team: { active: false, value: null },
-  customFields: { active: {}, values: {} },
+  // `active` marks a field editor as open, `values` holds its draft, and
+  // `owners` records which part of the detail view opened it. The sidebar
+  // closes only its own editors on outside click; main-column editors keep
+  // their draft until Save or Cancel.
+  customFields: { active: {}, values: {}, owners: {} },
 };
 
 class ItemDetailStore {
@@ -865,10 +869,21 @@ class ItemDetailStore {
 
   // === Editing Methods ===
 
-  startEditing(field) {
+  /**
+   * Open an editor. Custom fields record whether the sidebar or the main
+   * column owns the editor so each region can end its own edits.
+   *
+   * @param {string} field
+   * @param {{ owner?: 'sidebar' | 'main' }} [options]
+   */
+  startEditing(field, { owner = 'main' } = {}) {
     if (field.startsWith('custom_field_')) {
+      // Only one sidebar-style picker is open at a time; starting a custom
+      // field edit closes the assignee picker as before.
+      this.cancelEditing('assignee');
       const fieldId = field.replace('custom_field_', '');
       this.editing.customFields.active[fieldId] = true;
+      this.editing.customFields.owners[fieldId] = owner;
       const currentValue = this.item.custom_field_values?.[fieldId];
       this.editing.customFields.values[fieldId] =
         currentValue !== null && currentValue !== undefined ? currentValue : '';
@@ -889,16 +904,22 @@ class ItemDetailStore {
    * unsaved draft) until their own Save/Cancel, like the description.
    */
   cancelSidebarCustomFieldEditing() {
-    const mainColumnFieldIds = new Set(
-      this.workspaceScreenFields
-        .filter(isMainColumnScreenField)
-        .map((field) => String(field.field_identifier))
+    const owners = this.editing.customFields.owners || {};
+    const sidebarFieldIds = Object.keys(owners).filter(
+      (fieldId) => owners[fieldId] === 'sidebar' && this.editing.customFields.active[fieldId]
     );
-    const active = {};
-    for (const [fieldId, isActive] of Object.entries(this.editing.customFields.active || {})) {
-      if (isActive && mainColumnFieldIds.has(String(fieldId))) active[fieldId] = true;
+    if (sidebarFieldIds.length === 0) return;
+    for (const fieldId of sidebarFieldIds) {
+      delete this.editing.customFields.active[fieldId];
+      delete this.editing.customFields.values[fieldId];
+      delete owners[fieldId];
     }
-    this.editing.customFields.active = active;
+    this.editing = { ...this.editing };
+  }
+
+  /** Stage a custom-field draft without committing it. */
+  setCustomFieldDraft(fieldId, value) {
+    this.editing.customFields.values[fieldId] = value;
   }
 
   cancelEditing(field) {
@@ -906,6 +927,7 @@ class ItemDetailStore {
       const fieldId = field.replace('custom_field_', '');
       delete this.editing.customFields.active[fieldId];
       delete this.editing.customFields.values[fieldId];
+      delete this.editing.customFields.owners[fieldId];
       this.editing = { ...this.editing };
     } else if (this.editing[field]) {
       this.editing[field].active = false;
@@ -1233,6 +1255,10 @@ class ItemDetailStore {
 
   #syncEditingFromItem() {
     if (!this.item) return;
+    // A different item never inherits the previous item's open custom-field
+    // editors or drafts. Same-item reconciles use #syncInactiveEditingFromItem.
+    this.editing.customFields.active = {};
+    this.editing.customFields.owners = {};
     for (const [editKey, itemKey] of Object.entries(FIELD_MAP)) {
       if (editKey === 'milestone') {
         // milestones is an array of objects on the item; the editing value

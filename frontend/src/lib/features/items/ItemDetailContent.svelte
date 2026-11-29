@@ -50,8 +50,6 @@
     timeProjects = [],
     activeTimer = null,
     editingStatus = false,
-    editingCustomFields = {},
-    editCustomFieldValues = {},
     editingPriority = false,
     editingProject = false,
     editingAssignee = false,
@@ -89,7 +87,6 @@
     onstartEditingStatus = null,
     onstartEditingProject = null,
     onstartEditingDescription = null,
-    onstartEditingCustomField = null,
     onstartTimer = null,
     onlogTime = null,
     oneditWorklog = null,
@@ -378,11 +375,8 @@
               {workspaceScreenFields}
               {customFieldDefinitions}
               {editableScreenFieldIds}
-              {editingCustomFields}
               {saving}
               onsaveField={handleBackgroundSaveField}
-              {oncancelEdit}
-              onstartEditingCustomField={(detail) => onstartEditingCustomField?.(detail)}
             />
           {/snippet}
           <ItemDetailDescription
@@ -481,8 +475,6 @@
             {pendingApproval}
             {onapprovalsChanged}
             {editingStatus}
-            {editingCustomFields}
-            {editCustomFieldValues}
             {editingPriority}
             {editingProject}
             {editingAssignee}
@@ -509,7 +501,6 @@
             onstartEditingPriority={onstartEditingPriority}
             onstartEditingStatus={onstartEditingStatus}
             onstartEditingProject={onstartEditingProject}
-            onstartEditingCustomField={(detail) => onstartEditingCustomField?.(detail)}
             {recurrenceRule}
             onsetupRecurrence={onsetupRecurrence}
             oneditRecurrence={oneditRecurrence}
