@@ -29,6 +29,10 @@
   import ColumnSelector from './ColumnSelector.svelte';
   import WorkItemListTable from './WorkItemListTable.svelte';
   import {
+    createCollectionReferenceDisplay,
+    provideCollectionReferenceDisplay,
+  } from './collectionReferenceDisplay.svelte.js';
+  import {
     buildListColumnConfiguration,
     DEFAULT_LIST_COLUMNS,
     listColumnsFromConfig,
@@ -48,7 +52,6 @@
   let workspaces = $derived(storeState.workspaces ?? []);
   let allStatuses = $derived(storeState.allStatuses ?? []);
   let allPriorities = $derived(storeState.allPriorities ?? []);
-  let statusCategories = $derived(storeState.statusCategories ?? []);
   let selectedWorkspaces = $derived(storeState.selectedWorkspaces ?? []);
   let selectedStatuses = $derived(storeState.selectedStatuses ?? []);
   let selectedPriorities = $derived(storeState.selectedPriorities ?? []);
@@ -71,10 +74,10 @@
   let listColumns = $state([...DEFAULT_LIST_COLUMNS]);
 
   let itemTypes = $derived(workspaceDataStore.itemTypes);
-  let listStatuses = $derived(workspaceDataStore.statuses);
-  let listStatusCategories = $derived(workspaceDataStore.statusCategories);
-  let listPriorities = $derived(workspaceDataStore.priorities);
   let customFieldDefinitions = $derived(workspaceDataStore.customFieldDefinitions);
+  // Result cells read status, category, and priority labels from this one
+  // source instead of receiving three lists through the table.
+  provideCollectionReferenceDisplay(createCollectionReferenceDisplay(() => storeState));
   let canManageCollection = $derived(
     Boolean(
       currentCollection &&
@@ -564,9 +567,6 @@
         {customFieldDefinitions}
         {itemTypes}
         includeWorkspace={true}
-        statuses={listStatuses.length > 0 ? listStatuses : allStatuses}
-        statusCategories={listStatusCategories.length > 0 ? listStatusCategories : statusCategories}
-        priorities={listPriorities.length > 0 ? listPriorities : allPriorities}
         canEdit={false}
         testId="collection-search-results-table"
         emptyMessage={t('collections.noWorkItemsFound')}

@@ -10,6 +10,7 @@
   import CustomFieldRenderer from './CustomFieldRenderer.svelte';
   import ItemDetailMainFieldEditor from './ItemDetailMainFieldEditor.svelte';
   import { t } from '../../stores/i18n.svelte.js';
+  import { itemDetailStore } from '../../stores/itemDetailStore.svelte.js';
   import { isMainColumnScreenField } from '../../utils/screenFields.js';
 
   let {
@@ -18,11 +19,8 @@
     workspaceScreenFields = [],
     customFieldDefinitions = [],
     editableScreenFieldIds = null,
-    editingCustomFields = {},
     saving = false,
     onsaveField = null,
-    oncancelEdit = null,
-    onstartEditingCustomField = null,
   } = $props();
 
   let mainFields = $derived(
@@ -47,13 +45,17 @@
 
   function startEditing(screenField, fieldDef) {
     if (!canEdit || !isEditable(fieldDef.id)) return;
-    onstartEditingCustomField?.({ fieldId: screenField.field_identifier });
+    itemDetailStore.startEditing(`custom_field_${screenField.field_identifier}`, { owner: 'main' });
+  }
+
+  function cancelEditing(identifier) {
+    itemDetailStore.cancelEditing(`custom_field_${identifier}`);
   }
 </script>
 
 {#each mainFields as { screenField, fieldDef } (screenField.field_identifier)}
   {@const identifier = screenField.field_identifier}
-  {@const isEditing = editingCustomFields[identifier]}
+  {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[identifier])}
   {@const fieldEditable = canEdit && isEditable(fieldDef.id)}
   {@const storedValue = item.custom_field_values?.[identifier]}
   {@const emptyText = t('items.setField', { field: fieldDef.name.toLowerCase() })}
@@ -74,7 +76,7 @@
         workspaceId={item?.workspace_id}
         {saving}
         onsave={(value) => onsaveField?.({ field: `custom_field_${identifier}`, value })}
-        oncancel={() => oncancelEdit?.({ field: `custom_field_${identifier}` })}
+        oncancel={() => cancelEditing(identifier)}
         hint={screenField.hint}
       />
     {:else if isEmpty(storedValue)}

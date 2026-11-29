@@ -46,6 +46,7 @@
   import { workspacePermissions } from '../../stores/workspacePermissions.svelte.js';
   import { workspaceDataStore } from '../../stores/workspaceDataStore.svelte.js';
   import { collectionEditorOptions } from '../../stores/collectionEditorOptions.svelte.js';
+  import { itemDetailStore } from '../../stores/itemDetailStore.svelte.js';
   import { t } from '../../stores/i18n.svelte.js';
   import { formatDateOnly } from '../../utils/dateFormatter.js';
   import { parseDuration, durationToString } from '../../utils/timeUtils.js';
@@ -123,8 +124,6 @@
     editingAssignee = false,
     editingMilestone = false,
     editingIteration = false,
-    editingCustomFields = {},
-    editCustomFieldValues = {},
     storyPointsRollup = null,
     workspaceScreenFields = [],
     workspaceScreenSystemFields = [],
@@ -140,7 +139,6 @@
     dropdownItems = [],
     onsaveField = null,
     oncancelEdit = null,
-    onstartEditingCustomField = null,
     onstartEditingAssignee = null,
     onstartEditingMilestone = null,
     onstartEditingPriority = null,
@@ -379,7 +377,15 @@
 
   function startEditingCustomField(fieldId) {
     if (!canEdit || !isCustomFieldEditable(parseInt(fieldId))) return;
-    onstartEditingCustomField?.({ fieldId });
+    itemDetailStore.startEditing(`custom_field_${fieldId}`, { owner: 'sidebar' });
+  }
+
+  function cancelEditingCustomField(fieldId) {
+    itemDetailStore.cancelEditing(`custom_field_${fieldId}`);
+  }
+
+  function stageCustomFieldValue(fieldId, value) {
+    itemDetailStore.setCustomFieldDraft(fieldId, value);
   }
 
   function startEditingAssignee() {
@@ -573,17 +579,10 @@
   }
 
   function handleClickOutsideSidebar() {
-    // Cancel the sidebar's own active custom field edits. Main-column fields
-    // edit under the description with explicit Save/Cancel, so clicks there
-    // (or anywhere outside the sidebar) must not end their edits.
-    const mainColumnFieldIds = new Set(
-      (workspaceScreenFields || []).filter(isMainColumnScreenField).map((field) => String(field.field_identifier))
-    );
-    Object.keys(editingCustomFields).forEach(fieldId => {
-      if (editingCustomFields[fieldId] && !mainColumnFieldIds.has(String(fieldId))) {
-        oncancelEdit?.({ field: `custom_field_${fieldId}` });
-      }
-    });
+    // Only sidebar-owned custom-field editors end on an outside click. The
+    // store tracks ownership, so the sidebar no longer inspects main-column
+    // placement to decide which drafts it may close.
+    itemDetailStore.cancelSidebarCustomFieldEditing();
   }
 </script>
 
@@ -604,7 +603,7 @@
          display→editor swap. Pickers and dates save on change; free-form text
          types stage keystrokes and save on commit (Enter/blur). -->
     {#snippet customFieldRow(fieldDef, screenField, currentValue, fieldEditable)}
-      {@const isEditing = editingCustomFields[screenField.field_identifier]}
+      {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[screenField.field_identifier])}
       {#if fieldDef.field_type === 'richtext'}
         <!-- Rich text gets a full-width block so formatted content is readable;
              the label is the edit affordance, leaving links clickable. -->
@@ -631,11 +630,9 @@
               workspaceId={item?.workspace_id}
               required={screenField.is_required}
               hint={screenField.hint}
-              onChange={(val) => {
-                editCustomFieldValues[screenField.field_identifier] = val;
-              }}
+              onChange={(val) => stageCustomFieldValue(screenField.field_identifier, val)}
               onCommit={(val) => onsaveField?.({ field: `custom_field_${screenField.field_identifier}`, value: val })}
-              onCancel={() => oncancelEdit?.({ field: `custom_field_${screenField.field_identifier}` })}
+              onCancel={() => cancelEditingCustomField(screenField.field_identifier)}
             />
           </ClampedBlock>
         </div>
@@ -654,7 +651,7 @@
           required={screenField.is_required}
           hint={screenField.hint}
           onChange={(val) => {
-            editCustomFieldValues[screenField.field_identifier] = val;
+            stageCustomFieldValue(screenField.field_identifier, val);
             if (!DEFERRED_SAVE_CUSTOM_FIELD_TYPES.has(fieldDef.field_type)) {
               onsaveField?.({ field: `custom_field_${screenField.field_identifier}` });
             }
@@ -662,7 +659,7 @@
           onCommit={DEFERRED_SAVE_CUSTOM_FIELD_TYPES.has(fieldDef.field_type)
             ? (val) => onsaveField?.({ field: `custom_field_${screenField.field_identifier}`, value: val })
             : null}
-          onCancel={() => oncancelEdit?.({ field: `custom_field_${screenField.field_identifier}` })}
+          onCancel={() => cancelEditingCustomField(screenField.field_identifier)}
         />
       {/if}
     {/snippet}
@@ -1258,8 +1255,8 @@
         {#each dateCustomFields as screenField}
           {@const fieldDef = getCustomFieldDefinition(screenField.field_identifier)}
           {@const storedValue = item.custom_field_values?.[screenField.field_identifier]}
-          {@const isEditing = editingCustomFields[screenField.field_identifier]}
-          {@const currentValue = isEditing ? editCustomFieldValues[screenField.field_identifier] : storedValue}
+          {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[screenField.field_identifier])}
+          {@const currentValue = isEditing ? itemDetailStore.editing.customFields.values[screenField.field_identifier] : storedValue}
           {#if fieldDef}
             {@const fieldEditable = isCustomFieldEditable(fieldDef.id)}
             <div class="mb-1">
@@ -1289,8 +1286,8 @@
           {#each nonDateCustomFields as screenField}
             {@const fieldDef = getCustomFieldDefinition(screenField.field_identifier)}
             {@const storedValue = item.custom_field_values?.[screenField.field_identifier]}
-            {@const isEditing = editingCustomFields[screenField.field_identifier]}
-            {@const currentValue = isEditing ? editCustomFieldValues[screenField.field_identifier] : storedValue}
+            {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[screenField.field_identifier])}
+            {@const currentValue = isEditing ? itemDetailStore.editing.customFields.values[screenField.field_identifier] : storedValue}
             {#if fieldDef}
               {@const fieldEditable = isCustomFieldEditable(fieldDef.id)}
               {#if fieldDef.field_type === 'linking'}

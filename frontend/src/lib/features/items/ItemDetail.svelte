@@ -473,13 +473,6 @@ import NativeSelect from '../../components/NativeSelect.svelte';
     itemDetailStore.cancelEditing(storeField);
   }
   
-  function handleStartEditingCustomField(detail) {
-    const fieldId = detail.fieldId;
-    // Cancel assignee editing when starting to edit a custom field
-    itemDetailStore.cancelEditing('assignee');
-    itemDetailStore.startEditing(`custom_field_${fieldId}`);
-  }
-  
   function handleSwitchTab(detail) {
     tab = detail.tab;
     if (tab === 'time') {
@@ -1424,8 +1417,6 @@ import NativeSelect from '../../components/NativeSelect.svelte';
     editingAssignee={itemDetailStore.editing.assignee.active}
     editingMilestone={itemDetailStore.editing.milestone.active}
     editingIteration={itemDetailStore.editing.iteration.active}
-    editingCustomFields={itemDetailStore.editing.customFields.active}
-    editCustomFieldValues={itemDetailStore.editing.customFields.values}
     workspaceScreenFields={itemDetailStore.workspaceScreenFields}
     descriptionHint={itemDetailStore.descriptionHint}
     workspaceScreenSystemFields={itemDetailStore.workspaceScreenSystemFields}
@@ -1460,7 +1451,6 @@ import NativeSelect from '../../components/NativeSelect.svelte';
     onstartEditingStatus={handleStartEditingStatus}
     onstartEditingProject={handleStartEditingProject}
     onstartEditingDescription={handleStartEditingDescription}
-    onstartEditingCustomField={handleStartEditingCustomField}
     onstartTimer={handleStartTimer}
     onlogTime={handleLogTime}
     oneditWorklog={handleEditWorklog}

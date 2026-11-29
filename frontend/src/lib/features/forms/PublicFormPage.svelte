@@ -5,6 +5,7 @@
   import FileText from '@lucide/svelte/icons/file-text';
   import { currentRoute, navigate } from '../../router.js';
   import { authStore } from '../../stores/auth.svelte.js';
+  import { surfaceError } from '../../stores/toasts.svelte.js';
   import EmptyState from '../../components/EmptyState.svelte';
   import StateDisplay from '../../components/StateDisplay.svelte';
   import BackButton from '../../components/BackButton.svelte';
@@ -15,25 +16,59 @@
   let requestedFormId = $derived(parseRequestedFormId($currentRoute.params?.formId));
   let embed = $derived(new URLSearchParams(window.location.search).get('embed') === 'true');
 
-  let channel = $state(null);
-  let forms = $state([]);
-  let selectedFormId = $state(null);
-  let selectedFormDetail = $state(null);
-  let loading = $state(true);
-  let error = $state(null);
+  // The loaded channel catalog. The route and this data are the only sources
+  // for which form is shown; navigation handlers never mirror the selection.
+  let bootstrap = $state(null);
+  // Tracks which slug the load state belongs to, so a route change shows a
+  // loading state immediately instead of the previous channel's contents.
+  let loadState = $state({ slug: null, loading: true, error: null });
   let routeLoadVersion = 0;
+
+  let loading = $derived(loadState.slug !== slug || loadState.loading);
+  let loadError = $derived(loadState.slug === slug ? loadState.error : null);
+
+  let channel = $derived(bootstrap?.slug === slug ? bootstrap.channel : null);
+  let forms = $derived(bootstrap?.slug === slug ? (bootstrap.forms ?? []) : []);
+  // A channel URL with exactly one form is the canonical sole-form shortcut.
+  // An explicit route ID always wins; it must match the loaded catalog.
+  let selectedForm = $derived.by(() => {
+    if (bootstrap?.slug !== slug) return null;
+    if (requestedFormId === null) return forms.length === 1 ? forms[0] : null;
+    return forms.find((form) => form.id === requestedFormId) ?? null;
+  });
+  let selectedFormId = $derived(selectedForm?.id ?? null);
+  // Bootstrap embeds detail only for a sole-form channel. Any other route
+  // relies on FormRenderer's detail request for the selected form.
+  let selectedFormDetail = $derived.by(() => {
+    const detail = bootstrap?.slug === slug ? bootstrap.formDetail : null;
+    return detail && selectedFormId !== null && detail.form_id === selectedFormId ? detail : null;
+  });
+  let routeError = $derived.by(() => {
+    if (bootstrap?.slug !== slug || loading) return null;
+    if (requestedFormId === null) return null;
+    if (!Number.isSafeInteger(requestedFormId) || !selectedForm) return 'Form not found';
+    return null;
+  });
+  let error = $derived(routeError || loadError);
 
   let isDarkMode = $derived(channel?.theme === 'dark' || (channel?.theme === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches));
   let brandColor = $derived(channel?.brand_color || null);
   let logoUrl = $derived(channel?.logo_url || '');
 
   // The router keeps this root component mounted while switching between the
-  // channel list and individual form URLs. Treat route params as authoritative
-  // so browser Back/Forward follows the URL instead of stale local selection.
+  // channel list and individual form URLs. The channel catalog only needs one
+  // load per slug; later route changes derive their selection from it.
+  let lastAttemptKey = null;
   $effect(() => {
     const routeSlug = slug;
     const routeFormId = requestedFormId;
-    void loadFormChannel(routeSlug, routeFormId);
+    if (loadState.slug === routeSlug && !loadState.error) return;
+    // One attempt per navigation: a failed request must not retry on its own,
+    // but the next route change may recover without a page reload.
+    const attemptKey = `${routeSlug}:${routeFormId ?? ''}`;
+    if (lastAttemptKey === attemptKey) return;
+    lastAttemptKey = attemptKey;
+    void loadFormChannel(routeSlug);
   });
 
   // Tell the parent window (widget.js iframe host) how tall we are so it can
@@ -58,51 +93,39 @@
     return Number.isSafeInteger(parsed) ? parsed : NaN;
   }
 
-  async function loadFormChannel(routeSlug, routeFormId) {
+  async function loadFormChannel(routeSlug) {
     const version = ++routeLoadVersion;
+    loadState = { slug: routeSlug, loading: true, error: null };
     try {
-      loading = true;
-      error = null;
-
-      const bootstrap = await loadPublicFormBootstrap(routeSlug);
+      const loaded = await loadPublicFormBootstrap(routeSlug);
       if (version !== routeLoadVersion) return;
-
-      channel = bootstrap.channel;
-      forms = bootstrap.forms || [];
-      selectedFormId = null;
-      selectedFormDetail = null;
-
-      if (routeFormId !== null) {
-        if (!Number.isSafeInteger(routeFormId) || !forms.some(form => form.id === routeFormId)) {
-          throw new Error('Form not found');
-        }
-        selectedFormId = routeFormId;
-        if (bootstrap.form_detail?.form_id === routeFormId) {
-          selectedFormDetail = bootstrap.form_detail;
-        }
-      } else if (forms.length === 1) {
-        // Keep the channel URL canonical for sole-form channels.
-        selectedFormId = forms[0].id;
-        selectedFormDetail = bootstrap.form_detail || null;
-      }
+      bootstrap = {
+        slug: routeSlug,
+        channel: loaded.channel,
+        forms: loaded.forms || [],
+        formDetail: loaded.form_detail || null,
+      };
     } catch (err) {
       if (version !== routeLoadVersion) return;
-      console.error('Failed to load form channel:', err);
-      error = err.message || 'Form not found';
+      surfaceError(err, { context: 'loadPublicFormChannel', silent: true });
+      bootstrap = null;
+      loadState = {
+        slug: routeSlug,
+        loading: false,
+        error: err.message || 'Form not found',
+      };
     } finally {
-      if (version === routeLoadVersion) loading = false;
+      if (version === routeLoadVersion) {
+        loadState = { ...loadState, slug: routeSlug, loading: false };
+      }
     }
   }
 
   function selectForm(formId) {
-    selectedFormId = formId;
-    selectedFormDetail = null;
     navigate(`/forms/${encodeURIComponent(slug)}/${formId}${embed ? '?embed=true' : ''}`);
   }
 
   function backToList() {
-    selectedFormId = null;
-    selectedFormDetail = null;
     navigate(`/forms/${encodeURIComponent(slug)}${embed ? '?embed=true' : ''}`);
   }
 </script>
@@ -143,8 +166,7 @@
           title="Form unavailable"
           message={error}
         />
-      {:else if selectedFormId}
-        {@const selectedForm = forms.find(f => f.id === selectedFormId)}
+      {:else if selectedFormId && selectedForm}
         <div class={embed ? 'w-full' : 'mx-auto max-w-3xl'}>
           {#if forms.length > 1 && !embed}
             <BackButton
@@ -174,17 +196,22 @@
             class="{embed ? '' : 'rounded-lg border p-5 sm:p-6'}"
             style={embed ? '' : 'background-color: var(--ds-surface-card); border-color: var(--ds-border);'}
           >
-            <FormRenderer
-              formSlug={slug}
-              formId={selectedFormId}
-              formConfig={selectedForm?.config}
-              attachmentConfig={selectedForm?.config?.allow_attachments ? channel?.attachments : null}
-              initialDetail={selectedFormDetail}
-              authenticationRequired={selectedForm?.config?.require_auth === true && !$authStore.isAuthenticated}
-              {embed}
-              {brandColor}
-              {isDarkMode}
-            />
+            <!-- The renderer owns debounced draft timers. Remount per form so
+                 a pending autosave from the previous form cannot write under
+                 the destination form's draft key. -->
+            {#key selectedFormId}
+              <FormRenderer
+                formSlug={slug}
+                formId={selectedFormId}
+                formConfig={selectedForm?.config}
+                attachmentConfig={selectedForm?.config?.allow_attachments ? channel?.attachments : null}
+                initialDetail={selectedFormDetail}
+                authenticationRequired={selectedForm?.config?.require_auth === true && !$authStore.isAuthenticated}
+                {embed}
+                {brandColor}
+                {isDarkMode}
+              />
+            {/key}
           </div>
         </div>
       {:else if forms.length === 0}
