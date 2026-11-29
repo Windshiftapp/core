@@ -89,8 +89,9 @@ func (ps *PermissionService) accessibleWorkspacePairs(userID int) ([]repository.
 	}
 
 	out := make([]repository.IDKey, 0, len(activePairs))
+	table := ps.everyoneTableFor(permissions)
 	for _, pair := range activePairs {
-		if ps.workspacePermission(permissions, pair.ID, models.PermissionItemView) {
+		if workspacePermissionResolved(permissions, table, pair.ID, models.PermissionItemView) {
 			out = append(out, pair)
 		}
 	}
@@ -154,19 +155,20 @@ type WorkspaceVisibility interface {
 	CanAdmin(workspaceID int) (bool, error)
 }
 
-// snapshotWorkspaceVisibility answers from an already-decoded snapshot;
-// evaluation is fail-closed map lookups and cannot error.
+// snapshotWorkspaceVisibility answers from an already-decoded snapshot and an
+// already-resolved Everyone fallback; evaluation is fail-closed map lookups and
+// cannot error.
 type snapshotWorkspaceVisibility struct {
-	service     *PermissionService
 	permissions *models.UserPermissionCache
+	everyone    *everyoneTable
 }
 
 func (v snapshotWorkspaceVisibility) CanView(workspaceID int) (bool, error) {
-	return v.service.workspacePermission(v.permissions, workspaceID, models.PermissionItemView), nil
+	return workspacePermissionResolved(v.permissions, v.everyone, workspaceID, models.PermissionItemView), nil
 }
 
 func (v snapshotWorkspaceVisibility) CanAdmin(workspaceID int) (bool, error) {
-	return v.service.workspacePermission(v.permissions, workspaceID, models.PermissionWorkspaceAdmin), nil
+	return workspacePermissionResolved(v.permissions, v.everyone, workspaceID, models.PermissionWorkspaceAdmin), nil
 }
 
 // WorkspaceVisibility acquires the request-scoped evaluator. A snapshot build
@@ -178,7 +180,10 @@ func (ps *PermissionService) WorkspaceVisibility(userID int) (WorkspaceVisibilit
 	if err != nil {
 		return nil, err
 	}
-	return snapshotWorkspaceVisibility{service: ps, permissions: permissions}, nil
+	return snapshotWorkspaceVisibility{
+		permissions: permissions,
+		everyone:    ps.everyoneTableFor(permissions),
+	}, nil
 }
 
 // InvalidateActiveWorkspaceCache makes local workspace create/update/delete

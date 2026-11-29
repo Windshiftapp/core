@@ -160,26 +160,57 @@ func workspacePermissionFromSnapshot(cached *models.UserPermissionCache, workspa
 	return cached.WorkspacePermissions[workspaceID][permission]
 }
 
-// workspacePermission evaluates one workspace permission against a snapshot.
-// A snapshot carrying the legacy WorkspaceEveryone overlay uses it as the
-// authoritative fallback; otherwise the shared Everyone table is consulted.
-// The fallback fails closed when the table cannot be loaded.
-func (ps *PermissionService) workspacePermission(cached *models.UserPermissionCache, workspaceID int, permission string) bool {
+// resolveEveryoneTable loads the shared Everyone fallback once for a batch of
+// workspace checks. A nil result means the fallback is unavailable for this
+// request: explicit grants are still honored and the implicit grant fails
+// closed, and the next request retries.
+func (ps *PermissionService) resolveEveryoneTable() *everyoneTable {
+	table, err := ps.ensureEveryoneTable()
+	if err != nil {
+		return nil
+	}
+	return table
+}
+
+// everyoneTableFor resolves the shared fallback for a snapshot, or nil when the
+// snapshot carries its own overlay or the table is unavailable.
+func (ps *PermissionService) everyoneTableFor(cached *models.UserPermissionCache) *everyoneTable {
+	if cached == nil || !cached.UsesSharedEveryone {
+		return nil
+	}
+	return ps.resolveEveryoneTable()
+}
+
+// workspacePermissionResolved evaluates one workspace permission against an
+// already-resolved Everyone fallback. A snapshot carrying the legacy
+// WorkspaceEveryone overlay uses it as the authoritative fallback; otherwise
+// the shared table is consulted. A nil table fails the implicit grant closed.
+func workspacePermissionResolved(cached *models.UserPermissionCache, table *everyoneTable, workspaceID int, permission string) bool {
 	if cached == nil {
 		return false
 	}
-	// Snapshots that do not opt into the shared table keep the embedded
-	// WorkspaceEveryone overlay as the only fallback source.
 	if !cached.UsesSharedEveryone {
 		return workspacePermissionFromSnapshot(cached, workspaceID, permission)
 	}
 	if cached.IsSystemAdmin {
 		return true
 	}
-	if table, err := ps.ensureEveryoneTable(); err == nil && table.has(workspaceID, permission) {
+	if table != nil && table.has(workspaceID, permission) {
 		return true
 	}
 	return cached.WorkspacePermissions[workspaceID][permission]
+}
+
+// workspacePermission evaluates one workspace permission against a snapshot,
+// resolving the shared fallback for this call.
+func (ps *PermissionService) workspacePermission(cached *models.UserPermissionCache, workspaceID int, permission string) bool {
+	if cached == nil {
+		return false
+	}
+	if !cached.UsesSharedEveryone {
+		return workspacePermissionFromSnapshot(cached, workspaceID, permission)
+	}
+	return workspacePermissionResolved(cached, ps.resolveEveryoneTable(), workspaceID, permission)
 }
 
 func (ps *PermissionService) effectivePermissionSnapshot(userID int) (*models.UserPermissionCache, error) {
@@ -206,6 +237,12 @@ func (ps *PermissionService) effectivePermissionSnapshot(userID int) (*models.Us
 func (ps *PermissionService) buildAndStoreUserPermissionCache(userID int) (*models.UserPermissionCache, error) {
 	generation := ps.cacheGeneration.Load()
 	result, err, _ := ps.snapshotLoads.Do(fmt.Sprintf("%d:%d", userID, generation), func() (any, error) {
+		// A caller can miss the cache, be descheduled, and reach the flight
+		// after an earlier build stored the snapshot. Re-check inside the
+		// flight so it shares the build instead of probing again.
+		if cached, cacheErr := ps.getUserPermissionCache(userID); cacheErr == nil {
+			return cached, nil
+		}
 		return ps.buildAndStoreUserPermissionCacheOnce(userID)
 	})
 	if err != nil {
@@ -432,6 +469,15 @@ func (ps *PermissionService) workspacePermissionResults(
 	if !cached.UsesSharedEveryone {
 		return workspacePermissionResults(cached, workspaceID, permissions)
 	}
+	return workspacePermissionResultsResolved(cached, ps.resolveEveryoneTable(), workspaceID, permissions)
+}
+
+func workspacePermissionResultsResolved(
+	cached *models.UserPermissionCache,
+	table *everyoneTable,
+	workspaceID int,
+	permissions []string,
+) map[string]bool {
 	result := make(map[string]bool)
 	if cached.IsSystemAdmin {
 		for _, permission := range permissions {
@@ -440,9 +486,8 @@ func (ps *PermissionService) workspacePermissionResults(
 		return result
 	}
 	explicit := cached.WorkspacePermissions[workspaceID]
-	table, err := ps.ensureEveryoneTable()
 	for _, permission := range permissions {
-		result[permission] = explicit[permission] || (err == nil && table.has(workspaceID, permission))
+		result[permission] = explicit[permission] || (table != nil && table.has(workspaceID, permission))
 	}
 	return result
 }
