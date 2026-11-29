@@ -30,15 +30,16 @@
   import ItemStatusPicker from '../../pickers/ItemStatusPicker.svelte';
   import { objectDisplayName } from '../../utils/systemLabels.js';
   import { itemModalStore } from '../../stores/itemModalStore.svelte.js';
+  import { useCollectionReferenceDisplay } from './collectionReferenceDisplay.svelte.js';
 
   let {
     item,
     column,
     workspace,
     canEdit = true,
-    statuses = [],
-    statusCategories = [],
-    priorities = [],
+    statuses: statusesProp = [],
+    statusCategories: statusCategoriesProp = [],
+    priorities: prioritiesProp = [],
     milestones = [],
     iterations = [],
     users = [],
@@ -54,6 +55,13 @@
     // The title opens the item unless the row is selecting instead of opening.
     titleLink = true,
   } = $props();
+
+  // Collection results share one reactive display source; other list and
+  // tree hosts keep passing their own catalogs.
+  const referenceDisplay = useCollectionReferenceDisplay();
+  let statuses = $derived(referenceDisplay?.statuses ?? statusesProp);
+  let statusCategories = $derived(referenceDisplay?.statusCategories ?? statusCategoriesProp);
+  let priorities = $derived(referenceDisplay?.priorities ?? prioritiesProp);
 
   // Get the field definition for custom fields
   let fieldDefinition = $derived(

@@ -12,9 +12,6 @@
     workspaces = [],
     customFieldDefinitions = [],
     itemTypes = [],
-    statuses = [],
-    statusCategories = [],
-    priorities = [],
     milestones = [],
     iterations = [],
     projects = [],
@@ -96,9 +93,6 @@
         column={column}
         workspace={getWorkspace(item)}
         canEdit={canEditItem()}
-        {statuses}
-        {statusCategories}
-        {priorities}
         {milestones}
         {iterations}
         {projects}
