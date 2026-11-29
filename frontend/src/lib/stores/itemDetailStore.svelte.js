@@ -84,11 +84,11 @@ const DEFAULT_EDITING_STATE = {
   project: { active: false, value: null },
   assignee: { active: false, value: null },
   team: { active: false, value: null },
-  // `active` marks a field editor as open, `values` holds its draft, and
-  // `owners` records which part of the detail view opened it. The sidebar
-  // closes only its own editors on outside click; main-column editors keep
-  // their draft until Save or Cancel.
-  customFields: { active: {}, values: {}, owners: {} },
+  // `owners` marks a field editor as open and records which part of the
+  // detail view opened it; `values` holds its draft. The sidebar closes only
+  // its own editors on outside click; main-column editors keep their draft
+  // until Save or Cancel.
+  customFields: { values: {}, owners: {} },
 };
 
 class ItemDetailStore {
@@ -882,7 +882,6 @@ class ItemDetailStore {
       // field edit closes the assignee picker as before.
       this.cancelEditing('assignee');
       const fieldId = field.replace('custom_field_', '');
-      this.editing.customFields.active[fieldId] = true;
       this.editing.customFields.owners[fieldId] = owner;
       const currentValue = this.item.custom_field_values?.[fieldId];
       this.editing.customFields.values[fieldId] =
@@ -905,12 +904,9 @@ class ItemDetailStore {
    */
   cancelSidebarCustomFieldEditing() {
     const owners = this.editing.customFields.owners || {};
-    const sidebarFieldIds = Object.keys(owners).filter(
-      (fieldId) => owners[fieldId] === 'sidebar' && this.editing.customFields.active[fieldId]
-    );
+    const sidebarFieldIds = Object.keys(owners).filter((fieldId) => owners[fieldId] === 'sidebar');
     if (sidebarFieldIds.length === 0) return;
     for (const fieldId of sidebarFieldIds) {
-      delete this.editing.customFields.active[fieldId];
       delete this.editing.customFields.values[fieldId];
       delete owners[fieldId];
     }
@@ -925,7 +921,6 @@ class ItemDetailStore {
   cancelEditing(field) {
     if (field.startsWith('custom_field_')) {
       const fieldId = field.replace('custom_field_', '');
-      delete this.editing.customFields.active[fieldId];
       delete this.editing.customFields.values[fieldId];
       delete this.editing.customFields.owners[fieldId];
       this.editing = { ...this.editing };
@@ -1257,7 +1252,6 @@ class ItemDetailStore {
     if (!this.item) return;
     // A different item never inherits the previous item's open custom-field
     // editors or drafts. Same-item reconciles use #syncInactiveEditingFromItem.
-    this.editing.customFields.active = {};
     this.editing.customFields.owners = {};
     for (const [editKey, itemKey] of Object.entries(FIELD_MAP)) {
       if (editKey === 'milestone') {
@@ -1298,10 +1292,8 @@ class ItemDetailStore {
     }
 
     const nextCustomValues = { ...(this.item.custom_field_values || {}) };
-    for (const fieldId of Object.keys(this.editing.customFields.active || {})) {
-      if (this.editing.customFields.active[fieldId]) {
-        nextCustomValues[fieldId] = this.editing.customFields.values[fieldId];
-      }
+    for (const fieldId of Object.keys(this.editing.customFields.owners || {})) {
+      nextCustomValues[fieldId] = this.editing.customFields.values[fieldId];
     }
     this.editing.customFields.values = nextCustomValues;
     this.editing = { ...this.editing };
@@ -1325,9 +1317,7 @@ class ItemDetailStore {
       }
     }
 
-    const activeCustomFields = Object.keys(this.editing.customFields.active || {}).filter(
-      (fieldId) => this.editing.customFields.active[fieldId]
-    );
+    const activeCustomFields = Object.keys(this.editing.customFields.owners || {});
     if (activeCustomFields.length > 0) {
       merged.custom_field_values = { ...(next.custom_field_values || {}) };
       for (const fieldId of activeCustomFields) {

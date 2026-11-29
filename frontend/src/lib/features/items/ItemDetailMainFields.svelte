@@ -55,7 +55,7 @@
 
 {#each mainFields as { screenField, fieldDef } (screenField.field_identifier)}
   {@const identifier = screenField.field_identifier}
-  {@const isEditing = itemDetailStore.editing.customFields.active[identifier]}
+  {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[identifier])}
   {@const fieldEditable = canEdit && isEditable(fieldDef.id)}
   {@const storedValue = item.custom_field_values?.[identifier]}
   {@const emptyText = t('items.setField', { field: fieldDef.name.toLowerCase() })}

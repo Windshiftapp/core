@@ -603,7 +603,7 @@
          display→editor swap. Pickers and dates save on change; free-form text
          types stage keystrokes and save on commit (Enter/blur). -->
     {#snippet customFieldRow(fieldDef, screenField, currentValue, fieldEditable)}
-      {@const isEditing = itemDetailStore.editing.customFields.active[screenField.field_identifier]}
+      {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[screenField.field_identifier])}
       {#if fieldDef.field_type === 'richtext'}
         <!-- Rich text gets a full-width block so formatted content is readable;
              the label is the edit affordance, leaving links clickable. -->
@@ -1255,7 +1255,7 @@
         {#each dateCustomFields as screenField}
           {@const fieldDef = getCustomFieldDefinition(screenField.field_identifier)}
           {@const storedValue = item.custom_field_values?.[screenField.field_identifier]}
-          {@const isEditing = itemDetailStore.editing.customFields.active[screenField.field_identifier]}
+          {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[screenField.field_identifier])}
           {@const currentValue = isEditing ? itemDetailStore.editing.customFields.values[screenField.field_identifier] : storedValue}
           {#if fieldDef}
             {@const fieldEditable = isCustomFieldEditable(fieldDef.id)}
@@ -1286,7 +1286,7 @@
           {#each nonDateCustomFields as screenField}
             {@const fieldDef = getCustomFieldDefinition(screenField.field_identifier)}
             {@const storedValue = item.custom_field_values?.[screenField.field_identifier]}
-            {@const isEditing = itemDetailStore.editing.customFields.active[screenField.field_identifier]}
+            {@const isEditing = Boolean(itemDetailStore.editing.customFields.owners[screenField.field_identifier])}
             {@const currentValue = isEditing ? itemDetailStore.editing.customFields.values[screenField.field_identifier] : storedValue}
             {#if fieldDef}
               {@const fieldEditable = isCustomFieldEditable(fieldDef.id)}
