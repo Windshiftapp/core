@@ -88,7 +88,7 @@ var (
 		{Name: "slaDeadline", Aliases: []string{"sla_deadline"}, ValueType: "date", Operators: orderedOperators},
 		{Name: "rank", ValueType: "number", Operators: orderedOperators},
 		{Name: "id", ValueType: "number", Operators: orderedOperators},
-		{Name: "key", ValueType: "string", Operators: equalityOperators},
+		{Name: "key", ValueType: "string", Operators: orderedOperators},
 		{Name: "label", Aliases: []string{"labels"}, ValueType: "string", ValueSource: CompletionValuesLabels, Operators: textOperators},
 	}
 )
