@@ -20,6 +20,11 @@ function createAuthStore() {
   const isAuthenticated = writable(false);
   const loading = writable(false);
   const error = writable(null);
+  const beforeSignOut = new Set();
+
+  async function flushBeforeSignOut() {
+    await Promise.allSettled([...beforeSignOut].map((flush) => Promise.resolve().then(flush)));
+  }
 
   // Identity-scoped stores (workspace list, personal workspace id) must never
   // survive an un-authentication event — the next login belongs to a
@@ -70,6 +75,11 @@ function createAuthStore() {
   return {
     // Subscribe to combined state
     subscribe: combined.subscribe,
+
+    onBeforeSignOut(flush) {
+      beforeSignOut.add(flush);
+      return () => beforeSignOut.delete(flush);
+    },
 
     // Convenience getters for backwards compatibility with direct property access
     get currentUser() {
@@ -230,6 +240,7 @@ function createAuthStore() {
       loading.set(true);
 
       try {
+        await flushBeforeSignOut();
         await auth.logout();
       } catch (err) {
         console.warn('Logout API call failed:', err);
@@ -245,6 +256,7 @@ function createAuthStore() {
       loading.set(true);
 
       try {
+        await flushBeforeSignOut();
         await auth.logoutAll();
       } catch (err) {
         console.warn('Logout all API call failed:', err);

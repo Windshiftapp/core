@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Asystent',
-      clear: 'Wyczyść rozmowę',
+      newChat: 'Nowy czat',
+      draftSaveFailed: 'Nie udało się zapisać szkicu.',
       intro: 'Zapytaj o swoją pracę',
       help: 'Asystent potrafi wyszukiwać elementy, streszczać i pomagać w planowaniu.',
       review: 'Ta odpowiedź może wymagać sprawdzenia.',

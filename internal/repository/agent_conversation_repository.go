@@ -35,19 +35,7 @@ func (r *AgentConversationRepository) EnsureGeneralSession(ctx context.Context, 
 		return session, err
 	}
 	err = database.WithTx(r.db, func(tx database.Tx) error {
-		var id int
-		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO agent_sessions(session_type, owner_user_id, title)
-			VALUES (?, ?, ?)
-			RETURNING id
-		`, models.AgentSessionGeneral, userID, "General").Scan(&id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO agent_session_participants(session_id, user_id, participant_role)
-			VALUES (?, ?, 'human')
-		`, id, userID)
-		return err
+		return insertGeneralSession(ctx, tx, userID)
 	})
 	if err != nil {
 		// A concurrent first request may have won the unique General-session
@@ -60,11 +48,27 @@ func (r *AgentConversationRepository) EnsureGeneralSession(ctx context.Context, 
 	return r.findGeneral(ctx, userID)
 }
 
+func insertGeneralSession(ctx context.Context, tx database.Tx, userID int) error {
+	var id int
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO agent_sessions(session_type, owner_user_id, title)
+		VALUES (?, ?, ?)
+		RETURNING id
+	`, models.AgentSessionGeneral, userID, "General").Scan(&id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO agent_session_participants(session_id, user_id, participant_role)
+		VALUES (?, ?, 'human')
+	`, id, userID)
+	return err
+}
+
 func (r *AgentConversationRepository) findGeneral(ctx context.Context, userID int) (*models.AgentSession, error) {
 	var id int
 	err := r.db.QueryRowContext(ctx, `
 		SELECT id FROM agent_sessions
-		WHERE session_type = ? AND owner_user_id = ?
+		WHERE session_type = ? AND owner_user_id = ? AND archived_at IS NULL
 	`, models.AgentSessionGeneral, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -73,6 +77,58 @@ func (r *AgentConversationRepository) findGeneral(ctx context.Context, userID in
 		return nil, err
 	}
 	return r.GetForParticipant(ctx, id, userID)
+}
+
+func (r *AgentConversationRepository) SaveGeneralDraft(ctx context.Context, sessionID, userID int, draft string) error {
+	res, err := r.db.ExecWriteContext(ctx, `
+		UPDATE agent_sessions SET draft_text = ?
+		WHERE id = ? AND owner_user_id = ? AND session_type = ? AND archived_at IS NULL
+	`, draft, sessionID, userID, models.AgentSessionGeneral)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrAgentSessionNotFound
+	}
+	return err
+}
+
+func (r *AgentConversationRepository) ResetGeneralSession(ctx context.Context, sessionID, userID int) (*models.AgentSession, error) {
+	err := database.WithTx(r.db, func(tx database.Tx) error {
+		var archivedAt sql.NullTime
+		query := `
+			SELECT archived_at FROM agent_sessions
+			WHERE id = ? AND owner_user_id = ? AND session_type = ?
+		`
+		// Serialize resets with turn admission on the same session.
+		if r.db.GetDriverName() == "postgres" {
+			query += " FOR UPDATE"
+		}
+		if err := tx.QueryRowContext(ctx, query, sessionID, userID, models.AgentSessionGeneral).Scan(&archivedAt); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrAgentSessionNotFound
+			}
+			return err
+		}
+		if archivedAt.Valid {
+			return nil
+		}
+		if err := requireIdleAgentSession(ctx, tx, sessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE agent_sessions SET archived_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, draft_text = ''
+			WHERE id = ?
+		`, sessionID); err != nil {
+			return err
+		}
+		return insertGeneralSession(ctx, tx, userID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return r.findGeneral(ctx, userID)
 }
 
 func (r *AgentConversationRepository) CreateStandardSession(ctx context.Context, ownerUserID, workspaceID int, profile *models.WorkspaceAgentBinding, title string) (*models.AgentSession, error) {
@@ -137,14 +193,14 @@ func (r *AgentConversationRepository) GetForParticipant(ctx context.Context, ses
 func (r *AgentConversationRepository) Get(ctx context.Context, sessionID int) (*models.AgentSession, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, session_type, owner_user_id, workspace_id, agent_profile_id,
-		       title, archived_at, created_at, updated_at
+		       title, draft_text, archived_at, created_at, updated_at
 		FROM agent_sessions WHERE id = ?
 	`, sessionID)
 	var session models.AgentSession
 	var workspaceID, profileID sql.NullInt64
 	var archivedAt sql.NullTime
 	if err := row.Scan(&session.ID, &session.SessionType, &session.OwnerUserID,
-		&workspaceID, &profileID, &session.Title, &archivedAt,
+		&workspaceID, &profileID, &session.Title, &session.DraftText, &archivedAt,
 		&session.CreatedAt, &session.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrAgentSessionNotFound
@@ -206,6 +262,8 @@ func (r *AgentConversationRepository) ListForParticipant(ctx context.Context, us
 	`
 	if !includeArchived {
 		query += " AND s.archived_at IS NULL"
+	} else {
+		query += " AND (s.archived_at IS NULL OR s.session_type = 'standard')"
 	}
 	query += " ORDER BY s.updated_at DESC, s.id DESC"
 	rows, err := r.db.QueryContext(ctx, query, userID)
@@ -367,6 +425,20 @@ type BegunAgentTurn struct {
 	RunID     int
 }
 
+func requireIdleAgentSession(ctx context.Context, tx database.Tx, sessionID int) error {
+	var active int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM agent_runs
+		WHERE session_id = ? AND status IN (?, ?)
+	`, strconv.Itoa(sessionID), models.AgentRunStatusQueued, models.AgentRunStatusRunning).Scan(&active); err != nil {
+		return err
+	}
+	if active > 0 {
+		return ErrAgentSessionBusy
+	}
+	return nil
+}
+
 // BeginTurn atomically persists the exact user turn, queued run, and
 // correlation-only audit row. Execution must not begin unless it commits.
 func (r *AgentConversationRepository) BeginTurn(ctx context.Context, in BeginAgentTurnInput) (*BegunAgentTurn, error) {
@@ -398,15 +470,8 @@ func (r *AgentConversationRepository) BeginTurn(ctx context.Context, in BeginAge
 		if archivedAt.Valid {
 			return ErrAgentSessionArchived
 		}
-		var active int
-		if err := tx.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM agent_runs
-			WHERE session_id = ? AND status IN (?, ?)
-		`, strconv.Itoa(in.SessionID), models.AgentRunStatusQueued, models.AgentRunStatusRunning).Scan(&active); err != nil {
+		if err := requireIdleAgentSession(ctx, tx, in.SessionID); err != nil {
 			return err
-		}
-		if active > 0 {
-			return ErrAgentSessionBusy
 		}
 		if err := tx.QueryRowContext(ctx, `
 			INSERT INTO agent_messages(session_id, role, author_user_id, content, context_json)
@@ -456,8 +521,11 @@ func (r *AgentConversationRepository) BeginTurn(ctx context.Context, in BeginAge
 			return fmt.Errorf("persist agent turn audit: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE agent_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?
-		`, in.SessionID); err != nil {
+			UPDATE agent_sessions
+			SET updated_at = CURRENT_TIMESTAMP,
+			    draft_text = CASE WHEN session_type = 'general' AND draft_text = ? THEN '' ELSE draft_text END
+			WHERE id = ?
+		`, in.Content, in.SessionID); err != nil {
 			return err
 		}
 		return nil

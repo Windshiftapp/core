@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Assistent',
-      clear: 'Unterhaltung löschen',
+      newChat: 'Neuer Chat',
+      draftSaveFailed: 'Der Entwurf konnte nicht gespeichert werden.',
       intro: 'Fragen Sie zu Ihrer Arbeit',
       help: 'Der Assistent kann Vorgänge durchsuchen, zusammenfassen und Ihnen bei der Planung helfen.',
       review: 'Diese Antwort sollte möglicherweise überprüft werden.',

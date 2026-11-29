@@ -1,10 +1,10 @@
 import { ai, llmProviders } from '../api/ai.js';
 import { agentRuns } from './agentRuns.svelte.js';
+import { authStore } from './auth.svelte.js';
 
-let open = $state(false);
 let messages = $state([]);
 let loading = $state(false);
-let error = $state('');
+let conversationError = $state('');
 let connectionId = $state(0);
 let connections = $state([]);
 let connectionsLoaded = $state(false);
@@ -15,29 +15,49 @@ let sessionWorkspaceId = $state(0);
 let agentProfileId = $state(0);
 let sessions = $state([]);
 let availableAgents = $state([]);
-let conversationLoading = $state(false);
+let switchingConversation = $state(false);
 let workspaceOptionsKey = '';
 let historyLoaded = $state(false);
-let historyPromise = null;
-let historyAfterMessageId = $state(0);
-// Set once a conversation has been started or loaded, so reopening the panel
-// resumes it instead of starting over.
-let conversationStarted = false;
+let historyPromise = $state.raw(null);
+let identity = $state(null);
+let controller = new AbortController();
+let generalSessionId = 0;
+let draft = $state('');
+let savedDraft = '';
+let draftError = $state(false);
+let draftTimer;
+let draftSave = null;
 
-function messageID(messagesToInspect) {
-  return messagesToInspect.reduce(
-    (highest, message) => Math.max(highest, Number(message.id) || 0),
-    0
-  );
-}
+function applyGeneralSession(session, storedMessages, savedBeforeLoad = savedDraft) {
+  const sameSession = sessionId === session.id;
+  // Keep the live tool trace for turns that are already on screen.
+  const liveTurns = sameSession
+    ? new Map(
+        messages
+          .filter((message) => message.id && message.toolCalls)
+          .map((message) => [message.id, message])
+      )
+    : new Map();
+  if (!sameSession) itemKeyMap = {};
 
-function applyGeneralSession(session, storedMessages, afterMessageId = 0) {
-  sessionId = session?.id || 0;
+  if (generalSessionId !== session.id) {
+    clearTimeout(draftTimer);
+    draftSave = null;
+    generalSessionId = session.id;
+    draft = savedDraft = session.draft ?? '';
+    draftError = false;
+  } else if (!draftSave && draft === savedDraft && savedDraft === savedBeforeLoad) {
+    draft = savedDraft = session.draft ?? '';
+  }
+
+  sessionId = session.id;
   sessionType = 'general';
   sessionWorkspaceId = 0;
   agentProfileId = 0;
-  messages = (Array.isArray(storedMessages) ? storedMessages : []).map(toChatMessage);
-  historyAfterMessageId = afterMessageId;
+  messages = (Array.isArray(storedMessages) ? storedMessages : []).map(
+    (message) => liveTurns.get(message.id) ?? toChatMessage(message)
+  );
+  historyLoaded = true;
 }
 
 /**
@@ -57,72 +77,125 @@ function toChatMessage(message) {
   return normalized;
 }
 
-async function loadGeneralHistory() {
-  if (historyLoaded && sessionType === 'general') return;
+function loadGeneralHistory(force = false) {
+  if (!identity || (!force && (switchingConversation || (loading && sessionType === 'general'))))
+    return;
   if (historyPromise) return historyPromise;
+  const { signal } = controller;
+  const savedBeforeLoad = savedDraft;
   historyPromise = (async () => {
     try {
-      const session = await ai.getGeneralSession();
-      let stored = [];
-      if (session?.id) {
-        stored = await ai.getSessionMessages(session.id);
+      let session = await ai.getGeneralSession({ signal });
+      let stored;
+      try {
+        stored = await ai.getSessionMessages(session.id, { signal });
+      } catch (err) {
+        // Another client may replace the session between the two reads.
+        if (err.status !== 404 || signal.aborted) throw err;
+        session = await ai.getGeneralSession({ signal });
+        stored = await ai.getSessionMessages(session.id, { signal });
       }
-      applyGeneralSession(session, stored);
-      historyLoaded = true;
+      if (signal.aborted) return;
+      applyGeneralSession(session, stored, savedBeforeLoad);
+      conversationError = '';
     } catch (err) {
-      console.error('Failed to load agent conversation:', err);
+      if (!signal.aborted) conversationError = err.message || 'Conversation could not be loaded';
     } finally {
-      historyPromise = null;
+      if (!signal.aborted) historyPromise = null;
     }
   })();
   return historyPromise;
 }
 
+function setDraft(value) {
+  if (!identity || !generalSessionId || value === draft) return;
+  draft = value;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => void flushDraft(), 300);
+}
+
+function flushDraft() {
+  clearTimeout(draftTimer);
+  if (draftSave) return draftSave;
+  if (!identity || !generalSessionId || draft === savedDraft) {
+    draftError = false;
+    return Promise.resolve(true);
+  }
+
+  const id = generalSessionId;
+  const { signal } = controller;
+  const isCurrent = () => !signal.aborted && id === generalSessionId;
+  draftSave = (async () => {
+    try {
+      while (isCurrent() && draft !== savedDraft) {
+        const text = draft;
+        await ai.saveGeneralDraft(id, text, { signal, timeout: 2500 });
+        if (!isCurrent()) return false;
+        savedDraft = text;
+      }
+      draftError = false;
+      return true;
+    } catch (err) {
+      if (isCurrent()) {
+        draftError = true;
+        if (err.status === 404 && sessionType === 'general' && !switchingConversation) {
+          void loadGeneralHistory(true);
+        }
+      }
+      return false;
+    } finally {
+      if (isCurrent()) draftSave = null;
+    }
+  })();
+  return draftSave;
+}
+
 async function startNewGeneralChat() {
-  if (conversationLoading) return;
-  conversationLoading = true;
+  if (loading || switchingConversation || historyPromise || !sessionId || sessionType !== 'general')
+    return;
+  switchingConversation = true;
+  conversationError = '';
+  clearTimeout(draftTimer);
+  const { signal } = controller;
   try {
-    const session = await ai.getGeneralSession();
-    const stored = session?.id ? await ai.getSessionMessages(session.id) : [];
-    applyGeneralSession(session, stored, messageID(Array.isArray(stored) ? stored : []));
-    messages = [];
-    error = '';
-    itemKeyMap = {};
-    historyLoaded = true;
-    conversationStarted = true;
+    const session = await ai.resetGeneralSession(sessionId, { signal });
+    if (signal.aborted) return;
+    applyGeneralSession(session, []);
+    await loadGeneralHistory(true);
   } catch (err) {
-    error = err.message || 'Conversation could not be started';
+    if (!signal.aborted) {
+      conversationError = err.message || 'Conversation could not be started';
+      void flushDraft();
+    }
   } finally {
-    conversationLoading = false;
+    if (!signal.aborted) switchingConversation = false;
   }
 }
 
 async function loadSession(session) {
   if (!session?.id) return;
-  conversationLoading = true;
-  historyLoaded = false;
+  switchingConversation = true;
+  const { signal } = controller;
   try {
-    const stored = await ai.getSessionMessages(session.id);
+    const stored = await ai.getSessionMessages(session.id, { signal });
+    if (signal.aborted) return;
     sessionId = session.id;
     sessionType = session.session_type || 'standard';
     sessionWorkspaceId = session.workspace_id || 0;
     agentProfileId = session.agent_profile_id || 0;
-    historyAfterMessageId = 0;
     messages = (Array.isArray(stored) ? stored : []).map(toChatMessage);
-    error = '';
+    conversationError = '';
     itemKeyMap = {};
     historyLoaded = true;
-    conversationStarted = true;
   } catch (err) {
-    error = err.message || 'Conversation could not be loaded';
+    if (!signal.aborted) conversationError = err.message || 'Conversation could not be loaded';
   } finally {
-    conversationLoading = false;
+    if (!signal.aborted) switchingConversation = false;
   }
 }
 
 /**
- * Called each time the chat panel opens. The first open starts a fresh general
- * chat; later opens keep whatever conversation the user last had. An agent
+ * Called each time the chat panel opens. General is restored from the server. An agent
  * chat survives only where it can still be used: the backend rejects a turn
  * outside its workspace or without edit there, so it falls back to general.
  *
@@ -131,19 +204,20 @@ async function loadSession(session) {
  * @param {(workspaceId: number) => boolean} canChatIn user may chat in a workspace
  */
 async function resumeConversation(workspaceId, allowStandard, canChatIn) {
-  await prepareWorkspaceOptions(workspaceId, allowStandard);
-  if (!conversationStarted) {
-    await startNewGeneralChat();
-    return;
+  const options = prepareWorkspaceOptions(workspaceId, allowStandard);
+  if (
+    sessionType !== 'standard' ||
+    (workspaceId && workspaceId !== sessionWorkspaceId) ||
+    !canChatIn(sessionWorkspaceId)
+  ) {
+    await loadGeneralHistory();
   }
-  if (sessionType !== 'standard') return;
-  const current = sessions.find((session) => session.id === sessionId);
-  if (!current || !canChatIn(Number(current.workspace_id))) {
-    await startNewGeneralChat();
-  }
+  await options;
 }
 
 async function prepareWorkspaceOptions(workspaceId, allowStandard) {
+  if (!identity) return;
+  const { signal } = controller;
   const normalizedWorkspaceId = Number(workspaceId) || 0;
   // Off workspace routes ('all') the picker offers the user's existing agent
   // chats from every workspace; agents and new chats stay workspace-scoped.
@@ -155,18 +229,16 @@ async function prepareWorkspaceOptions(workspaceId, allowStandard) {
   if (key === 'none') {
     sessions = [];
     availableAgents = [];
-    if (sessionType === 'standard') {
-      await loadGeneralHistory();
-    }
     return;
   }
 
   const allWorkspaces = key === 'all';
   try {
     const [sessionResult, agentResult] = await Promise.all([
-      ai.listSessions(),
-      allWorkspaces ? [] : ai.listAvailableStandardAgents(normalizedWorkspaceId),
+      ai.listSessions(false, { signal }),
+      allWorkspaces ? [] : ai.listAvailableStandardAgents(normalizedWorkspaceId, { signal }),
     ]);
+    if (signal.aborted || workspaceOptionsKey !== key) return;
     sessions = (Array.isArray(sessionResult) ? sessionResult : []).filter(
       (session) =>
         session.session_type === 'standard' &&
@@ -177,6 +249,7 @@ async function prepareWorkspaceOptions(workspaceId, allowStandard) {
     );
     availableAgents = Array.isArray(agentResult) ? agentResult : [];
   } catch (err) {
+    if (signal.aborted || workspaceOptionsKey !== key) return;
     console.error('Failed to load agent conversations:', err);
     // Forget the key so the next open retries instead of keeping the picker hidden.
     workspaceOptionsKey = '';
@@ -186,8 +259,8 @@ async function prepareWorkspaceOptions(workspaceId, allowStandard) {
 }
 
 async function selectConversation(value, workspaceId) {
+  if (loading || switchingConversation || historyPromise) return;
   if (value === 'general') {
-    historyLoaded = false;
     return loadGeneralHistory();
   }
   if (String(value).startsWith('session:')) {
@@ -205,97 +278,98 @@ async function selectConversation(value, workspaceId) {
 async function startStandardConversation(workspaceId, profileId = agentProfileId) {
   const normalizedWorkspaceId = Number(workspaceId) || 0;
   const normalizedProfileId = Number(profileId) || 0;
-  if (!normalizedWorkspaceId || !normalizedProfileId || conversationLoading) return;
-  conversationLoading = true;
+  if (
+    !identity ||
+    !normalizedWorkspaceId ||
+    !normalizedProfileId ||
+    loading ||
+    switchingConversation ||
+    historyPromise
+  )
+    return;
+  switchingConversation = true;
+  const { signal } = controller;
   try {
     const agent = availableAgents.find((candidate) => candidate.id === normalizedProfileId);
-    const session = await ai.createStandardSession(normalizedWorkspaceId, {
-      agent_profile_id: normalizedProfileId,
-      ...(agent?.name ? { title: agent.name } : {}),
-    });
+    const session = await ai.createStandardSession(
+      normalizedWorkspaceId,
+      { agent_profile_id: normalizedProfileId, ...(agent?.name ? { title: agent.name } : {}) },
+      { signal }
+    );
+    if (signal.aborted) return;
     sessions = [session, ...sessions.filter((candidate) => candidate.id !== session.id)];
     await loadSession(session);
   } catch (err) {
-    error = err.message || 'Conversation could not be created';
+    if (!signal.aborted) conversationError = err.message || 'Conversation could not be created';
   } finally {
-    conversationLoading = false;
+    if (!signal.aborted) switchingConversation = false;
   }
 }
 
 async function archiveCurrentSession() {
-  if (sessionType !== 'standard' || !sessionId || conversationLoading) return;
-  conversationLoading = true;
+  if (
+    sessionType !== 'standard' ||
+    !sessionId ||
+    loading ||
+    switchingConversation ||
+    historyPromise
+  )
+    return;
+  switchingConversation = true;
   const archivedID = sessionId;
+  const { signal } = controller;
   try {
-    await ai.archiveSession(archivedID);
+    await ai.archiveSession(archivedID, { signal });
+    if (signal.aborted) return;
     sessions = sessions.filter((session) => session.id !== archivedID);
     historyLoaded = false;
-    await loadGeneralHistory();
+    await loadGeneralHistory(true);
   } catch (err) {
-    error = err.message || 'Conversation could not be archived';
+    if (!signal.aborted) conversationError = err.message || 'Conversation could not be archived';
   } finally {
-    conversationLoading = false;
+    if (!signal.aborted) switchingConversation = false;
   }
 }
 
 async function loadConnections() {
-  if (connectionsLoaded) return;
+  if (!identity || connectionsLoaded) return;
+  const { signal } = controller;
   try {
-    const result = await llmProviders.getEnabled();
+    const result = await llmProviders.getEnabled({ signal });
+    if (signal.aborted) return;
     connections = Array.isArray(result) ? result : [];
     connectionsLoaded = true;
   } catch (err) {
-    console.error('Failed to load LLM connections:', err);
+    if (!signal.aborted) console.error('Failed to load LLM connections:', err);
   }
-}
-
-function toggle() {
-  open = !open;
-  if (open && !connectionsLoaded) {
-    loadConnections();
-  }
-  if (open && !historyLoaded) {
-    loadGeneralHistory();
-  }
-}
-
-function show() {
-  open = true;
-  if (!connectionsLoaded) {
-    loadConnections();
-  }
-  if (!historyLoaded) {
-    loadGeneralHistory();
-  }
-}
-
-function hide() {
-  open = false;
 }
 
 async function sendMessage(text, context) {
-  if (!text.trim() || loading) return;
-  if (!historyLoaded) {
-    await loadGeneralHistory();
-  }
-
-  const userMsg = { role: 'user', content: text };
-  messages = [...messages, userMsg];
+  if (!text.trim() || !historyLoaded || loading || switchingConversation || historyPromise) return;
+  const { signal } = controller;
+  const id = sessionId;
+  const general = sessionType === 'general';
+  const isCurrent = () => !signal.aborted && sessionId === id;
   loading = true;
-  error = '';
+  conversationError = '';
 
   try {
-    const result =
-      sessionType === 'general'
-        ? await ai.chat(
-            text,
-            connectionId || undefined,
-            sessionId || undefined,
-            context,
-            historyAfterMessageId
-          )
-        : await ai.chat(text, undefined, sessionId || undefined, context);
-    sessionId = result.session_id || sessionId;
+    if (general && draft === text && !(await flushDraft())) return;
+    if (!isCurrent()) return;
+    messages = [...messages, { role: 'user', content: text }];
+
+    // Let an admitted turn finish on the server even if its account signs out.
+    const result = await ai.chat(
+      text,
+      general ? connectionId || undefined : undefined,
+      id,
+      context
+    );
+    if (!isCurrent()) return;
+    if (general && draft === text) {
+      draft = savedDraft = '';
+      draftError = false;
+    }
     const assistantMsg = {
       id: result.message_id,
       role: 'assistant',
@@ -313,18 +387,23 @@ async function sendMessage(text, context) {
     extractItemKeys(assistantMsg.toolCalls);
     agentRuns.emit();
   } catch (err) {
-    error = err.message || 'Failed to get a response';
+    if (!isCurrent()) return;
+    if (general && err.status === 409) {
+      await loadGeneralHistory(true);
+      if (isCurrent()) conversationError = err.message;
+      return;
+    }
     const errorMsg = {
       role: 'assistant',
       content: '',
-      error: error,
+      error: err.message || 'Failed to get a response',
       // The server attaches the provider's message only for system admins; it
       // is the actionable part of a rejected request.
       errorDetail: err?.details?.provider_error || '',
     };
     messages = [...messages, errorMsg];
   } finally {
-    loading = false;
+    if (!signal.aborted) loading = false;
   }
 }
 
@@ -353,7 +432,7 @@ function extractItemKeys(toolCalls) {
 }
 
 function retryLastMessage() {
-  if (loading) return;
+  if (loading || switchingConversation || historyPromise) return;
   // Remove the last assistant error message
   const lastMsg = messages[messages.length - 1];
   if (!lastMsg?.error) return;
@@ -372,16 +451,48 @@ function retryLastMessage() {
   sendMessage(userText);
 }
 
-function clearHistory() {
-  if (sessionType === 'general') {
-    historyAfterMessageId = Math.max(historyAfterMessageId, messageID(messages));
-    historyLoaded = true;
-  } else {
-    historyLoaded = false;
-  }
+const unsubscribeAuth = authStore.subscribe(({ user, session, isAuthenticated }) => {
+  const nextIdentity =
+    isAuthenticated && user?.id != null
+      ? `${user.id}:${session?.id || session?.created_at || 'active'}`
+      : null;
+  if (identity === nextIdentity) return;
+
+  controller.abort();
+  controller = new AbortController();
+  clearTimeout(draftTimer);
+  draftSave = null;
+  historyPromise = null;
+  generalSessionId = 0;
+  draft = savedDraft = '';
+  draftError = false;
   messages = [];
-  error = '';
+  loading = false;
+  conversationError = '';
   itemKeyMap = {};
+  connectionId = 0;
+  connections = [];
+  connectionsLoaded = false;
+  sessionId = 0;
+  sessionType = 'general';
+  sessionWorkspaceId = 0;
+  agentProfileId = 0;
+  sessions = [];
+  availableAgents = [];
+  switchingConversation = false;
+  workspaceOptionsKey = '';
+  historyLoaded = false;
+  identity = nextIdentity;
+});
+
+const unregisterSignOut = authStore.onBeforeSignOut(flushDraft);
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    unsubscribeAuth();
+    unregisterSignOut();
+    controller.abort();
+    clearTimeout(draftTimer);
+  });
 }
 
 // Rewrite bare item keys (ACME-123) into markdown links when a prior item
@@ -396,8 +507,8 @@ export function preprocessItemKeys(text) {
 }
 
 export const chatStore = {
-  get open() {
-    return open;
+  get identity() {
+    return identity;
   },
   get messages() {
     return messages;
@@ -405,8 +516,17 @@ export const chatStore = {
   get loading() {
     return loading;
   },
-  get error() {
-    return error;
+  get conversationError() {
+    return conversationError;
+  },
+  get draft() {
+    return draft;
+  },
+  get draftError() {
+    return draftError;
+  },
+  get ready() {
+    return historyLoaded && !loading && !switchingConversation && !historyPromise;
   },
   get connectionId() {
     return connectionId;
@@ -439,18 +559,15 @@ export const chatStore = {
     return availableAgents;
   },
   get conversationLoading() {
-    return conversationLoading;
+    return switchingConversation || Boolean(historyPromise);
   },
-  toggle,
-  show,
-  hide,
+  setDraft,
+  flushDraft,
   sendMessage,
   retryLastMessage,
-  clearHistory,
   loadConnections,
   loadGeneralHistory,
   startNewGeneralChat,
-  prepareWorkspaceOptions,
   resumeConversation,
   selectConversation,
   startStandardConversation,

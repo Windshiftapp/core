@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: '助手',
-      clear: '清空对话',
+      newChat: '新对话',
+      draftSaveFailed: '无法保存草稿。',
       intro: '问问你的工作',
       help: '助手可以搜索工作项、总结内容并帮你规划。',
       review: '此回答可能需要复核。',

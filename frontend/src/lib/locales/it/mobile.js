@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Assistente',
-      clear: 'Cancella conversazione',
+      newChat: 'Nuova chat',
+      draftSaveFailed: 'Impossibile salvare la bozza.',
       intro: 'Chiedi del tuo lavoro',
       help: 'L’assistente può cercare elementi, riassumere e aiutarti a pianificare.',
       review: 'Questa risposta potrebbe richiedere una verifica.',

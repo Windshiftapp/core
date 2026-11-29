@@ -393,6 +393,57 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/AgentSession'
+  /ai/sessions/general:
+    get:
+      tags: [Agent sessions]
+      summary: Get the current account's active General chat and draft
+      responses:
+        '200':
+          description: Active General session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneralAgentSession'
+  /ai/sessions/general/{id}/draft:
+    put:
+      tags: [Agent sessions]
+      summary: Save or clear the draft for an active General chat
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [draft]
+              properties:
+                draft:
+                  type: string
+                  description: Draft text up to 256 KiB in UTF-8. An empty string clears it.
+      responses:
+        '204':
+          description: Draft saved.
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /ai/sessions/general/{id}/reset:
+    post:
+      tags: [Agent sessions]
+      summary: Replace the current account's General chat
+      description: Retrying an already replaced session returns the current active session.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Active General session after reset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneralAgentSession'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The chat has an active turn.
   /ai/sessions/{id}/messages:
     get:
       tags: [Agent sessions]
@@ -717,6 +768,14 @@ components:
       properties:
         target_pool_id:
           type: integer
+    GeneralAgentSession:
+      allOf:
+        - $ref: '#/components/schemas/AgentSession'
+        - type: object
+          required: [draft]
+          properties:
+            draft:
+              type: string
     AgentSession:
       type: object
       required: [id, user_id]

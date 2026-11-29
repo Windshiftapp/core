@@ -4037,7 +4037,23 @@ END $$;
 		CheckPostgres: pgColumnCheck("workspaces", "restrict_assignees_to_members"),
 		SQLite:        `ALTER TABLE workspaces ADD COLUMN restrict_assignees_to_members BOOLEAN DEFAULT false`,
 		Postgres:      `ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS restrict_assignees_to_members BOOLEAN DEFAULT false`,
-	}}
+	},
+	{
+		Version:       "20261214_general_chat_drafts",
+		Name:          "Persist General chat drafts and allow one active General session per owner",
+		CheckSQLite:   sqliteColumnCheck("agent_sessions", "draft_text"),
+		CheckPostgres: pgColumnCheck("agent_sessions", "draft_text"),
+		SQLite:        generalChatDraftsMigration,
+		Postgres:      generalChatDraftsMigration,
+	},
+}
+
+const generalChatDraftsMigration = `
+	ALTER TABLE agent_sessions ADD COLUMN draft_text TEXT NOT NULL DEFAULT '';
+	DROP INDEX IF EXISTS idx_agent_sessions_general_owner;
+	CREATE UNIQUE INDEX idx_agent_sessions_general_owner
+		ON agent_sessions(owner_user_id) WHERE session_type = 'general' AND archived_at IS NULL;
+`
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (
 	source_ref TEXT PRIMARY KEY,

@@ -7,6 +7,7 @@
   import IconPlus from '@tabler/icons-svelte-runes/icons/plus';
   import IconRefresh from '@tabler/icons-svelte-runes/icons/refresh';
   import { useEventListener } from 'runed';
+  import { onDestroy, untrack } from 'svelte';
   import MilkdownEditor from '../../editors/LazyMilkdownEditor.svelte';
   import ChatToolTrace from './ChatToolTrace.svelte';
   import { chatStore, preprocessItemKeys } from '../../stores/chatStore.svelte.js';
@@ -19,6 +20,7 @@
   import { buildChatContext } from './chatContext.js';
   import { buildConversationOptions } from './conversationOptions.js';
   import { workspacesStore } from '../../stores/workspaces.svelte.js';
+  import { t } from '../../stores/i18n.svelte.js';
 
   let {
     isOpen = $bindable(false),
@@ -26,10 +28,10 @@
   } = $props();
 
   let inputText = $state('');
+  const composerText = $derived(chatStore.sessionType === 'general' ? chatStore.draft : inputText);
   let messagesContainer = $state(null);
   let textareaEl = $state(null);
   let previousFocusEl = $state(null);
-  let initializedForOpen = $state(false);
 
   // Resize state
   let panelWidth = $state(400);
@@ -134,7 +136,7 @@
     if (len && messagesContainer) {
       // Tick delay so DOM updates first
       requestAnimationFrame(() => {
-        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        if (messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight;
       });
     }
   });
@@ -147,20 +149,19 @@
     }
   });
 
-  // Load LLM connections when panel opens
   $effect(() => {
-    if (!isOpen) {
-      initializedForOpen = false;
-      return;
-    }
-    if (initializedForOpen) return;
-    initializedForOpen = true;
-    chatStore.loadConnections();
-    // Resume the last conversation rather than starting over on every open.
-    void chatStore.resumeConversation(workspaceId, canUseStandard, (id) =>
-      workspacePermissions.canEdit(id)
-    );
+    const identity = chatStore.identity;
+    inputText = '';
+    if (!isOpen || !identity) return;
+    untrack(() => {
+      void chatStore.loadConnections();
+      void chatStore.resumeConversation(workspaceId, canUseStandard, (id) =>
+        workspacePermissions.canEdit(id)
+      );
+    });
   });
+
+  onDestroy(() => void chatStore.flushDraft());
 
   function handleClose() {
     isOpen = false;
@@ -193,14 +194,20 @@
   }
 
   function send() {
-    const text = inputText.trim();
-    if (!text || chatStore.loading || chatStore.conversationLoading) return;
-    inputText = '';
-    chatStore.sendMessage(text, buildContext());
+    if (!composerText.trim() || !chatStore.ready) return;
+    const general = chatStore.sessionType === 'general';
+    const text = general ? composerText : inputText.trim();
+    if (!general) inputText = '';
+    void chatStore.sendMessage(text, buildContext());
     // Reset textarea height
     if (textareaEl) {
       textareaEl.style.height = 'auto';
     }
+  }
+
+  function setComposerText(value) {
+    if (chatStore.sessionType === 'general') chatStore.setDraft(value);
+    else inputText = value;
   }
 
   function autoResize(e) {
@@ -274,6 +281,18 @@
             class="w-[clamp(8rem,55cqi,22rem)]"
             menuWidth="min(22rem, calc(100vw - 2rem))"
             options={[{ value: 0, label: 'Default' }, ...chatStore.connections.map(c => ({ value: c.id, label: c.name }))]}
+          />
+        {/if}
+        {#if chatStore.sessionType === 'general'}
+          <Button
+            variant="ghost"
+            size="small"
+            icon={IconPlus}
+            title={t('mobile.chat.newChat')}
+            onclick={() => chatStore.startNewGeneralChat()}
+            disabled={!chatStore.ready}
+            dataTestid="agent-chat-new-general"
+            class="!px-2"
           />
         {/if}
         <Button
@@ -418,22 +437,27 @@
 
     <!-- Input -->
     <div class="border-t px-4 py-3" style="border-color: var(--ds-border);">
+      {#if chatStore.conversationError || (chatStore.sessionType === 'general' && chatStore.draftError)}
+        <p class="mb-2 text-sm text-ds-text-danger" role="alert">
+          {chatStore.conversationError || t('mobile.chat.draftSaveFailed')}
+        </p>
+      {/if}
       <div class="flex items-end gap-2">
         <Textarea
           bind:textareaRef={textareaEl}
           data-testid="chat-input"
-          bind:value={inputText}
+          bind:value={() => composerText, setComposerText}
           oninput={autoResize}
           onkeydown={handleTextareaKeydown}
           placeholder="Ask a question..."
           rows={1}
           class="flex-1 resize-none rounded-lg px-3 py-2 text-sm border focus:outline-none focus:ring-1"
           style="background-color: var(--ds-surface); border-color: var(--ds-border); color: var(--ds-text); --tw-ring-color: var(--ds-border-focused);"
-          disabled={chatStore.loading || chatStore.conversationLoading}
+          disabled={!chatStore.ready}
         />
         <Button
           onclick={send}
-          disabled={chatStore.loading || chatStore.conversationLoading || !inputText.trim()}
+          disabled={!chatStore.ready || !composerText.trim()}
           variant="primary"
           size="small"
           icon={IconSend}
