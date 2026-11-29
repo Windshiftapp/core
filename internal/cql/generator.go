@@ -393,6 +393,38 @@ func (g *SQLGenerator) generateWorkspaceInExpression(node *ASTNode) (sql string,
 	return fmt.Sprintf("(%s OR %s)", nameMatch, keyMatch), args, nil
 }
 
+type temporalKind int
+
+const (
+	temporalNone temporalKind = iota
+	temporalDate
+	temporalTimestamp
+)
+
+func temporalFieldKind(entityType EntityType, fieldName string) temporalKind {
+	switch strings.ToLower(fieldName) {
+	case "created", "created_at", "createdat", "updated", "updated_at", "updatedat":
+		return temporalTimestamp
+	case "completed_at", "sladeadline", "sla_deadline":
+		if entityType == EntityTypeItem {
+			return temporalTimestamp
+		}
+	case "due_date", "due-date", "duedate":
+		if entityType == EntityTypeItem {
+			return temporalDate
+		}
+	}
+	return temporalNone
+}
+
+func isCalendarDateOperator(op string) bool {
+	switch op {
+	case "=", "!=", "<>", "<", "<=", ">", ">=":
+		return true
+	}
+	return false
+}
+
 func isKeyRangeOperator(op string) bool {
 	switch op {
 	case "<", "<=", ">", ">=":
@@ -441,6 +473,127 @@ func (g *SQLGenerator) generateKeyRangeComparison(node *ASTNode) (sql string, ar
 	return fmt.Sprintf("(LOWER(%sw.key) = LOWER(?) AND %si.workspace_item_number %s ?)", prefix, prefix, node.Operator),
 		[]any{workspaceKey, itemNumber},
 		nil
+}
+
+// parseCalendarDateLiteral recognizes plain YYYY-MM-DD calendar date literals,
+// whether written unquoted (2026-11-27) or quoted ("2026-11-27", as emitted by
+// the visual filter builder). Full timestamps, relative literals (-7d), and
+// functions (startOfDay()) return ok=false so they keep exact-instant semantics.
+func parseCalendarDateLiteral(node *ASTNode) (day time.Time, ok bool) {
+	if node == nil || node.Type != NodeLiteral {
+		return time.Time{}, false
+	}
+	if node.DataType != DATE && node.DataType != STRING {
+		return time.Time{}, false
+	}
+	if len(node.Value) != len("2006-01-02") {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse("2006-01-02", node.Value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed.UTC(), true
+}
+
+// calendarDayBounds returns the [day, day+1) half-open bounds in the type
+// appropriate for the active database driver and column type:
+//   - PostgreSQL TIMESTAMPTZ: UTC time.Time so comparisons never depend on the
+//     session timezone.
+//   - PostgreSQL DATE: YYYY-MM-DD strings so Postgres compares pure dates
+//     without promoting DATE to session-local TIMESTAMPTZ.
+//   - SQLite (both DATE and DATETIME): YYYY-MM-DD strings, which match every
+//     stored UTC ISO-8601 form ("YYYY-MM-DD", "YYYY-MM-DD HH:MM:SS",
+//     "YYYY-MM-DD HH:MM:SS +0000 UTC", "YYYY-MM-DDTHH:MM:SSZ") while keeping
+//     B-tree indexes usable.
+func (g *SQLGenerator) calendarDayBounds(kind temporalKind, day time.Time) (start, nextDay any) {
+	next := day.AddDate(0, 0, 1)
+	if g.dbDriver == "postgres" && kind == temporalTimestamp {
+		return day, next
+	}
+	return day.Format("2006-01-02"), next.Format("2006-01-02")
+}
+
+// generateCalendarDateComparison rewrites comparisons against a plain YYYY-MM-DD
+// calendar date into half-open UTC day bounds so timestamp-backed columns
+// compare by calendar date on both SQLite and PostgreSQL.
+func (g *SQLGenerator) generateCalendarDateComparison(node *ASTNode, kind temporalKind, day time.Time) (sql string, args []any, err error) {
+	leftSQL, leftArgs, err := g.generateNode(node.Left)
+	if err != nil {
+		return "", nil, err
+	}
+	start, nextDay := g.calendarDayBounds(kind, day)
+
+	switch node.Operator {
+	case "=":
+		args = make([]any, 0, 2*len(leftArgs)+2)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("(%s >= ? AND %s < ?)", leftSQL, leftSQL), args, nil
+	case "!=", "<>":
+		args = make([]any, 0, 2*len(leftArgs)+2)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("(%s < ? OR %s >= ?)", leftSQL, leftSQL), args, nil
+	case "<":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		return fmt.Sprintf("%s < ?", leftSQL), args, nil
+	case "<=":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("%s < ?", leftSQL), args, nil
+	case ">":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("%s >= ?", leftSQL), args, nil
+	case ">=":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		return fmt.Sprintf("%s >= ?", leftSQL), args, nil
+	default:
+		return "", nil, fmt.Errorf("unsupported comparison operator: %s", node.Operator)
+	}
+}
+
+// generateCalendarDateInExpression handles IN / NOT IN when every list entry is
+// a plain YYYY-MM-DD calendar date literal.
+func (g *SQLGenerator) generateCalendarDateInExpression(node *ASTNode, kind temporalKind, days []time.Time) (sql string, args []any, err error) {
+	leftSQL, leftArgs, err := g.generateNode(node.Field)
+	if err != nil {
+		return "", nil, err
+	}
+	negated := strings.EqualFold(node.Operator, "NOT IN")
+	clauses := make([]string, 0, len(days))
+	args = make([]any, 0, len(days)*(2*len(leftArgs)+2))
+	for _, day := range days {
+		start, nextDay := g.calendarDayBounds(kind, day)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		if negated {
+			clauses = append(clauses, fmt.Sprintf("(%s < ? OR %s >= ?)", leftSQL, leftSQL))
+		} else {
+			clauses = append(clauses, fmt.Sprintf("(%s >= ? AND %s < ?)", leftSQL, leftSQL))
+		}
+	}
+	if len(clauses) == 1 {
+		return clauses[0], args, nil
+	}
+	joiner := " OR "
+	if negated {
+		joiner = " AND "
+	}
+	return "(" + strings.Join(clauses, joiner) + ")", args, nil
 }
 
 // generateLabelComparison matches global labels attached through item_labels.
@@ -671,6 +824,16 @@ func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any
 		return g.generateKeyRangeComparison(node)
 	}
 
+	// Plain YYYY-MM-DD literals on date/timestamp columns compare by calendar
+	// day using half-open UTC bounds rather than raw string/midnight equality.
+	if node.Left.Type == NodeIdentifier && isCalendarDateOperator(node.Operator) {
+		if kind := temporalFieldKind(g.entityType, node.Left.Value); kind != temporalNone {
+			if day, ok := parseCalendarDateLiteral(node.Right); ok {
+				return g.generateCalendarDateComparison(node, kind, day)
+			}
+		}
+	}
+
 	// Non-scalar custom fields need storage-shape-specific SQL.
 	if node.Left.Type == NodeIdentifier {
 		if info, ok := g.lookupCustomFieldInfo(node.Left.Value); ok {
@@ -864,6 +1027,26 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 	// Milestones moved to a junction table — see comment in generateComparison.
 	if node.Field.Type == NodeIdentifier && isMilestoneField(node.Field.Value) {
 		return g.generateMilestoneInExpression(node)
+	}
+
+	// Calendar-date IN / NOT IN on date/timestamp columns expands each YYYY-MM-DD
+	// entry into half-open UTC day bounds.
+	if node.Field.Type == NodeIdentifier && node.Values != nil && node.Values.Type == NodeList && len(node.Values.Arguments) > 0 {
+		if kind := temporalFieldKind(g.entityType, node.Field.Value); kind != temporalNone {
+			days := make([]time.Time, 0, len(node.Values.Arguments))
+			allCalendarDates := true
+			for _, valueNode := range node.Values.Arguments {
+				day, ok := parseCalendarDateLiteral(valueNode)
+				if !ok {
+					allCalendarDates = false
+					break
+				}
+				days = append(days, day)
+			}
+			if allCalendarDates {
+				return g.generateCalendarDateInExpression(node, kind, days)
+			}
+		}
 	}
 
 	// Per-kind dispatch for non-scalar custom fields. Same rationale as in
