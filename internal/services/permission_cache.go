@@ -147,6 +147,49 @@ func (ps *PermissionService) HasWorkspacePermission(userID, workspaceID int, per
 	return ps.workspacePermission(cached, workspaceID, permission), nil
 }
 
+// HasWorkspaceGrant reports whether the user holds the permission through an
+// actual workspace grant rather than the system-admin bypass: personal
+// workspace ownership, an explicit user or group role with permissions
+// enabled, or the Everyone fallback. Use it where bare admin reach must not
+// count as belonging to the workspace, such as assignee rosters.
+func (ps *PermissionService) HasWorkspaceGrant(userID, workspaceID int, permission string) (bool, error) {
+	startTime := time.Now()
+	defer func() {
+		atomic.AddInt64(&ps.permissionCheckCount, 1)
+		atomic.AddInt64(&ps.permissionCheckNanos, time.Since(startTime).Nanoseconds())
+	}()
+
+	cached, err := ps.effectivePermissionSnapshot(userID)
+	if err != nil {
+		return false, err
+	}
+	return ps.workspaceGrant(cached, workspaceID, permission), nil
+}
+
+// workspaceGrant evaluates one permission against a snapshot's grants alone,
+// resolving the shared Everyone fallback for this call.
+func (ps *PermissionService) workspaceGrant(cached *models.UserPermissionCache, workspaceID int, permission string) bool {
+	if cached == nil {
+		return false
+	}
+	if !cached.UsesSharedEveryone {
+		return workspaceGrantFromSnapshot(cached, workspaceID, permission)
+	}
+	if table := ps.resolveEveryoneTable(); table != nil && table.has(workspaceID, permission) {
+		return true
+	}
+	return cached.WorkspacePermissions[workspaceID][permission]
+}
+
+// workspaceGrantFromSnapshot is the legacy-overlay form of workspaceGrant: the
+// embedded Everyone map is the only implicit fallback.
+func workspaceGrantFromSnapshot(cached *models.UserPermissionCache, workspaceID int, permission string) bool {
+	if cached == nil {
+		return false
+	}
+	return cached.WorkspaceEveryone[workspaceID][permission] || cached.WorkspacePermissions[workspaceID][permission]
+}
+
 func workspacePermissionFromSnapshot(cached *models.UserPermissionCache, workspaceID int, permission string) bool {
 	if cached == nil {
 		return false
@@ -884,23 +927,14 @@ func (ps *PermissionService) buildUserPermissionCache(userID int) (*models.UserP
 	}
 
 	builder := newPermissionCacheBuilder(ps, userID)
-	isAdmin, err := builder.loadSystemAdmin()
-	if err != nil {
+	if _, err := builder.loadSystemAdmin(); err != nil {
 		return nil, err
 	}
-	// Admins bypass permission checks and return early, but their snapshot still
-	// carries group memberships and role assignments so user_in_group and
-	// user_in_role conditions resolve against real data. Non-admins load the
-	// same data once below, alongside the rest of their grants.
-	if isAdmin {
-		if err := builder.loadGroupMemberships(); err != nil {
-			return nil, err
-		}
-		if err := builder.loadUserRoleAssignments(); err != nil {
-			return nil, err
-		}
-		return builder.cached, nil
-	}
+	// Admins keep every grant in their snapshot, not only the ones that
+	// authorize access: HasWorkspaceGrant reads them to separate "may act" from
+	// "belongs to this workspace". Group memberships and role assignments also
+	// keep user_in_group and user_in_role conditions resolvable for admins.
+	//
 	// The Everyone fallback is user-independent and is not part of this
 	// snapshot. Workspace checks load it lazily and fail closed, so a global
 	// permission check never depends on unrelated workspace defaults.

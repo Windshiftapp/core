@@ -11,8 +11,9 @@ import (
 )
 
 // WorkspaceUserResolver is the canonical source for users who can act on a
-// workspace item. Humans need item-view access. Agents additionally need a
-// ready binding in that workspace.
+// workspace item. Humans need a workspace grant of item.view; bare system-admin
+// reach is not a grant. Agents additionally need a ready binding in that
+// workspace.
 type WorkspaceUserResolver struct {
 	users       *UserReadService
 	permissions *PermissionService
@@ -55,7 +56,7 @@ func (r *WorkspaceUserResolver) List(ctx context.Context, workspaceID int) ([]mo
 		if user.IsAgent && !readyAgent {
 			continue
 		}
-		allowed, err := r.permissions.HasWorkspacePermission(user.ID, workspaceID, models.PermissionItemView)
+		allowed, err := r.permissions.HasWorkspaceGrant(user.ID, workspaceID, models.PermissionItemView)
 		if err != nil {
 			return nil, fmt.Errorf("workspace user resolver: check access for user %d: %w", user.ID, err)
 		}
@@ -104,7 +105,7 @@ func (r *WorkspaceUserResolver) CanAct(ctx context.Context, userID, workspaceID 
 		}
 	}
 
-	allowed, err := r.permissions.HasWorkspacePermission(userID, workspaceID, models.PermissionItemView)
+	allowed, err := r.permissions.HasWorkspaceGrant(userID, workspaceID, models.PermissionItemView)
 	if err != nil {
 		return false, fmt.Errorf("workspace user resolver: check access for user %d: %w", userID, err)
 	}

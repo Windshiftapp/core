@@ -814,12 +814,11 @@ func statusCandidateList(statuses []models.Status) string {
 }
 
 // resolveAssigneeName resolves a user's full name to an ID, restricted to
-// users visible in the item's workspace. Visibility reuses the canonical
-// gated-aware check the HTTP layer builds workspace access from (item.view
-// permission on the workspace, see PermissionService.AccessibleWorkspaceIDs)
-// so a name match outside the workspace never resolves silently. Ambiguous
-// or out-of-workspace matches return an error listing candidates so the
-// caller can disambiguate (e.g. by passing assignee_id).
+// users assignable in the item's workspace. The check is the assignee roster's
+// rule (a workspace grant of item.view, not bare system-admin reach), so a name
+// match outside the workspace never resolves to an ID the write path would then
+// reject. Ambiguous or out-of-workspace matches return an error listing
+// candidates so the caller can disambiguate (e.g. by passing assignee_id).
 func resolveAssigneeName(env *Env, name string, workspaceID int) (int, error) {
 	rows, err := repository.NewUserRepository(env.DB).FindIDsByFullName(name)
 	if err != nil {
@@ -835,11 +834,11 @@ func resolveAssigneeName(env *Env, name string, workspaceID int) (int, error) {
 
 	var inWorkspace []userCandidate
 	for _, c := range matches {
-		visible, err := env.PermService.HasWorkspacePermission(c.id, workspaceID, models.PermissionItemView)
+		assignable, err := env.PermService.HasWorkspaceGrant(c.id, workspaceID, models.PermissionItemView)
 		if err != nil {
 			return 0, fmt.Errorf("failed to check workspace membership: %w", err)
 		}
-		if visible {
+		if assignable {
 			inWorkspace = append(inWorkspace, c)
 		}
 	}
@@ -847,7 +846,7 @@ func resolveAssigneeName(env *Env, name string, workspaceID int) (int, error) {
 	case 1:
 		return inWorkspace[0].id, nil
 	case 0:
-		return 0, fmt.Errorf("no matching user is a member of this workspace; matches elsewhere: %s", userCandidateList(matches))
+		return 0, fmt.Errorf("no matching user is assignable in this workspace; matches elsewhere: %s", userCandidateList(matches))
 	default:
 		return 0, fmt.Errorf("name is ambiguous in this workspace; candidates: %s — pass assignee_id instead", userCandidateList(inWorkspace))
 	}

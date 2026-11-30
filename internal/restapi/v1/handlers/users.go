@@ -177,7 +177,7 @@ func (h *UserHandler) GetCurrent(w http.ResponseWriter, r *http.Request) {
 // GetAssignableForWorkspace handles GET /rest/api/v1/workspaces/{id}/assignable-users
 //
 // @Summary      List assignable users for a workspace
-// @Description  Returns active users who can view the workspace, plus only agents with a ready workspace binding. Unlike /users this needs no global user.list permission. Sensitive fields (email, timezone, language) are always stripped. Shared by assignment and mention pickers.
+// @Description  Returns active users who hold a workspace grant (an explicit user or group role, or the open-workspace Everyone fallback), plus only agents with a ready workspace binding. Bare system-admin reach is not a grant, so instance admins appear only where they hold a role. Unlike /users this needs no global user.list permission. Sensitive fields (email, timezone, language) are always stripped. Shared by assignment and mention pickers.
 // @Tags         users
 // @Produce      json
 // @Security     BearerAuth
