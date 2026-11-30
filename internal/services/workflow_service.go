@@ -147,6 +147,13 @@ func (s *WorkflowService) GetWorkflowIDForItem(workspaceID int, itemTypeID *int)
 	if err != nil {
 		return nil, err
 	}
+	return s.workflowIDForResolved(resolved)
+}
+
+// workflowIDForResolved applies GetWorkflowIDForItem's fallback chain to a
+// configuration resolution the caller already holds, so a caller that also
+// needs the condition or approval set does not resolve the workspace twice.
+func (s *WorkflowService) workflowIDForResolved(resolved *repository.EffectiveConfiguration) (*int, error) {
 	if resolved != nil && resolved.IsPersonal {
 		return nil, nil
 	}
@@ -154,15 +161,39 @@ func (s *WorkflowService) GetWorkflowIDForItem(workspaceID int, itemTypeID *int)
 		return resolved.WorkflowID, nil
 	}
 
-	// Final fallback: global default workflow
+	// Final fallback: global default workflow. Keep the historical behavior of
+	// treating a failed default lookup as "no workflow configured".
 	var defaultID int
-	err = s.db.QueryRow(`SELECT id FROM workflows WHERE is_default = true LIMIT 1`).Scan(&defaultID)
-	if err == nil {
+	if err := s.db.QueryRow(`SELECT id FROM workflows WHERE is_default = true LIMIT 1`).Scan(&defaultID); err == nil {
 		return &defaultID, nil
 	}
-
-	// No workflow configured anywhere
 	return nil, nil
+}
+
+// governingTransitionIDForWorkflow returns the transition row that governs a
+// move for an already-resolved workflow. A direct edge wins over a from-all
+// row so a specific edge keeps its own conditions and validators. Zero means
+// the item has no workflow or no matching edge.
+func (s *WorkflowService) governingTransitionIDForWorkflow(workflowID *int, fromStatusID, toStatusID int64) (int, error) {
+	if workflowID == nil {
+		return 0, nil
+	}
+	var transitionID int
+	err := s.db.QueryRow(`
+		SELECT id FROM workflow_transitions
+		WHERE workflow_id = ?
+		  AND to_status_id = ?
+		  AND (from_status_id = ? OR from_all_statuses = TRUE)
+		ORDER BY CASE WHEN from_status_id IS NULL THEN 1 ELSE 0 END, display_order
+		LIMIT 1
+	`, *workflowID, toStatusID, fromStatusID).Scan(&transitionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("resolve governing transition: %w", err)
+	}
+	return transitionID, nil
 }
 
 // GetDefaultWorkflowID returns the global default workflow ID.
@@ -361,43 +392,38 @@ func (s *WorkflowService) IsValidStatusTransitionForUser(ctx context.Context, wo
 		return true, "", nil
 	}
 
-	workflowID, err := s.GetWorkflowIDForItem(workspaceID, itemTypeID)
+	resolved, err := repository.NewConfigurationSetRepository(s.db).ResolveForWorkspace(ctx, workspaceID, itemTypeID)
 	if err != nil {
 		return false, "", err
 	}
+	workflowID, err := s.workflowIDForResolved(resolved)
+	if err != nil {
+		return false, "", err
+	}
+	transitionID, err := s.governingTransitionIDForWorkflow(workflowID, fromStatusID, toStatusID)
+	if err != nil {
+		return false, "", err
+	}
+
+	var conditionSetID *int
+	if resolved != nil && !resolved.IsPersonal {
+		conditionSetID = resolved.ConditionSetID
+	}
+	return s.validateResolvedTransitionForUser(ctx, workflowID, transitionID, conditionSetID, userID, item, conditionService, modes)
+}
+
+// validateResolvedTransitionForUser applies workflow and condition rules to a
+// transition whose configuration the caller already resolved.
+func (s *WorkflowService) validateResolvedTransitionForUser(ctx context.Context, workflowID *int, transitionID int, conditionSetID *int, userID int, item map[string]any, conditionService *ConditionService, modes []string) (allowed bool, failureMessage string, err error) {
 	if workflowID == nil {
 		return true, "", nil
 	}
-
-	// Resolve the governing transition row: a direct edge wins over a from-all
-	// row so a specific edge keeps its own conditions and validators.
-	var transitionID int
-	err = s.db.QueryRow(`
-		SELECT id FROM workflow_transitions
-		WHERE workflow_id = ?
-		  AND to_status_id = ?
-		  AND (from_status_id = ? OR from_all_statuses = TRUE)
-		ORDER BY CASE WHEN from_status_id IS NULL THEN 1 ELSE 0 END, display_order
-		LIMIT 1
-	`, *workflowID, toStatusID, fromStatusID).Scan(&transitionID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, "", nil
-		}
-		return false, "", fmt.Errorf("failed to check transition: %w", err)
+	if transitionID == 0 {
+		return false, "", nil
 	}
 
-	// If no condition service, just check workflow validity
-	if conditionService == nil {
-		return true, "", nil
-	}
-
-	// Get condition set for this workspace/item type
-	conditionSetID, err := conditionService.GetConditionSetIDForItem(workspaceID, itemTypeID)
-	if err != nil {
-		return false, "", err
-	}
-	if conditionSetID == nil {
+	// If no condition service or no condition set, just check workflow validity
+	if conditionService == nil || conditionSetID == nil {
 		return true, "", nil
 	}
 
@@ -446,7 +472,7 @@ type transitionApprovalService interface {
 	IsTransitionGatedByApproval(ctx context.Context, itemID, fromStatusID, toStatusID int) (*int, error)
 	GetPendingForItem(ctx context.Context, itemID int) (*models.ApprovalRequest, error)
 	Cancel(ctx context.Context, requestID, actorUserID int, comment, reason string) error
-	MaybeOpenForStatusEntry(ctx context.Context, itemID, statusID, fromStatusID, actorUserID int) (*models.ApprovalRequest, error)
+	MaybeOpenForStatusEntry(ctx context.Context, item *models.Item, approvalSetID *int, statusID, fromStatusID, actorUserID int) (*models.ApprovalRequest, error)
 }
 
 // TransitionRejection is returned as an error when a transition is rejected
@@ -539,54 +565,60 @@ func (s *WorkflowService) PerformTransition(
 		}, nil
 	}
 
-	currentStatusSQL := sql.NullInt64{Int64: int64(oldStatusID), Valid: true}
-	itemTypeSQL := sql.NullInt64{}
-	if item.ItemTypeID != nil {
-		itemTypeSQL = sql.NullInt64{Int64: int64(*item.ItemTypeID), Valid: true}
-	}
 	var itemTypeIDPtr *int
 	if item.ItemTypeID != nil {
 		v := *item.ItemTypeID
 		itemTypeIDPtr = &v
 	}
 
-	itemCtx := BuildItemContext(s.db, req.ItemID, item.WorkspaceID, currentStatusSQL, itemTypeSQL)
+	itemCtx := BuildItemContextFromItem(item, &oldStatusID)
 
-	// A transition screen is a user-input gate: resolve the governing row,
-	// reject missing required fields against the merged state, and let
-	// validators see the submitted values. Automation leaves EnforceScreen
-	// false and keeps bypassing screens.
-	if req.EnforceScreen {
-		transitionID, err := s.resolveGoverningTransitionID(item.WorkspaceID, itemTypeIDPtr, int64(oldStatusID), int64(req.ToStatusID))
+	// Resolve the workspace configuration once: the workflow decides the
+	// governing edge, and the same resolution yields the condition and approval
+	// sets. Resolving it per helper repeated the workspace lookup.
+	resolvedConfig, err := repository.NewConfigurationSetRepository(s.db).ResolveForWorkspace(ctx, item.WorkspaceID, itemTypeIDPtr)
+	if err != nil {
+		return nil, err
+	}
+	workflowID, err := s.workflowIDForResolved(resolvedConfig)
+	if err != nil {
+		return nil, err
+	}
+	transitionID, err := s.governingTransitionIDForWorkflow(workflowID, int64(oldStatusID), int64(req.ToStatusID))
+	if err != nil {
+		return nil, err
+	}
+
+	// A transition screen is a user-input gate: reject missing required fields
+	// against the merged state, and let validators see the submitted values.
+	// Automation leaves EnforceScreen false and keeps bypassing screens.
+	if req.EnforceScreen && transitionID != 0 {
+		screenFields, err := repository.NewTransitionRepository(s.db).GetScreenFields(transitionID)
 		if err != nil {
 			return nil, err
 		}
-		if transitionID != 0 {
-			screenFields, err := repository.NewTransitionRepository(s.db).GetScreenFields(transitionID)
+		if len(screenFields) > 0 {
+			missing, err := s.validateTransitionScreenFields(item, screenFields, req.Fields)
 			if err != nil {
 				return nil, err
 			}
-			if len(screenFields) > 0 {
-				missing, err := s.validateTransitionScreenFields(item, screenFields, req.Fields)
-				if err != nil {
-					return nil, err
-				}
-				if len(missing) > 0 {
-					return nil, &TransitionRejection{
-						Code:    "screen_required",
-						Message: "transition screen has missing required fields",
-						Details: map[string]any{"missing_fields": missing},
-					}
+			if len(missing) > 0 {
+				return nil, &TransitionRejection{
+					Code:    "screen_required",
+					Message: "transition screen has missing required fields",
+					Details: map[string]any{"missing_fields": missing},
 				}
 			}
 		}
 	}
 	overlayTransitionFields(itemCtx, req.Fields)
-	valid, failureMsg, err := s.IsValidStatusTransitionForUser(
-		ctx, item.WorkspaceID, itemTypeIDPtr,
-		int64(oldStatusID), int64(req.ToStatusID),
-		req.ActorUserID, itemCtx, conditionService,
-		req.Modes,
+	var conditionSetID *int
+	if resolvedConfig != nil && !resolvedConfig.IsPersonal {
+		conditionSetID = resolvedConfig.ConditionSetID
+	}
+	valid, failureMsg, err := s.validateResolvedTransitionForUser(
+		ctx, workflowID, transitionID, conditionSetID,
+		req.ActorUserID, itemCtx, conditionService, req.Modes,
 	)
 	if err != nil {
 		return nil, err
@@ -671,7 +703,11 @@ func (s *WorkflowService) PerformTransition(
 				return result, fmt.Errorf("cancel approval after commit: %w", err)
 			}
 		}
-		if _, err := approvalService.MaybeOpenForStatusEntry(ctx, req.ItemID, req.ToStatusID, oldStatusID, req.ActorUserID); err != nil {
+		approvalSetID := (*int)(nil)
+		if resolvedConfig != nil && !resolvedConfig.IsPersonal {
+			approvalSetID = resolvedConfig.ApprovalSetID
+		}
+		if _, err := approvalService.MaybeOpenForStatusEntry(ctx, updated, approvalSetID, req.ToStatusID, oldStatusID, req.ActorUserID); err != nil {
 			logPostCommitApprovalError(req, oldStatusID, "maybe_open", err)
 			return result, fmt.Errorf("open approval after commit: %w", err)
 		}
@@ -729,10 +765,10 @@ func (s *WorkflowService) CommitTransition(
 	}); err != nil {
 		return fmt.Errorf("record transition history: %w", err)
 	}
-	item, err = itemRepo.FindByIDForUpdate(tx, itemID)
-	if err != nil {
-		return err
-	}
+	// UpdateFields is the only modeled change in this transaction and the event
+	// snapshot does not carry updated_at/last_active_at. Keep the locked row and
+	// apply the new status instead of reading it a second time.
+	item.StatusID = &newStatusID
 	if metadata.OccurredAt.IsZero() {
 		metadata.OccurredAt = changedAt
 	}

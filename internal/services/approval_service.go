@@ -65,6 +65,12 @@ func (s *ApprovalService) GetApprovalSetStatusForItem(ctx context.Context, works
 	if err != nil {
 		return nil, err
 	}
+	return s.approvalSetStatusForSet(ctx, approvalSetID, statusID)
+}
+
+// approvalSetStatusForSet resolves the gating template row for an already
+// resolved approval set. A nil set means no approval is configured.
+func (s *ApprovalService) approvalSetStatusForSet(ctx context.Context, approvalSetID *int, statusID int) (*models.ApprovalSetStatus, error) {
 	if approvalSetID == nil {
 		return nil, nil
 	}

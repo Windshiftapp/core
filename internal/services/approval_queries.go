@@ -55,22 +55,24 @@ func (s *ApprovalService) GetGatedTransitionsForItem(ctx context.Context, itemID
 // is configured for the destination status, returns (nil, nil) — safe to call
 // for every transition. A nil service is a no-op: approval gating is optional
 // wiring.
-func (s *ApprovalService) MaybeOpenForStatusEntry(ctx context.Context, itemID, statusID, fromStatusID, actorUserID int) (*models.ApprovalRequest, error) {
+//
+// The caller passes the post-transition item and the approval set from the
+// configuration it already resolved, so this hook does not reload either.
+func (s *ApprovalService) MaybeOpenForStatusEntry(ctx context.Context, item *models.Item, approvalSetID *int, statusID, fromStatusID, actorUserID int) (*models.ApprovalRequest, error) {
 	if s == nil {
 		return nil, nil
 	}
-	item, err := repository.NewItemRepository(s.db).FindByID(itemID)
-	if err != nil {
-		return nil, err
+	if item == nil {
+		return nil, fmt.Errorf("open approval: item is required")
 	}
-	ass, err := s.GetApprovalSetStatusForItem(ctx, item.WorkspaceID, item.ItemTypeID, statusID)
+	ass, err := s.approvalSetStatusForSet(ctx, approvalSetID, statusID)
 	if err != nil {
 		return nil, err
 	}
 	if ass == nil {
 		return nil, nil
 	}
-	return s.RequestApproval(ctx, itemID, statusID, fromStatusID, actorUserID)
+	return s.requestApprovalForItem(ctx, item, ass, statusID, fromStatusID, actorUserID)
 }
 
 // ----------------------------------------------------------------------------
