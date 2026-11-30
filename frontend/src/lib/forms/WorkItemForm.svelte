@@ -223,7 +223,8 @@
         bind:content={store.formData.description}
         placeholder={screenFieldHint(store.screenFields, { system: 'description' }) || t('createModal.addDescription')}
         compact={true}
-        showToolbar={false}
+        showToolbar={true}
+        hideToolbarUntilFocus={true}
         readonly={false}
         itemId={null}
         deferImageUploads={true}
@@ -246,6 +247,8 @@
         bind:value={store.customFieldValues[field.id]}
         readonly={false}
         onChange={(val) => store.customFieldValues[field.id] = val}
+        deferImageUploads={true}
+        onDeferredImageUpload={(image) => store.addPendingCustomFieldImage(field.id, image)}
         isDarkMode={false}
         workspaceId={store.formData.workspace_id}
       />
@@ -649,6 +652,8 @@
             bind:value={store.customFieldValues[field.id]}
             readonly={false}
             onChange={(val) => store.customFieldValues[field.id] = val}
+            deferImageUploads={true}
+            onDeferredImageUpload={(image) => store.addPendingCustomFieldImage(field.id, image)}
             milestones={store.milestones}
             iterations={store.iterations}
             isDarkMode={false}
@@ -848,6 +853,8 @@
             bind:value={store.customFieldValues[field.id]}
             readonly={false}
             onChange={(val) => store.customFieldValues[field.id] = val}
+            deferImageUploads={true}
+            onDeferredImageUpload={(image) => store.addPendingCustomFieldImage(field.id, image)}
             milestones={store.milestones}
             iterations={store.iterations}
             isDarkMode={false}

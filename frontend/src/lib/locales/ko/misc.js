@@ -649,7 +649,6 @@ export default {
     "createMergeRequest": "머지 리퀘스트 만들기",
     "createPRFrom": "브랜치에서 PR 만들기: {branch}",
     "prTitle": "PR 제목",
-    "description": "설명",
     "baseBranchPR": "기준 브랜치",
     "baseBranchPRHelp": "저장소의 기본 브랜치를 사용하려면 비워 두세요.",
     "createPR": "PR 만들기",

@@ -651,6 +651,40 @@
   useEventListener(() => editorElement, 'mouseover', handleMentionMouseOver);
   useEventListener(() => editorElement, 'mouseout', handleMentionMouseOut);
 
+  // Treat a file as an image by its MIME type, falling back to the extension.
+  // macOS HEIC screenshots pasted from the clipboard often arrive with an empty
+  // or non-image type, so the extension check keeps them uploadable (the file
+  // picker used by the toolbar always supplies a proper type).
+  function isImageFile(file) {
+    if (!file) return false;
+    if (file.type?.includes('image')) return true;
+    return /\.(heic|heif|png|jpe?g|gif|webp|bmp|svg|tiff?)$/i.test(file.name || '');
+  }
+
+  // Extract image files from a clipboard payload, preferring the files list and
+  // falling back to items (some browsers expose a copied image only there).
+  // Returns a FileList (uploadImages calls .item(i)) or null when no image.
+  function clipboardImageFileList(clipboardData) {
+    if (!clipboardData) return null;
+    const files = clipboardData.files;
+    if (files && files.length > 0 && Array.from(files).some(isImageFile)) {
+      return files;
+    }
+    const items = clipboardData.items ? Array.from(clipboardData.items) : [];
+    const images = items
+      .filter((it) => it.kind === 'file')
+      .map((it) => it.getAsFile())
+      .filter(isImageFile);
+    if (images.length === 0) return null;
+    try {
+      const dt = new DataTransfer();
+      images.forEach((f) => dt.items.add(f));
+      return dt.files;
+    } catch {
+      return null;
+    }
+  }
+
   // Shared uploader logic for drag/drop/paste and the toolbar button
   async function uploadImages(files, schema, shouldInsertMarkdown = false) {
     if (!canUploadImages) {
@@ -660,7 +694,7 @@
     const images = [];
     for (let i = 0; i < files.length; i++) {
       const file = files.item(i);
-      if (!file || !file.type.includes('image')) continue;
+      if (!isImageFile(file)) continue;
       images.push(file);
     }
 
@@ -877,6 +911,28 @@
             },
             // Handle DOM events for mention detection
             handleDOMEvents: {
+              paste: (view, event) => {
+                // Route pasted images through the same upload path as the
+                // toolbar button so they register as item attachments. Returning
+                // true short-circuits ProseMirror's default paste (and the
+                // upload plugin's handlePaste, which bails on text/html). Pure
+                // image pastes (screenshots, copied image files) carry no HTML;
+                // mixed rich-text pastes fall through so their text is kept.
+                if (readonly || !canUploadImages) return false;
+                const cd = event.clipboardData;
+                const fileList = clipboardImageFileList(cd);
+                if (!fileList) return false;
+                if (cd?.getData?.('text/html')) return false;
+                event.preventDefault();
+                uploadImages(fileList, null, true)
+                  .then(({ attachments }) => {
+                    attachments.forEach((attachment) => {
+                      if (onImageInsert) onImageInsert(attachment);
+                    });
+                  })
+                  .catch((error) => console.error('[MilkdownEditor] paste image upload error:', error));
+                return true;
+              },
               keydown: (_view, event) => {
                 // Bypass ProseMirror's bare-Escape prevention so enclosing
                 // modals close; let the open mention picker handle Escape.
@@ -909,6 +965,13 @@
             ctx.update(uploadConfig.key, (prev) => ({
               ...prev,
               uploader,
+              // Route image files through the uploader even when the clipboard
+              // also carries HTML (e.g. an image copied from a web page or a
+              // screenshot tool). Without this, the upload plugin's handlePaste
+              // bails on text/html and the image bypasses the uploader, so
+              // onImageInsert never fires and the image is not registered as an
+              // item attachment (the toolbar button path is unaffected).
+              enableHtmlFileUploader: true,
             }));
           }
           // With uploads explicitly off, swallow pasted/dropped files instead of
@@ -1671,12 +1734,12 @@
 
   :global(.milkdown-editor .milkdown) {
     position: relative;
-    padding: 0.75rem;
+    padding: 0.5rem 0.75rem;
     min-height: 150px;
     /* Override Nord theme CSS variables for typography */
-    --text-base: 0.875rem;
-    --text-base--line-height: calc(1.5 / 0.875);
-    font-size: 14px;
+    --text-base: 0.8125rem;
+    --text-base--line-height: calc(1.5 / 0.8125);
+    font-size: 13px;
   }
 
   :global(.milkdown-editor.readonly .milkdown) {
@@ -1728,7 +1791,7 @@
     margin: 0.5rem 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    color: var(--ds-text-subtlest, #9ca3af);
+    color: oklab(0.8088 -0.00760719 -0.0212814 / 0.5) !important;
     pointer-events: none;
   }
 

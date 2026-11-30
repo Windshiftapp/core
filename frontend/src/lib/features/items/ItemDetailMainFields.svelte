@@ -21,6 +21,7 @@
     editableScreenFieldIds = null,
     saving = false,
     onsaveField = null,
+    onImageUploaded = null,
   } = $props();
 
   let mainFields = $derived(
@@ -73,11 +74,13 @@
       <ItemDetailMainFieldEditor
         field={fieldDef}
         initialValue={storedValue}
+        itemId={item?.id}
         workspaceId={item?.workspace_id}
         {saving}
         onsave={(value) => onsaveField?.({ field: `custom_field_${identifier}`, value })}
         oncancel={() => cancelEditing(identifier)}
         hint={screenField.hint}
+        onImageInsert={(attachment) => onImageUploaded?.({ attachment })}
       />
     {:else if isEmpty(storedValue)}
       {#if fieldEditable}
