@@ -103,12 +103,12 @@ status ID. Invalid moves report the allowed targets.
 
 ## Documentation
 
-Search documentation before guessing at requirements. Search results contain
-page metadata; fetch the selected page to read its Markdown body.
+Prefer `ws page search` over `ws page list` when you know the topic; search
+covers titles and bodies (`-w` selects another workspace). Fetch a match with `ws page get`.
 
 ```bash
 ws page search "keyword or phrase" [--limit 20]  # Search titles and content
-ws page list [--label spec]                       # Browse visible pages
+ws page list [--label spec]                       # Browse titles; prefer search
 ws page get <page-id>                             # Read page Markdown
 ws link ls page:<page-id>                         # Find linked work items
 ```
