@@ -94,6 +94,7 @@ export default {
       updatedAt: { name: '更新时间', description: '事项最后更新时间' },
       dueDate: { name: '截止日期', description: '事项截止日期' },
       startDate: { name: '开始日期', description: '工作开始时间' },
+      endDate: { name: '结束日期', description: '工作结束时间' },
       estimate: { name: '预估', description: '预估工作量' },
       labels: { name: '标签', description: '事项标签' },
       sprint: { name: '冲刺', description: '关联的冲刺' },

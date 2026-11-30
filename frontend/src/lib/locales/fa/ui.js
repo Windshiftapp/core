@@ -136,6 +136,10 @@ export default {
         "name": "تاریخ شروع",
         "description": "وقتی کار شروع می شود"
       },
+      "endDate": {
+        "name": "تاریخ پایان",
+        "description": "زمانی که کار پایان می‌یابد"
+      },
       "estimate": {
         "name": "تخمین",
         "description": "تلاش برآورد شده"

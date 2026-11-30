@@ -136,6 +136,10 @@ export default {
         "name": "시작일",
         "description": "작업 시작일"
       },
+      "endDate": {
+        "name": "종료일",
+        "description": "작업 종료일"
+      },
       "estimate": {
         "name": "추정치",
         "description": "예상 작업량"

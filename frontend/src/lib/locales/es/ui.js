@@ -133,6 +133,10 @@ export default {
         name: 'Fecha de inicio',
         description: 'Cuándo comienza el trabajo',
       },
+      endDate: {
+        name: 'Fecha de fin',
+        description: 'Cuándo finaliza el trabajo',
+      },
       estimate: {
         name: 'Estimación',
         description: 'Esfuerzo estimado',

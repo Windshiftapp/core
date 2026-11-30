@@ -129,6 +129,7 @@ export default {
       updatedAt: { name: 'Zaktualizowano', description: 'Kiedy element został ostatnio zaktualizowany' },
       dueDate: { name: 'Termin', description: 'Termin elementu' },
       startDate: { name: 'Data początkowa', description: 'Kiedy praca się zaczyna' },
+      endDate: { name: 'Data końcowa', description: 'Kiedy praca się kończy' },
       estimate: { name: 'Szacunek', description: 'Szacowany nakład pracy' },
       openChildCount: { name: 'Liczba otwartych elementów podrzędnych', description: 'Bezpośrednie elementy podrzędne, które nie są w statusie ukończenia' },
       openDescendantCount: { name: 'Liczba otwartych elementów potomnych', description: 'Elementy potomne na dowolnym poziomie, które nie są w statusie ukończenia' },

@@ -92,7 +92,9 @@
       fields: [
         { id: 'createdAt', name: getFieldTranslation('createdAt').name, type: 'date', description: getFieldTranslation('createdAt').description },
         { id: 'updatedAt', name: getFieldTranslation('updatedAt').name, type: 'date', description: getFieldTranslation('updatedAt').description },
-        { id: 'dueDate', name: getFieldTranslation('dueDate').name, type: 'date', description: getFieldTranslation('dueDate').description }
+        { id: 'dueDate', name: getFieldTranslation('dueDate').name, type: 'date', description: getFieldTranslation('dueDate').description },
+        { id: 'startDate', name: getFieldTranslation('startDate').name, type: 'date', description: getFieldTranslation('startDate').description },
+        { id: 'endDate', name: getFieldTranslation('endDate').name, type: 'date', description: getFieldTranslation('endDate').description }
       ]
     },
     {
