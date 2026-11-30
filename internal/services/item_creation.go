@@ -138,6 +138,12 @@ func (c *itemCreation) resolveItemType() error {
 		return err
 	}
 	c.params.ItemTypeID = itemTypeID
+	// ValidateItemCreation already checked this boundary for validated callers.
+	// Keep the check for low-level callers and for the import allowance that the
+	// shared validation does not model.
+	if c.params.ItemTypeValidated && !c.params.AllowUnparentedGenericSubtask {
+		return nil
+	}
 	return validation.ValidateGenericSubtaskBoundary(
 		c.db,
 		*itemTypeID,

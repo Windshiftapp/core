@@ -340,6 +340,16 @@ func (s *TimePermissionService) MaskInaccessibleProjectNames(userID int, items [
 // MaskInaccessibleProjectNamesContext is the request-aware form used by item
 // list/search/backlog responses.
 func (s *TimePermissionService) MaskInaccessibleProjectNamesContext(ctx context.Context, userID int, items []models.Item) {
+	hasProjectReference := false
+	for i := range items {
+		if items[i].ProjectID != nil || items[i].TimeProjectID != nil || items[i].EffectiveProjectID != nil {
+			hasProjectReference = true
+			break
+		}
+	}
+	if !hasProjectReference {
+		return
+	}
 	accessible, err := s.GetAccessibleProjectsContext(ctx, userID)
 	if err != nil {
 		slog.Warn("failed to load accessible projects for masking", slog.Int("user_id", userID), slog.Any("error", err))

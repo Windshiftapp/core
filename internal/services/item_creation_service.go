@@ -70,6 +70,10 @@ type ItemCreateResult struct {
 	// post-commit detail read fails, so a caller can report and audit the stored
 	// item instead of retrying and duplicating it.
 	ID int64
+	// MilestonesLoaded reports that Item came from the post-commit joined read,
+	// which attaches milestones. A caller enriching the item can then skip the
+	// duplicate milestone lookup; the snapshot fallback does not have them.
+	MilestonesLoaded bool
 }
 
 // ItemCreationValidationError identifies validation performed before the
@@ -217,6 +221,7 @@ func (s *ItemCreationService) create(
 	itemID, snapshot, err := createItemWithSnapshot(context.Background(), s.db, ItemCreationParams{
 		WorkspaceID:                 input.WorkspaceID,
 		WorkspaceKey:                validationResult.WorkspaceKey,
+		ItemTypeValidated:           true,
 		Title:                       input.Title,
 		Description:                 input.Description,
 		StatusID:                    input.StatusID,
@@ -262,6 +267,7 @@ func (s *ItemCreationService) create(
 		slog.Error("load created item after commit", slog.Int64("item_id", itemID), slog.Any("error", err))
 	} else {
 		result.Item = item
+		result.MilestonesLoaded = true
 	}
 	// Imported facts are historical: skip the live notification/webhook/automation
 	// pipeline even though validation and persistence used the canonical path.

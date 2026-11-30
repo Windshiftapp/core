@@ -836,20 +836,33 @@ func (s *WorkflowService) recordStatusLoop(ctx context.Context, itemRepo *reposi
 }
 
 // statusCompleted reports whether a status belongs to a completed category.
-func (s *WorkflowService) statusCompleted(tx database.Tx, statusID int) (bool, error) {
-	if statusID == 0 {
-		return false, nil
+func (s *WorkflowService) statusCompletedPair(tx database.Tx, oldStatusID, newStatusID int) (oldCompleted, newCompleted bool, err error) {
+	if oldStatusID == 0 && newStatusID == 0 {
+		return false, false, nil
 	}
-	var completed bool
-	err := tx.QueryRow(`
-		SELECT COALESCE(sc.is_completed, false)
+	rows, err := tx.Query(`
+		SELECT st.id, COALESCE(sc.is_completed, false)
 		FROM statuses st
 		LEFT JOIN status_categories sc ON sc.id = st.category_id
-		WHERE st.id = ?`, statusID).Scan(&completed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		WHERE st.id IN (?, ?)`, oldStatusID, newStatusID)
+	if err != nil {
+		return false, false, err
 	}
-	return completed, err
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var statusID int
+		var completed bool
+		if err := rows.Scan(&statusID, &completed); err != nil {
+			return false, false, err
+		}
+		if statusID == oldStatusID {
+			oldCompleted = completed
+		}
+		if statusID == newStatusID {
+			newCompleted = completed
+		}
+	}
+	return oldCompleted, newCompleted, rows.Err()
 }
 
 // recordSupportTransitionFacts writes the append-only ticket facts for
@@ -857,13 +870,9 @@ func (s *WorkflowService) statusCompleted(tx database.Tx, statusID int) (bool, e
 // category, reopened on every exit. The repository no-ops for items that
 // are not customer-facing tickets.
 func (s *WorkflowService) recordSupportTransitionFacts(tx database.Tx, itemID, oldStatusID, newStatusID int, changedAt time.Time) error {
-	oldCompleted, err := s.statusCompleted(tx, oldStatusID)
+	oldCompleted, newCompleted, err := s.statusCompletedPair(tx, oldStatusID, newStatusID)
 	if err != nil {
-		return fmt.Errorf("resolve old status category: %w", err)
-	}
-	newCompleted, err := s.statusCompleted(tx, newStatusID)
-	if err != nil {
-		return fmt.Errorf("resolve new status category: %w", err)
+		return fmt.Errorf("resolve status categories: %w", err)
 	}
 	events := repository.NewItemSupportEventRepository(s.db)
 	switch {
