@@ -475,6 +475,7 @@ class CollectionStore {
     const loadId = ++this.#loadId;
 
     this.boardBackgroundLoading = false;
+    this.backlogLoadingMore = false;
     this.loading = true;
 
     try {
@@ -1228,7 +1229,7 @@ class CollectionStore {
    * Append mode: fetch next backlog page and append to existing backlog items.
    */
   async loadMoreBacklog() {
-    if (!this.backlogHasMore || this.backlogLoadingMore) return;
+    if (!this.backlogHasMore || this.backlogLoadingMore || this.loading) return;
 
     const nextPage = (this.backlogPagination?.page ?? 0) + 1;
     const loadId = this.#loadId;
@@ -1513,8 +1514,9 @@ class CollectionStore {
     const workspace = this.#wsId;
     const collection = this.#colId;
     const view = this.#currentView;
+    const backlogIterationIds = this.#backlogIterationIds ?? undefined;
     this.reset();
-    void this.load(workspace, collection, view);
+    void this.load(workspace, collection, view, { backlogIterationIds });
   }
 
   async refreshItem(itemId) {

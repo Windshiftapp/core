@@ -3,7 +3,7 @@
   import BacklogItemRow from './BacklogItemRow.svelte';
   import { projectBacklogRows } from './backlogVirtualRows';
   import { claimVirtualDrop, virtualDropAllowed } from '../../virtualization/virtualDragSession';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { items } from '../../api/items.js';
   import { iterations } from '../../api/planning.js';
   import { t } from '../../stores/i18n.svelte.js';
@@ -387,10 +387,16 @@
 
   $effect(() => onWorkItemRefresh(handleRefreshWorkItems));
 
+  const initialization = new AbortController();
+  onDestroy(() => initialization.abort());
+
   onMount(async () => {
+    const { signal } = initialization;
     if (workspaceId) {
       await loadWorkspaceGradient(workspaceId);
+      if (signal.aborted) return;
       await workspaceDataStore.initialize(workspaceId);
+      if (signal.aborted) return;
 
       // Load iterations for this workspace
       try {
@@ -401,17 +407,20 @@
             (iteration) => !isPersonal || !iteration.is_global
           );
         } else {
-          const iters = await iterations.getAll({
-            workspace_id: workspaceId,
-            include_global: !isPersonal,
-          });
+          const iters = await iterations.getAll(
+            { workspace_id: workspaceId, include_global: !isPersonal },
+            { signal }
+          );
+          if (signal.aborted) return;
           allIterations = iters || [];
         }
       } catch (error) {
+        if (signal.aborted) return;
         console.error('Failed to load iterations:', error);
       }
     } else {
       await workspaceDataStore.initializeGlobal();
+      if (signal.aborted) return;
     }
     restorePersistedState();
     await collectionStore.loadBacklog(
@@ -419,7 +428,7 @@
       collectionId,
       visibleIterations.map((iteration) => iteration.id)
     );
-    loading = false;
+    if (!signal.aborted) loading = false;
   });
 
   // Iteration visibility can change without remounting the view (completed
@@ -890,6 +899,7 @@
               <Button
                 variant="context"
                 dataTestid="backlog-load-more"
+                disabled={collectionStore.loading}
                 loading={collectionStore.backlogLoadingMore}
                 onclick={() => collectionStore.loadMoreBacklog()}
               >
