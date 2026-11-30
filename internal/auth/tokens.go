@@ -486,9 +486,23 @@ func (tm *TokenManager) updateLastUsed(tokenID int) {
 	}
 }
 
-// CleanupExpiredTokens removes expired tokens from the database
+// CleanupExpiredTokens removes expired tokens from the database.
+//
+// Expired rows still referenced by an unexpired OAuth refresh token are kept:
+// oauth_refresh_tokens.api_token_id cascades on delete, so removing the
+// access-token row would silently invalidate the (much longer-lived) refresh
+// token and force the client to re-authorize. Keeping the pair until the
+// refresh token expires also preserves the rotation lineage used for replay
+// detection; once the refresh token expires, the next cleanup removes the
+// access row and the cascade removes the refresh row.
 func (tm *TokenManager) CleanupExpiredTokens() (int, error) {
-	result, err := tm.db.ExecWrite("DELETE FROM api_tokens WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP")
+	result, err := tm.db.ExecWrite(`
+		DELETE FROM api_tokens
+		WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP
+		  AND id NOT IN (
+			SELECT api_token_id FROM oauth_refresh_tokens
+			WHERE expires_at > CURRENT_TIMESTAMP
+		  )`)
 	if err != nil {
 		return 0, fmt.Errorf("failed to cleanup expired tokens: %w", err)
 	}
