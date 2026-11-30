@@ -295,22 +295,120 @@ func projectSlug() string {
 	return s
 }
 
+// loopbackPageStyle mirrors the app's semantic design tokens for the page the
+// CLI serves on 127.0.0.1 after the browser redirect. That page cannot load the
+// app stylesheet, so the token values are inlined and swapped for dark mode the
+// same way the app does. Keep them aligned with
+// frontend/src/design-system/tokens/themes/{light,dark}.css.
+const loopbackPageStyle = `<style>
+  :root {
+    color-scheme: light;
+    --ds-surface: #fafbfc;
+    --ds-surface-raised: #ffffff;
+    --ds-text: #172b4d;
+    --ds-text-subtle: #5e6c84;
+    --ds-border: #091e4224;
+    --ds-status-success-bg: #dcfce7;
+    --ds-status-success-border: #86efac;
+    --ds-status-success-text: #166534;
+    --ds-status-danger-bg: #fee2e2;
+    --ds-status-danger-border: #fca5a5;
+    --ds-status-danger-text: #991b1b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --ds-surface: #1d2125;
+      --ds-surface-raised: #282e33;
+      --ds-text: #b6c2cf;
+      --ds-text-subtle: #a5b0c0;
+      --ds-border: #a1bdd933;
+      --ds-status-success-bg: #052e16;
+      --ds-status-success-border: #166534;
+      --ds-status-success-text: #4ade80;
+      --ds-status-danger-bg: #450a0a;
+      --ds-status-danger-border: #991b1b;
+      --ds-status-danger-text: #f87171;
+    }
+  }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: var(--ds-surface);
+    color: var(--ds-text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .card {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 26rem;
+    padding: 2rem;
+    text-align: center;
+    background: var(--ds-surface-raised);
+    border: 1px solid var(--ds-border);
+    border-radius: 0.5rem;
+  }
+  .badge {
+    display: grid;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    margin: 0 auto 1rem;
+    border-radius: 9999px;
+  }
+  .badge-success {
+    background: var(--ds-status-success-bg);
+    border: 1px solid var(--ds-status-success-border);
+    color: var(--ds-status-success-text);
+  }
+  .badge-danger {
+    background: var(--ds-status-danger-bg);
+    border: 1px solid var(--ds-status-danger-border);
+    color: var(--ds-status-danger-text);
+  }
+  h1 { margin: 0 0 0.5rem; font-size: 1.125rem; line-height: 1.4; }
+  p { margin: 0; color: var(--ds-text-subtle); font-size: 0.875rem; line-height: 1.5; }
+</style>`
+
 const successHTML = `<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Windshift CLI connected</title></head>
-<body style="font-family: system-ui, sans-serif; padding: 40px; color: #1f2937;">
-  <h2 style="margin-top: 0;">Windshift CLI connected</h2>
-  <p>You can close this window and return to your terminal.</p>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windshift CLI connected</title>
+` + loopbackPageStyle + `
+</head>
+<body>
+  <main class="card">
+    <div class="badge badge-success" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+    </div>
+    <h1>Windshift CLI connected</h1>
+    <p>You can close this window and return to your terminal.</p>
+  </main>
 </body>
 </html>
 `
 
 const deniedHTML = `<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Authorization denied</title></head>
-<body style="font-family: system-ui, sans-serif; padding: 40px; color: #1f2937;">
-  <h2 style="margin-top: 0;">Authorization denied</h2>
-  <p>You can close this window.</p>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authorization denied</title>
+` + loopbackPageStyle + `
+</head>
+<body>
+  <main class="card">
+    <div class="badge badge-danger" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </div>
+    <h1>Authorization denied</h1>
+    <p>Nothing was changed. You can close this window and run <code>ws init</code> again when you are ready.</p>
+  </main>
 </body>
 </html>
 `
