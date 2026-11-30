@@ -224,7 +224,7 @@ func (c *Client) ListItems(filters map[string]string) (*PaginatedResponse[Item],
 	return &resp, nil
 }
 
-func (c *Client) GetItem(id int, _ string) (*Item, error) {
+func (c *Client) GetItem(id int) (*Item, error) {
 	path := fmt.Sprintf("/rest/api/v2/items/%d", id)
 
 	var item Item
@@ -311,8 +311,13 @@ func (c *Client) ChangeItemType(id, targetItemTypeID int, targetStatusID *int) (
 }
 
 func (c *Client) ListWorkspaces() (*PaginatedResponse[Workspace], error) {
+	return c.listWorkspacesPage(1, 100)
+}
+
+func (c *Client) listWorkspacesPage(page, pageSize int) (*PaginatedResponse[Workspace], error) {
 	var resp PaginatedResponse[Workspace]
-	if err := c.GET("/rest/api/v2/workspaces?page_size=100", &resp); err != nil {
+	path := fmt.Sprintf("/rest/api/v2/workspaces?page=%d&page_size=%d", page, pageSize)
+	if err := c.GET(path, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -585,6 +590,16 @@ func (c *Client) ExecuteRunTemplate(workspaceID, templateID int) (*TestRun, erro
 // Comment methods.
 
 func (c *Client) GetComments(itemID int) ([]Comment, error) {
+	return c.getComments(itemID, 0)
+}
+
+// GetRecentComments returns at most limit comments in server order
+// (newest-first) without walking older cursor pages.
+func (c *Client) GetRecentComments(itemID, limit int) ([]Comment, error) {
+	return c.getComments(itemID, limit)
+}
+
+func (c *Client) getComments(itemID, limit int) ([]Comment, error) {
 	const pageSize = 100
 	comments := make([]Comment, 0)
 	path := fmt.Sprintf("/rest/api/v2/items/%d/comments?page_size=%d", itemID, pageSize)
@@ -598,6 +613,9 @@ func (c *Client) GetComments(itemID int) ([]Comment, error) {
 			return nil, err
 		}
 		comments = append(comments, response.Comments...)
+		if limit > 0 && len(comments) >= limit {
+			return comments[:limit], nil
+		}
 		if !response.HasMore || response.NextCursor == "" || len(response.Comments) == 0 {
 			break
 		}
@@ -993,46 +1011,114 @@ func (c *Client) DeleteMilestoneInWorkspace(_, milestoneID int) error {
 	return c.DELETE(fmt.Sprintf("/rest/api/v2/milestones/%d", milestoneID))
 }
 
-// ResolveMilestoneID resolves a milestone name or ID to an ID. When workspaceID
-// is non-nil the lookup uses the workspace-scoped list endpoint; otherwise it
-// falls back to the global list (which only callers with global access can use).
+// ResolveMilestoneID resolves a milestone name or ID to an ID. Exact names win
+// across every page; an unambiguous substring is accepted for the interactive
+// shortcuts the commands document. An ambiguous name returns the candidate IDs
+// instead of silently picking one. Numeric IDs pass through unchanged.
 func (c *Client) ResolveMilestoneID(nameOrID string, workspaceID *int) (int, error) {
+	return c.resolveMilestoneID(nameOrID, workspaceID, false)
+}
+
+// ResolveMilestoneExactID is the strict form used by list filters, where a
+// fuzzy hit would silently widen or narrow the result set.
+func (c *Client) ResolveMilestoneExactID(nameOrID string, workspaceID *int) (int, error) {
+	return c.resolveMilestoneID(nameOrID, workspaceID, true)
+}
+
+func (c *Client) resolveMilestoneID(nameOrID string, workspaceID *int, exactOnly bool) (int, error) {
 	// Parse strict integer IDs before falling back to name lookup.
 	if id, err := strconv.Atoi(nameOrID); err == nil {
 		return id, nil
 	}
 
-	var resp *PaginatedResponse[Milestone]
-	var err error
-	if workspaceID != nil {
-		resp, err = c.ListMilestonesInWorkspace(*workspaceID, nil)
-	} else {
-		resp, err = c.ListMilestones(nil)
-	}
+	milestones, err := c.listAllMilestonesForResolve(workspaceID)
 	if err != nil {
 		return 0, err
 	}
 
 	nameLower := strings.ToLower(nameOrID)
-	var bestMatch *Milestone
-
-	for i := range resp.Data {
-		m := &resp.Data[i]
-		mNameLower := strings.ToLower(m.Name)
-
-		if mNameLower == nameLower {
-			return m.ID, nil
-		}
-		if bestMatch == nil && strings.Contains(mNameLower, nameLower) {
-			bestMatch = m
+	var exact, partial []Milestone
+	for _, milestone := range milestones {
+		milestoneName := strings.ToLower(milestone.Name)
+		if milestoneName == nameLower {
+			exact = append(exact, milestone)
+		} else if !exactOnly && strings.Contains(milestoneName, nameLower) {
+			partial = append(partial, milestone)
 		}
 	}
 
-	if bestMatch != nil {
-		return bestMatch.ID, nil
+	matches := exact
+	if len(matches) == 0 && !exactOnly {
+		matches = partial
 	}
+	switch len(matches) {
+	case 1:
+		return matches[0].ID, nil
+	case 0:
+		return 0, fmt.Errorf("milestone not found: %s", nameOrID)
+	default:
+		return 0, fmt.Errorf("milestone name %q is ambiguous; candidates: %s; use a numeric ID", nameOrID, milestoneCandidates(matches))
+	}
+}
 
-	return 0, fmt.Errorf("milestone not found: %s", nameOrID)
+func milestoneCandidates(milestones []Milestone) string {
+	candidates := make([]string, len(milestones))
+	for i, milestone := range milestones {
+		candidates[i] = fmt.Sprintf("%d (%q)", milestone.ID, milestone.Name)
+	}
+	return strings.Join(candidates, ", ")
+}
+
+// listAllMilestonesForResolve walks every page so a name on a later page is
+// still found. Impossible pagination fails instead of returning a partial
+// name lookup.
+func (c *Client) listAllMilestonesForResolve(workspaceID *int) ([]Milestone, error) {
+	const pageSize = 100
+	var all []Milestone
+	seen := make(map[int]bool)
+	for page := 1; ; page++ {
+		var (
+			response *PaginatedResponse[Milestone]
+			err      error
+		)
+		if workspaceID != nil {
+			response, err = c.ListMilestonesInWorkspace(*workspaceID, map[string]string{"page": strconv.Itoa(page), "page_size": strconv.Itoa(pageSize)})
+		} else {
+			response, err = c.ListMilestones(map[string]string{"page": strconv.Itoa(page), "page_size": strconv.Itoa(pageSize)})
+		}
+		if err != nil {
+			return nil, err
+		}
+		done, err := paginationDone(response.Pagination, page)
+		if err != nil {
+			return nil, fmt.Errorf("invalid milestone %w", err)
+		}
+		for _, milestone := range response.Data {
+			if !seen[milestone.ID] {
+				seen[milestone.ID] = true
+				all = append(all, milestone)
+			}
+		}
+		if done {
+			return all, nil
+		}
+		if len(response.Data) == 0 {
+			return nil, fmt.Errorf("milestone pagination made no progress on page %d", page)
+		}
+	}
+}
+
+// paginationDone reports whether this response is the last page. Endpoints
+// that omit pagination metadata return one complete page; a present but
+// inconsistent page number is an error rather than a silent partial result.
+func paginationDone(meta PaginationMeta, requested int) (bool, error) {
+	if meta.TotalPages < 0 || (meta.TotalPages > 0 && meta.Page != requested) {
+		return false, fmt.Errorf("pagination returned for page %d", requested)
+	}
+	if meta.TotalPages == 0 {
+		return true, nil
+	}
+	return requested >= meta.TotalPages, nil
 }
 
 // SearchItems sends explicit CQL when asCQL is true; non-positive limits use
@@ -1234,20 +1320,33 @@ func (c *Client) ResolveIterationID(nameOrID string, workspaceID *int) (int, err
 // Lookup helpers.
 
 func (c *Client) ResolveWorkspaceID(keyOrID string) (int, error) {
-	// Parse a strict integer ID before falling back to name lookup.
+	// Parse a strict integer ID before falling back to key lookup.
 	if id, err := strconv.Atoi(keyOrID); err == nil {
 		return id, nil
 	}
 
-	// Look up by key from workspace list
-	workspaces, err := c.ListWorkspaces()
-	if err != nil {
-		return 0, fmt.Errorf("failed to list workspaces: %w", err)
-	}
-
-	for _, ws := range workspaces.Data {
-		if strings.EqualFold(ws.Key, keyOrID) {
-			return ws.ID, nil
+	// Walk every page. A token can see more than the first 100 workspaces, and
+	// reporting "not found" for a visible key forces callers to use the numeric
+	// ID for no reason.
+	for page := 1; ; page++ {
+		workspaces, err := c.listWorkspacesPage(page, 100)
+		if err != nil {
+			return 0, fmt.Errorf("failed to list workspaces: %w", err)
+		}
+		done, err := paginationDone(workspaces.Pagination, page)
+		if err != nil {
+			return 0, fmt.Errorf("invalid workspace %w", err)
+		}
+		for _, ws := range workspaces.Data {
+			if strings.EqualFold(ws.Key, keyOrID) {
+				return ws.ID, nil
+			}
+		}
+		if done {
+			break
+		}
+		if len(workspaces.Data) == 0 {
+			return 0, fmt.Errorf("workspace pagination made no progress on page %d", page)
 		}
 	}
 

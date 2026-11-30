@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/template"
 	"time"
@@ -69,12 +70,15 @@ Examples:
 			return fmt.Errorf("--refresh and --new-agent are mutually exclusive: --refresh re-mints the token this directory already uses, --new-agent provisions a new one")
 		}
 
-		hasProjectFile := projectConfigFileExists()
 		hasGlobalToken := globalTokenConfigured()
 
 		// Explicit --global wins. Otherwise: if there's no project file AND
 		// no global token yet, this is the very first run — do global setup.
 		// A refresh with no project file is a refresh of the global token.
+		// The project file is the one config resolution actually loaded, so a
+		// run from a subdirectory refreshes the same credential normal
+		// commands use instead of falling back to the global token.
+		hasProjectFile := discoveredProjectConfig != "" || projectConfigFileExists()
 		wantGlobal := initGlobal || (!hasProjectFile && !hasGlobalToken) || (initRefresh && !hasProjectFile)
 		if wantGlobal {
 			return runGlobalInit()
@@ -208,7 +212,7 @@ func runProjectInit() error {
 	statuses := wsCtx.Statuses
 	statusAliases := generateDefaultAliases(statuses)
 
-	if err := writeWindshiftMD(client, wsCtx, statusAliases, "WINDSHIFT.md"); err != nil {
+	if err := writeWindshiftMD(client, wsCtx, statusAliases, filepath.Join(filepath.Dir(projectConfigTarget()), "WINDSHIFT.md")); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(stdout, "Created WINDSHIFT.md")
@@ -227,7 +231,7 @@ func runProjectInit() error {
 		},
 		StatusAliases: statusAliases,
 	}
-	if err := saveProjectConfig(projectConfig, "./ws.toml"); err != nil {
+	if err := saveProjectConfig(projectConfig, projectConfigTarget()); err != nil {
 		return fmt.Errorf("failed to save ws.toml: %w", err)
 	}
 	_, _ = fmt.Fprintln(stdout, "Updated ws.toml")
@@ -288,6 +292,16 @@ func acquireToken(instanceURL, agentName string, replaceExisting bool, reader *b
 func projectConfigFileExists() bool {
 	_, err := os.Stat("./ws.toml")
 	return err == nil
+}
+
+// projectConfigTarget is the project file this invocation owns. When config
+// resolution found a ws.toml (including one found by walking up from cwd), that
+// file is the target; otherwise a fresh project config belongs in cwd.
+func projectConfigTarget() string {
+	if discoveredProjectConfig != "" {
+		return discoveredProjectConfig
+	}
+	return "./ws.toml"
 }
 
 func globalTokenConfigured() bool {

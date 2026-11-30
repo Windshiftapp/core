@@ -246,6 +246,22 @@ func (o *Output) printCSV(data any) {
 		o.printItemLinkCSV(w, v)
 	case *LinkListResponse:
 		o.printLinkListCSV(w, v)
+	case []Asset:
+		o.printAssetsCSV(w, v)
+	case *PaginatedResponse[Asset]:
+		o.printAssetsCSV(w, v.Data)
+	case *Asset:
+		o.printAssetCSV(w, v)
+	case []AssetSet:
+		o.printAssetSetsCSV(w, v)
+	case *AssetSet:
+		o.printAssetSetCSV(w, v)
+	case []AssetType:
+		o.printAssetTypesCSV(w, v)
+	case *AssetType:
+		o.printAssetTypeCSV(w, v)
+	case *AssetImportJob:
+		o.printAssetImportJobCSV(w, v)
 	default:
 		// Fallback to JSON for unknown types
 		o.printJSON(data)
@@ -521,6 +537,17 @@ func (o *Output) printItemDetailTable(w *tabwriter.Writer, item *Item) {
 			if t.ToStatus != nil {
 				_, _ = fmt.Fprintf(w, "  - %s (ID: %d)\n", t.ToStatus.Name, t.ToStatusID)
 			}
+		}
+	}
+
+	if len(item.Comments) > 0 {
+		_, _ = fmt.Fprintln(w, "\nRecent Comments:")
+		for i := range item.Comments {
+			comment := &item.Comments[i]
+			_, _ = fmt.Fprintf(w, "  - %s (%s): %s\n",
+				commentAuthorLabel(comment),
+				comment.CreatedAt.Format("2006-01-02 15:04"),
+				truncateString(comment.Content, 100))
 		}
 	}
 }
@@ -1572,4 +1599,115 @@ func (o *Output) printAssetImportJobTable(w *tabwriter.Writer, j *AssetImportJob
 	if j.CompletedAt != nil {
 		_, _ = fmt.Fprintf(w, "Completed:\t%s\n", j.CompletedAt.Format(time.RFC3339))
 	}
+}
+
+func (o *Output) printAssetsCSV(w *csv.Writer, assets []Asset) {
+	_ = w.Write([]string{"ID", "TITLE", "TYPE", "STATUS", "CATEGORY", "UPDATED"})
+	for _, a := range assets {
+		typeName := ""
+		if a.AssetType != nil {
+			typeName = a.AssetType.Name
+		}
+		statusName := ""
+		if a.Status != nil {
+			statusName = a.Status.Name
+		}
+		categoryName := ""
+		if a.Category != nil {
+			categoryName = a.Category.Name
+		}
+		_ = w.Write([]string{fmt.Sprintf("%d", a.ID), a.Title, typeName, statusName, categoryName, a.UpdatedAt})
+	}
+}
+
+func (o *Output) printAssetCSV(w *csv.Writer, a *Asset) {
+	setName := ""
+	if a.Set != nil {
+		setName = a.Set.Name
+	}
+	typeName := ""
+	if a.AssetType != nil {
+		typeName = a.AssetType.Name
+	}
+	statusName := ""
+	if a.Status != nil {
+		statusName = a.Status.Name
+	}
+	categoryName := ""
+	if a.Category != nil {
+		categoryName = a.Category.Name
+	}
+	_ = w.Write([]string{"ID", "TITLE", "TAG", "SET", "TYPE", "STATUS", "CATEGORY", "DESCRIPTION", "CREATED", "UPDATED"})
+	_ = w.Write([]string{
+		fmt.Sprintf("%d", a.ID), a.Title, a.AssetTag, setName, typeName, statusName,
+		categoryName, a.Description, a.CreatedAt, a.UpdatedAt,
+	})
+}
+
+func (o *Output) printAssetSetsCSV(w *csv.Writer, sets []AssetSet) {
+	_ = w.Write([]string{"ID", "NAME", "ASSETS", "TYPES", "DEFAULT", "ROLE"})
+	for _, s := range sets {
+		isDefault := ""
+		if s.IsDefault {
+			isDefault = "yes"
+		}
+		_ = w.Write([]string{fmt.Sprintf("%d", s.ID), s.Name, fmt.Sprintf("%d", s.AssetCount), fmt.Sprintf("%d", s.AssetTypeCount), isDefault, s.UserPermission})
+	}
+}
+
+func (o *Output) printAssetSetCSV(w *csv.Writer, s *AssetSet) {
+	isDefault := ""
+	if s.IsDefault {
+		isDefault = "yes"
+	}
+	_ = w.Write([]string{"ID", "NAME", "DESCRIPTION", "DEFAULT", "ASSETS", "TYPES", "ROLE", "CREATED", "UPDATED"})
+	_ = w.Write([]string{
+		fmt.Sprintf("%d", s.ID), s.Name, s.Description, isDefault, fmt.Sprintf("%d", s.AssetCount),
+		fmt.Sprintf("%d", s.AssetTypeCount), s.UserPermission, s.CreatedAt, s.UpdatedAt,
+	})
+}
+
+func (o *Output) printAssetTypesCSV(w *csv.Writer, types []AssetType) {
+	_ = w.Write([]string{"ID", "NAME", "FIELDS", "ASSETS", "ACTIVE"})
+	for _, t := range types {
+		active := "no"
+		if t.IsActive {
+			active = "yes"
+		}
+		_ = w.Write([]string{fmt.Sprintf("%d", t.ID), t.Name, fmt.Sprintf("%d", len(t.Fields)), fmt.Sprintf("%d", t.AssetCount), active})
+	}
+}
+
+func (o *Output) printAssetTypeCSV(w *csv.Writer, t *AssetType) {
+	active := "no"
+	if t.IsActive {
+		active = "yes"
+	}
+	_ = w.Write([]string{"ID", "SET_ID", "NAME", "DESCRIPTION", "ACTIVE", "ASSETS", "FIELDS", "CREATED", "UPDATED"})
+	_ = w.Write([]string{
+		fmt.Sprintf("%d", t.ID), fmt.Sprintf("%d", t.SetID), t.Name, t.Description, active,
+		fmt.Sprintf("%d", t.AssetCount), fmt.Sprintf("%d", len(t.Fields)), t.CreatedAt, t.UpdatedAt,
+	})
+}
+
+func (o *Output) printAssetImportJobCSV(w *csv.Writer, j *AssetImportJob) {
+	total, imported, failed := 0, 0, 0
+	if j.Progress != nil {
+		total, imported, failed = j.Progress.TotalRows, j.Progress.ImportedCount, j.Progress.FailedCount
+	}
+	created, started, completed := "", "", ""
+	if j.CreatedAt != nil {
+		created = j.CreatedAt.Format(time.RFC3339)
+	}
+	if j.StartedAt != nil {
+		started = j.StartedAt.Format(time.RFC3339)
+	}
+	if j.CompletedAt != nil {
+		completed = j.CompletedAt.Format(time.RFC3339)
+	}
+	_ = w.Write([]string{"JOB_ID", "STATUS", "PHASE", "TOTAL_ROWS", "IMPORTED", "FAILED", "ERROR", "CREATED", "STARTED", "COMPLETED"})
+	_ = w.Write([]string{
+		j.JobID, j.Status, j.Phase, fmt.Sprintf("%d", total), fmt.Sprintf("%d", imported),
+		fmt.Sprintf("%d", failed), j.ErrorMessage, created, started, completed,
+	})
 }
