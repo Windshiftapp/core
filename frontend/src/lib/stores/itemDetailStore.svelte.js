@@ -96,6 +96,9 @@ class ItemDetailStore {
   // from superseded calls when the user clicks rapidly through items.
   #loadToken = 0;
   #loadController = null;
+  // Identity of the last requested item (see #identifyRequest), used to tell a
+  // same-item refresh from a switch to a different item.
+  #requestIdentity = null;
   #refreshToken = 0;
   #refreshController = null;
   #refreshInFlight = false;
@@ -237,12 +240,118 @@ class ItemDetailStore {
   // === Data Loading Methods ===
 
   /**
+   * Identity of a loadItem request: the workspace key plus the workspace item
+   * number for key routes, otherwise the global item id. Item numbers repeat
+   * across workspaces, so the number alone cannot identify a key-addressed
+   * request.
+   */
+  #identifyRequest(itemId, lookupWorkspaceKey, lookupItemNumber) {
+    return lookupWorkspaceKey
+      ? `key:${String(lookupWorkspaceKey).toUpperCase()}\u0000${String(lookupItemNumber)}`
+      : `id:${String(itemId)}`;
+  }
+
+  /**
+   * Whether a request targets the item already on screen, i.e. a same-item
+   * refresh rather than a switch to a different item. Key-addressed requests
+   * cannot be compared by global id, so they match on workspace key + number.
+   */
+  #requestTargetsDisplayedItem(
+    displayedItem,
+    requestIdentity,
+    itemId,
+    lookupWorkspaceKey,
+    lookupItemNumber
+  ) {
+    if (displayedItem == null) return false;
+    if (requestIdentity === this.#requestIdentity) return true;
+    if (!lookupWorkspaceKey) {
+      return displayedItem.id != null && String(displayedItem.id) === String(itemId);
+    }
+    return (
+      displayedItem.workspace_key != null &&
+      String(displayedItem.workspace_key).toUpperCase() ===
+        String(lookupWorkspaceKey).toUpperCase() &&
+      String(displayedItem.workspace_item_number) === String(lookupItemNumber)
+    );
+  }
+
+  /**
+   * Resolve the key lookup of a request: the workspace key plus the workspace
+   * item number for key routes, or nulls for global-id routes.
+   */
+  #resolveLookup(workspaceId, itemId, options = {}) {
+    const lookupWorkspaceKey =
+      options.workspaceKey || (workspaceId && !isNumericID(workspaceId) ? workspaceId : null);
+    return {
+      lookupWorkspaceKey,
+      lookupItemNumber: options.itemNumber || (lookupWorkspaceKey ? itemId : null),
+    };
+  }
+
+  /**
+   * Claim the identity a detail view is about to request, before its first
+   * render.
+   *
+   * The shared store outlives the views that use it, so a freshly mounted
+   * detail can find the previously opened item still installed. Clearing it
+   * here — synchronously, before any child renders — keeps that item's panels
+   * from mounting and issuing their reads against the outgoing ID. A claim for
+   * the item already on screen is a no-op, so reopening the same item keeps
+   * its stale-while-revalidate path.
+   */
+  claimRequest(workspaceId, itemId, options = {}) {
+    const { lookupWorkspaceKey, lookupItemNumber } = this.#resolveLookup(
+      workspaceId,
+      itemId,
+      options
+    );
+    const requestIdentity = this.#identifyRequest(itemId, lookupWorkspaceKey, lookupItemNumber);
+    if (
+      this.#requestTargetsDisplayedItem(
+        this.item,
+        requestIdentity,
+        itemId,
+        lookupWorkspaceKey,
+        lookupItemNumber
+      )
+    ) {
+      return;
+    }
+
+    this.#requestIdentity = requestIdentity;
+    // Invalidate whatever the outgoing view was still loading so it cannot
+    // install its item between this claim and the destination's load.
+    this.#loadToken += 1;
+    this.#loadController?.abort();
+    this.#loadController = null;
+    this.#refreshToken += 1;
+    this.#refreshController?.abort();
+    this.#refreshController = null;
+    this.#refreshInFlight = false;
+    this.#refreshPending = false;
+    this.item = null;
+    this.itemId = itemId;
+    this.error = null;
+    this.notFound = false;
+    this.loading = true;
+    this.loadingLinks = true;
+    this.loadingStatusTransitions = true;
+    this.loadingWatchStatus = true;
+    this.loadingChildItems = true;
+  }
+
+  /**
    * Load all item data and related data.
    *
-   * Stale-while-revalidate: when an item is already displayed (a switch),
-   * existing state stays in place and is overwritten only as new data arrives,
-   * so the UI doesn't flash a skeleton between items. Rapid clicks are made
-   * race-safe by a monotonic load token; superseded results are discarded.
+   * Stale-while-revalidate applies to the item already on screen: a same-item
+   * refresh keeps the rendered state and overwrites it only as new data
+   * arrives, so a background reconcile doesn't flash a skeleton or remount
+   * panels. Opening a different item drops the predecessor synchronously and
+   * starts from the normal first-load placeholders; otherwise its panels would
+   * mount and fetch against the outgoing ID while the destination summary is
+   * pending. Rapid clicks are made race-safe by a monotonic load token;
+   * superseded results are discarded.
    */
   async loadItem(workspaceId, itemId, options = {}) {
     this.#loadController?.abort();
@@ -258,13 +367,34 @@ class ItemDetailStore {
     this.#refreshPending = false;
     const requestOptions = { signal: controller.signal };
     const token = ++this.#loadToken;
-    const isSwitch = this.item != null;
 
     let effectiveWorkspaceId = workspaceId;
     let effectiveItemId = itemId;
-    const lookupWorkspaceKey =
-      options.workspaceKey || (workspaceId && !isNumericID(workspaceId) ? workspaceId : null);
-    const lookupItemNumber = options.itemNumber || (lookupWorkspaceKey ? itemId : null);
+    const { lookupWorkspaceKey, lookupItemNumber } = this.#resolveLookup(
+      workspaceId,
+      itemId,
+      options
+    );
+
+    const requestIdentity = this.#identifyRequest(
+      effectiveItemId,
+      lookupWorkspaceKey,
+      lookupItemNumber
+    );
+    const isSwitch = this.#requestTargetsDisplayedItem(
+      this.item,
+      requestIdentity,
+      effectiveItemId,
+      lookupWorkspaceKey,
+      lookupItemNumber
+    );
+    this.#requestIdentity = requestIdentity;
+    if (!isSwitch) {
+      // The rendered item belongs to a different ID. Drop it together with the
+      // placeholders below so no panel mounts or loads against the previous
+      // item while the destination summary is pending.
+      this.item = null;
+    }
 
     this.itemId = effectiveItemId;
     this.timeWorklogs = [];
@@ -1497,6 +1627,7 @@ class ItemDetailStore {
     this.#refreshPending = false;
     // Pending writes own detached snapshots and keep their original targets.
     this.#saveOwner = null;
+    this.#requestIdentity = null;
     this.#loadController?.abort();
     this.#refreshController?.abort();
     this.#linksController?.abort();

@@ -79,6 +79,13 @@ import NativeSelect from '../../components/NativeSelect.svelte';
     onclose = null
   } = $props();
 
+  // Claim the requested identity before the first render. The shared store may
+  // still hold the item from a previously opened detail; leaving it in place
+  // would mount that item's panels here and start their reads against the
+  // outgoing ID before `loadData` runs.
+  // svelte-ignore state_referenced_locally
+  itemDetailStore.claimRequest(workspaceId, itemId, { workspaceKey, itemNumber });
+
   // Initialize attachment composable
   const attachmentManager = useItemAttachments(
     () => item?.id,
@@ -988,14 +995,18 @@ import NativeSelect from '../../components/NativeSelect.svelte';
   }
 
   // Reactive statement to handle itemId changes for navigation between items.
-  // Stale-while-revalidate: keep the previous item rendered while the new one
-  // loads so the swap is atomic instead of skeleton-flashing.
+  // A switch is an atomic swap: the destination is loaded with first-load
+  // placeholders, so a new destination supersedes an in-flight load instead of
+  // waiting for it. Only a reload of the identity that is already loading is
+  // skipped to avoid a duplicate request.
   $effect(() => {
     const lookupKey = lookupIdentity(workspaceKey, itemNumber);
     const lookupChanged = lookupKey != null && lookupKey !== previousLookupKey;
+    const reloadsLoadingItem =
+      itemDetailStore.loading && String(itemId) === String(itemDetailStore.itemId);
     if (
       (String(itemId) !== String(previousItemId) || lookupChanged) &&
-      !itemDetailStore.loading
+      !reloadsLoadingItem
     ) {
       previousItemId = itemId;
       previousLookupKey = lookupKey;
