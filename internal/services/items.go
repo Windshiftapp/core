@@ -87,7 +87,12 @@ type ItemCreationParams struct {
 	// WorkspaceKey is the workspace's display key. Callers that validate first
 	// carry it from the validation result so the creation snapshot has the
 	// item key without a second lookup.
-	WorkspaceKey            string
+	WorkspaceKey string
+	// ItemTypeValidated is set by callers that already checked the item type's
+	// parent boundary through ValidateItemCreation. The low-level creation path
+	// can then skip the duplicate hierarchy lookup; callers that did not run the
+	// shared validation leave it false.
+	ItemTypeValidated       bool
 	Title                   string
 	Description             string
 	Status                  string // Text status (legacy) - mapped to StatusID if StatusID is nil

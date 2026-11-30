@@ -871,7 +871,9 @@ func (s *ItemApplicationService) Create(ctx context.Context, actor AuditActor, i
 		return nil, err
 	}
 	items := []models.Item{*result.Item}
-	if err := s.enrich(ctx, actor.UserID, items); err != nil {
+	// The post-commit joined read attached milestones. Only the snapshot
+	// fallback (detail read failed) still needs the milestone lookup.
+	if err := s.enrichWithMilestones(ctx, actor.UserID, items, !result.MilestonesLoaded); err != nil {
 		// Enrichment masks project names and related-item metadata before the
 		// label and milestone reads. Return the caller-facing copy either way so
 		// a later read failure cannot discard those redactions.
@@ -898,7 +900,8 @@ func (s *ItemApplicationService) Patch(ctx context.Context, actor AuditActor, it
 		return nil, err
 	}
 	items := []models.Item{*result.Item}
-	if err := s.enrich(ctx, actor.UserID, items); err != nil {
+	// The update pipeline returns the joined projection with milestones.
+	if err := s.enrichWithMilestones(ctx, actor.UserID, items, false); err != nil {
 		return nil, err
 	}
 	items[0].DescriptionHTML, err = markdown.Render(items[0].Description)
@@ -931,7 +934,8 @@ func (s *ItemApplicationService) UpdateFieldsWithMetadata(
 		return nil, err
 	}
 	items := []models.Item{*result.Item}
-	if err := s.enrich(ctx, actor.UserID, items); err != nil {
+	// The update pipeline returns the joined projection with milestones.
+	if err := s.enrichWithMilestones(ctx, actor.UserID, items, false); err != nil {
 		return nil, err
 	}
 	items[0].DescriptionHTML, err = markdown.Render(items[0].Description)
@@ -1198,7 +1202,9 @@ func (s *ItemApplicationService) Transition(ctx context.Context, actor AuditActo
 		return nil, err
 	}
 	items := []models.Item{*result.Item}
-	if err := s.enrich(ctx, actor.UserID, items); err != nil {
+	// A real transition returns the joined projection with milestones; the
+	// no-op and loop paths return the base row and still need the lookup.
+	if err := s.enrichWithMilestones(ctx, actor.UserID, items, result.NoOp); err != nil {
 		return nil, err
 	}
 	result.Item = &items[0]
