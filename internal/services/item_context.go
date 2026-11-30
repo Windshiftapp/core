@@ -1,27 +1,39 @@
 package services
 
 import (
-	"database/sql"
-
 	"windshift/internal/database"
+	"windshift/internal/models"
 	"windshift/internal/repository"
 )
 
-// BuildItemContext builds a map of item fields for condition evaluation.
-// It loads the item via the item repository to enrich the context with
-// creator, assignee, title, and custom fields used by script/role/group
-// conditions.
-func BuildItemContext(db database.Database, itemID, workspaceID int, currentStatusID, itemTypeID sql.NullInt64) map[string]any {
-	var statusIDPtr, itemTypeIDPtr *int
-	if currentStatusID.Valid {
-		statusID := int(currentStatusID.Int64)
-		statusIDPtr = &statusID
+// BuildItemContextFromItem builds a map of item fields for condition
+// evaluation from an item the caller already loaded. currentStatusID overrides
+// the stored status for callers that resolve a fallback (for example a personal
+// item without a status); nil omits the key.
+func BuildItemContextFromItem(item *models.Item, currentStatusID *int) map[string]any {
+	ctx := map[string]any{
+		"id":           item.ID,
+		"workspace_id": item.WorkspaceID,
 	}
-	if itemTypeID.Valid {
-		itemType := int(itemTypeID.Int64)
-		itemTypeIDPtr = &itemType
+	if currentStatusID != nil {
+		ctx["status_id"] = *currentStatusID
 	}
-	return BuildItemContextFromIDs(db, itemID, workspaceID, statusIDPtr, itemTypeIDPtr)
+	if item.ItemTypeID != nil {
+		ctx["item_type_id"] = *item.ItemTypeID
+	}
+	if item.CreatorID != nil {
+		ctx["creator_id"] = *item.CreatorID
+	}
+	if item.AssigneeID != nil {
+		ctx["assignee_id"] = *item.AssigneeID
+	}
+	if item.Title != "" {
+		ctx["title"] = item.Title
+	}
+	if len(item.CustomFieldValues) > 0 {
+		ctx["custom_fields"] = item.CustomFieldValues
+	}
+	return ctx
 }
 
 // BuildItemContextFromIDs builds item context from pointer IDs, avoiding SQL

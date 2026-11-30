@@ -25,7 +25,13 @@ func (s *ApprovalService) RequestApproval(ctx context.Context, itemID, statusID,
 	if ass == nil {
 		return nil, nil
 	}
+	return s.requestApprovalForItem(ctx, item, ass, statusID, fromStatusID, triggeredByUserID)
+}
 
+// requestApprovalForItem opens a request for an item and gating row the caller
+// already resolved, avoiding a second item read on the transition path.
+func (s *ApprovalService) requestApprovalForItem(ctx context.Context, item *models.Item, ass *models.ApprovalSetStatus, statusID, fromStatusID, triggeredByUserID int) (*models.ApprovalRequest, error) {
+	itemID := item.ID
 	steps, err := s.templateRepo.FindStepsByStatusID(ctx, ass.ID)
 	if err != nil {
 		return nil, fmt.Errorf("load steps: %w", err)
