@@ -1202,7 +1202,7 @@
     boardGroupBy?.dimension === BOARD_GROUP_BY_MILESTONE
       ? t('boardControls.milestoneSwimlanes')
       : selectedGroupByItemType
-        ? t('boardControls.groupByValue', { name: selectedGroupByItemType.name })
+        ? t('boardControls.groupByValue', { name: objectDisplayName(selectedGroupByItemType, 'item_type') })
         : t('boardControls.groupBy')
   );
 
@@ -1271,7 +1271,7 @@
           type: 'checkbox',
           title: t('boardControls.hideColumnSwimlanes', { name: rightmostColumnName }),
           subtitle: selectedGroupByItemType
-            ? t('boardControls.groupOutsideColumnWithType', { type: selectedGroupByItemType.name, column: rightmostColumnName })
+            ? t('boardControls.groupOutsideColumnWithType', { type: objectDisplayName(selectedGroupByItemType, 'item_type'), column: rightmostColumnName })
             : t('boardControls.groupOutsideColumn', { column: rightmostColumnName }),
           badge: hiddenRightmostSwimlaneParentCount > 0 ? t('boardControls.hiddenCount', { count: hiddenRightmostSwimlaneParentCount }) : '',
           checked: excludeRightmostSwimlaneParents,
@@ -1283,7 +1283,7 @@
       ...sortedTypes.map(type => ({
         id: `group-type-${type.id}`,
         testid: `board-group-by-type-${type.id}`,
-        title: type.name,
+        title: objectDisplayName(type, 'item_type'),
         itemType: type,
         selected:
           boardGroupBy?.dimension === BOARD_GROUP_BY_ITEM_TYPE && boardGroupBy.itemTypeId === type.id,
@@ -2231,7 +2231,7 @@
                       <ItemTypeIcon
                         icon={selectedGroupByItemType.icon}
                         color={lane.isUnassigned ? 'var(--ds-background-neutral-bold, #6b7280)' : selectedGroupByItemType.color}
-                        title={selectedGroupByItemType.name}
+                        title={objectDisplayName(selectedGroupByItemType, 'item_type')}
                       />
                     {:else if lane.dimension === BOARD_GROUP_BY_MILESTONE}
                       <Milestone
@@ -2247,7 +2247,7 @@
                       <span class="block font-semibold truncate">{lane.title}</span>
                       {#if lane.parent}
                         <span class="block text-xs font-normal truncate" style="color: var(--ds-text-subtle);">
-                          <ItemKey item={lane.parent} {workspace} clickable={false} /> · {t('collections.itemTypeLaneHint', { type: selectedGroupByItemType?.name ?? '' })}
+                          <ItemKey item={lane.parent} {workspace} clickable={false} /> · {t('collections.itemTypeLaneHint', { type: objectDisplayName(selectedGroupByItemType, 'item_type') })}
                         </span>
                       {:else if lane.dimension === BOARD_GROUP_BY_MILESTONE}
                         <span class="block text-xs font-normal truncate" style="color: var(--ds-text-subtle);">
@@ -2266,8 +2266,8 @@
                       {:else}
                         <span class="block text-xs font-normal truncate" style="color: var(--ds-text-subtle);">
                           {excludeRightmostSwimlaneParents
-                            ? t('collections.itemTypeLaneUnassignedVisibleHint', { type: selectedGroupByItemType?.name ?? '' })
-                            : t('collections.itemTypeLaneUnassignedHint', { type: selectedGroupByItemType?.name ?? '' })}
+                            ? t('collections.itemTypeLaneUnassignedVisibleHint', { type: objectDisplayName(selectedGroupByItemType, 'item_type') })
+                            : t('collections.itemTypeLaneUnassignedHint', { type: objectDisplayName(selectedGroupByItemType, 'item_type') })}
                         </span>
                       {/if}
                     </span>

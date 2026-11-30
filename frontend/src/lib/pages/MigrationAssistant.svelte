@@ -19,6 +19,7 @@
   import Activity from '@lucide/svelte/icons/activity';
   import DialogFooter from '../dialogs/DialogFooter.svelte';
   import { t } from '../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import { invalidateWorkspaceConfiguration } from '../stores/referenceDataInvalidation.js';
 
   let {
@@ -524,7 +525,7 @@
                           <div class="flex-1">
                             <div class="flex items-center space-x-3">
                               <Badge variant="neutral" size="sm">
-                                {mapping.from_item_type_name}
+                                {objectDisplayName({ id: mapping.from_item_type_id, name: mapping.from_item_type_name }, 'item_type')}
                               </Badge>
                               <ArrowRight size={16} style="color: var(--ds-text-subtle);" />
                               {#if mapping.requires_migration}
@@ -546,7 +547,7 @@
                                       showUnassigned={true}
                                       unassignedLabel={t('migrationAssistant.selectTargetType')}
                                       getValue={(type) => type.id}
-                                      getLabel={(type) => type.name}
+                                      getLabel={(type) => objectDisplayName(type, 'item_type')}
                                       optionTestid={(option) => `migration-item-type-option-${mapping.from_item_type_id ?? 'none'}-${option.value ?? 'none'}`}
                                       onSelect={(type) => {
                                         if (type) {
@@ -558,7 +559,7 @@
                                 {/if}
                               {:else}
                                 <Badge variant="success" size="sm">
-                                  {mapping.to_item_type_name || t('migrationAssistant.compatible')}
+                                  {objectDisplayName({ id: mapping.to_item_type_id, name: mapping.to_item_type_name }, 'item_type') || t('migrationAssistant.compatible')}
                                 </Badge>
                               {/if}
                             </div>
@@ -643,7 +644,7 @@
                           <div class="flex-1">
                             {#if mapping.item_type_name}
                               <span class="text-xs font-medium mb-2 block" style="color: var(--ds-text-subtle);">
-                                {mapping.item_type_name}
+                                {objectDisplayName({ id: mapping.item_type_id, name: mapping.item_type_name }, 'item_type')}
                               </span>
                             {/if}
                             <div class="flex items-center space-x-3">
@@ -660,7 +661,7 @@
                                     showUnassigned={true}
                                     unassignedLabel="Select target status..."
                                     getValue={(status) => status.id}
-                                    getLabel={(status) => status.name}
+                                    getLabel={(status) => objectDisplayName(status, 'status')}
                                     onSelect={(status) => {
                                       if (status) {
                                         updateStatusMapping(mapping.from_status, mapping.item_type_id, status.id);
@@ -670,7 +671,7 @@
                                 </div>
                               {:else}
                                 <Badge variant="success" size="sm">
-                                  {workflowStatuses.find(s => s.id === mapping.to_status_id)?.name || t('migrationAssistant.compatible')}
+                                  {objectDisplayName(workflowStatuses.find(s => s.id === mapping.to_status_id), 'status') || t('migrationAssistant.compatible')}
                                 </Badge>
                               {/if}
                             </div>
@@ -703,7 +704,7 @@
                           <div class="flex-1">
                             <div class="flex items-center space-x-3">
                               <Badge variant="neutral" size="sm">
-                                {mapping.from_priority_name}
+                                {objectDisplayName({ id: mapping.from_priority_id, name: mapping.from_priority_name }, 'priority')}
                               </Badge>
                               <ArrowRight size={16} style="color: var(--ds-text-subtle);" />
                               {#if mapping.requires_migration}
@@ -715,7 +716,7 @@
                                     showUnassigned={true}
                                     unassignedLabel="Select target priority..."
                                     getValue={(priority) => priority.id}
-                                    getLabel={(priority) => priority.name}
+                                    getLabel={(priority) => objectDisplayName(priority, 'priority')}
                                     onSelect={(priority) => {
                                       if (priority) {
                                         updatePriorityMapping(mapping.from_priority_id, priority.id, priority.name);
@@ -725,7 +726,7 @@
                                 </div>
                               {:else}
                                 <Badge variant="success" size="sm">
-                                  {mapping.to_priority_name || t('migrationAssistant.compatible')}
+                                  {objectDisplayName({ id: mapping.to_priority_id, name: mapping.to_priority_name }, 'priority') || t('migrationAssistant.compatible')}
                                 </Badge>
                               {/if}
                             </div>

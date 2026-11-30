@@ -13,6 +13,7 @@
   import { search } from '../../api/misc.js';
   import { items } from '../../api/items.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import { errorToast } from '../../stores/toasts.svelte.js';
   import {
     canItemTypeBeChildOf,
@@ -397,7 +398,7 @@
                   </p>
                   <p class="mt-1 text-xs" style="color: var(--ds-text-subtle);">
                     {t('items.parentPickerMismatchDescription', {
-                      type: currentItemType?.name,
+                      type: objectDisplayName(currentItemType, 'item_type'),
                       requiredLevel: validParentHierarchyLevel,
                       currentParentLevel: parentHierarchyLevel,
                       compatibleLevel: compatibleHierarchyLevel
@@ -487,7 +488,7 @@
   {/if}
   <ItemDetailBreadcrumbLevel
     itemType={currentItemType}
-    iconTooltip={currentItemType ? `${currentItemType.name} (${currentHierarchyLevel?.name || 'Unknown level'}) — click to change` : undefined}
+    iconTooltip={currentItemType ? `${objectDisplayName(currentItemType, 'item_type')} (${currentHierarchyLevel?.name || 'Unknown level'}) — click to change` : undefined}
     iconTitle="Change item type"
     iconSlotTestId="item-type-icon-slot"
     iconTriggerTestId="item-type-change-trigger"
@@ -542,7 +543,7 @@
                 >
                   <ItemTypeIcon itemType={type} />
                   <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm" style="color: var(--ds-text);">{type.name}</span>
+                    <span class="block truncate text-sm" style="color: var(--ds-text);">{objectDisplayName(type, 'item_type')}</span>
                     <span
                       data-testid={`item-type-level-${type.id}`}
                       class="block text-xs"
@@ -601,7 +602,7 @@
       </p>
       <p class="mt-1 text-sm" style="color: var(--ds-text-subtle);">
         {t('items.hierarchyMismatchDescription', {
-          type: currentItemType?.name,
+          type: objectDisplayName(currentItemType, 'item_type'),
           currentLevel: currentItemHierarchyLevel,
           parentLevel: parentHierarchyLevel,
           requiredLevel: currentItemHierarchyLevel - 1,

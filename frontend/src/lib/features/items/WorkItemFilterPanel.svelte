@@ -9,6 +9,7 @@
   import Input from '../../components/Input.svelte';
   import Panel from '../../components/Panel.svelte';
   import Modal from '../../dialogs/Modal.svelte';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let {
     workspaces = [],
@@ -213,7 +214,7 @@
         multiple={true}
         placeholder={t('collections.selectStatuses')}
         getValue={(item) => item?.id}
-        getLabel={(item) => item?.name ?? ''}
+        getLabel={(item) => objectDisplayName(item, 'status') || item?.name || ''}
         optionTestid={(option) => testId(`status-option-${option.value}`)}
         onChange={handleStatusesChange}
       />
@@ -229,7 +230,7 @@
         multiple={true}
         placeholder={t('collections.selectPriorities')}
         getValue={(item) => item?.id}
-        getLabel={(item) => item?.name ?? ''}
+        getLabel={(item) => objectDisplayName(item, 'priority') || item?.name || ''}
         optionTestid={(option) => testId(`priority-option-${option.value}`)}
         onChange={handlePrioritiesChange}
       />

@@ -41,6 +41,20 @@ const CATALOG_LOOKUPS = {
   workflow: (record) => referenceDisplayCache.getWorkflow(record.workflow_id ?? record.id),
   notification_setting: (record) =>
     referenceDisplayCache.getNotificationSetting(record.notification_setting_id ?? record.id),
+  // Item types and priorities have globally unique names, so records without
+  // an id can resolve by stored name.
+  item_type: (record) => {
+    const id = record.item_type_id ?? record.id;
+    return id != null
+      ? referenceDisplayCache.getItemType(id)
+      : referenceDisplayCache.getItemTypeByName(record.name);
+  },
+  priority: (record) => {
+    const id = record.priority_id ?? record.id;
+    return id != null
+      ? referenceDisplayCache.getPriority(id)
+      : referenceDisplayCache.getPriorityByName(record.name);
+  },
 };
 
 function catalogMatch(record, objectType) {

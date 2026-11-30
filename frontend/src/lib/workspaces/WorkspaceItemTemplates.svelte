@@ -27,6 +27,7 @@ import Trash2 from '@lucide/svelte/icons/trash-2';
   import { errorToast, successToast } from '../stores/toasts.svelte.js';
   import { t } from '../stores/i18n.svelte.js';
   import { toHotkeyString } from '../utils/keyboardShortcuts.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
 	import TextField from '../components/TextField.svelte';
 	import SelectField from '../components/SelectField.svelte';
 
@@ -55,7 +56,7 @@ import Trash2 from '@lucide/svelte/icons/trash-2';
   let pendingDelete = $state(null); // { id, name }
 
   const itemTypeName = $derived.by(() => {
-    const map = new Map(itemTypes.map((t) => [t.id, t.name]));
+    const map = new Map(itemTypes.map((type) => [type.id, objectDisplayName(type, 'item_type')]));
     return (id) => map.get(id) ?? `#${id}`;
   });
 
@@ -273,7 +274,7 @@ import Trash2 from '@lucide/svelte/icons/trash-2';
             maxSelections={formMode === 'mandatory' ? 1 : null}
             placeholder={formMode === 'selectable' ? t('workspaceTemplates.allItemTypes') : t('workspaceTemplates.selectItemType')}
             getValue={(type) => type.id}
-            getLabel={(type) => type.name}
+            getLabel={(type) => objectDisplayName(type, 'item_type')}
             optionTestid={(opt) => `item-template-type-option-${opt.value}`}
           />
         </div>

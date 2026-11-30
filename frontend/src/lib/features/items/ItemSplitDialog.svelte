@@ -7,6 +7,7 @@
   import { getComments } from '../../api/misc.js';
   import { items } from '../../api/items.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let { isOpen = $bindable(false), item = null, itemTypes = [], onSplit = null } = $props();
 
@@ -21,7 +22,7 @@
   // Child types allowed under the source item type, defaulting to the first
   // (the next hierarchy level down, or the generic sub-task).
   const typeOptions = $derived(
-    (itemTypes || []).map((type) => ({ value: type.id, label: type.name }))
+    (itemTypes || []).map((type) => ({ value: type.id, label: objectDisplayName(type, 'item_type') }))
   );
 
   $effect(() => {

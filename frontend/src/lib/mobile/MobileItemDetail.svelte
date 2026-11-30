@@ -34,6 +34,7 @@
   import Avatar from '../components/Avatar.svelte';
   import LazyMilkdownEditor from '../editors/LazyMilkdownEditor.svelte';
   import { t } from '../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
 
   let { itemId } = $props();
 
@@ -172,7 +173,11 @@
     if (transitioning) return;
     const option = transitions.find((transition) => transition.id === statusId);
     if (option?.screen) {
-      mobileTransition = { statusId, screen: option.screen, statusName: option.name || '' };
+      mobileTransition = {
+        statusId,
+        screen: option.screen,
+        statusName: objectDisplayName({ id: statusId, name: option.name || '' }, 'status'),
+      };
       showMobileTransition = true;
       statusSheetOpen = false;
       return;
@@ -448,7 +453,7 @@
     {/if}
 
     {#if item.item_type_name}
-      <div class="status-line"><span class="type">{item.item_type_name}</span></div>
+      <div class="status-line"><span class="type">{objectDisplayName({ id: item.item_type_id, name: item.item_type_name }, 'item_type')}</span></div>
     {/if}
 
     <div class="title-row">
@@ -488,7 +493,7 @@
             <span class="done-check" class:done={personalIsDone} aria-hidden="true">
               {#if personalIsDone}<Check size={12} strokeWidth={3} />{/if}
             </span>
-            {personalIsDone ? t('common.done') : (item.status_name || t('statuses.defaults.open.name'))}
+            {personalIsDone ? t('common.done') : (objectDisplayName({ id: item.status_id, name: item.status_name }, 'status') || t('statuses.defaults.open.name'))}
           </span>
         </button>
       {:else}
@@ -501,7 +506,7 @@
       >
         <span class="field-label">{t('common.status')}</span>
         <span class="field-value" data-testid="detail-status">
-          <StatusPill name={item.status_name} color={item.status_color} />
+          <StatusPill name={item.status_name} statusId={item.status_id} color={item.status_color} />
           <ChevronDown size={16} class="chev" />
         </span>
       </button>

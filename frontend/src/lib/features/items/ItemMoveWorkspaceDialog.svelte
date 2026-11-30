@@ -8,6 +8,7 @@
   import { workspacePermissions } from '../../stores/workspacePermissions.svelte.js';
   import { workspacesStore } from '../../stores/workspaces.svelte.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let {
     isOpen = $bindable(false),
@@ -166,7 +167,7 @@
         <label class="flex flex-col gap-1.5 text-xs font-semibold text-[var(--ds-text-subtle)]">
           <span>{t('items.itemType')}</span>
           <NativeSelect
-            options={preview.item_types.map((option) => ({ value: option.id, label: option.name }))}
+            options={preview.item_types.map((option) => ({ value: option.id, label: objectDisplayName(option, 'item_type') }))}
             dataTestid="item-move-workspace-item-type"
             bind:value={targetItemTypeId}
             onchange={changeItemType}
@@ -175,7 +176,7 @@
         <label class="flex flex-col gap-1.5 text-xs font-semibold text-[var(--ds-text-subtle)]">
           <span>{t('items.itemStatus')}</span>
           <NativeSelect
-            options={preview.statuses.map((option) => ({ value: option.id, label: option.name }))}
+            options={preview.statuses.map((option) => ({ value: option.id, label: objectDisplayName(option, 'status') }))}
             dataTestid="item-move-workspace-status"
             bind:value={targetStatusId}
             onchange={() => loadPreview()}
@@ -186,7 +187,7 @@
           <NativeSelect
             options={[
               { value: null, label: t('items.moveWorkspaceNoPriority') },
-              ...preview.priorities.map((option) => ({ value: option.id, label: option.name })),
+              ...preview.priorities.map((option) => ({ value: option.id, label: objectDisplayName(option, 'priority') })),
             ]}
             dataTestid="item-move-workspace-priority"
             bind:value={targetPriorityId}

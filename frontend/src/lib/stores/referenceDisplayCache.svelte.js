@@ -1,5 +1,9 @@
 import { assets } from '../api/assets.js';
-import { screens as screensApi } from '../api/configuration.js';
+import {
+  itemTypes as itemTypesApi,
+  priorities as prioritiesApi,
+  screens as screensApi,
+} from '../api/configuration.js';
 import { notificationSettings as notificationSettingsApi } from '../api/notifications.js';
 import { getUsers } from '../api/users.js';
 import { statuses as statusesApi, workflows as workflowsApi } from '../api/workflows.js';
@@ -35,6 +39,8 @@ class ReferenceDisplayCache {
   screens = $state([]);
   workflows = $state([]);
   notification_settings = $state([]);
+  item_types = $state([]);
+  priorities = $state([]);
 
   #usersPromise = null;
   #catalogs = {
@@ -42,6 +48,8 @@ class ReferenceDisplayCache {
     screens: catalogState((options) => screensApi.getAll({}, options)),
     workflows: catalogState((options) => workflowsApi.getAll({}, options)),
     notification_settings: catalogState((options) => notificationSettingsApi.getAll({}, options)),
+    item_types: catalogState((options) => itemTypesApi.getAll({}, options)),
+    priorities: catalogState((options) => prioritiesApi.getAll({}, options)),
   };
   // Only the authenticated app shell may fetch catalogs: the portal and public
   // boards share these label helpers but have no app session, and a 401 there
@@ -87,10 +95,7 @@ class ReferenceDisplayCache {
 
   /** The localized catalog status with this stored name (names are unique). */
   getStatusByName(name) {
-    if (!name) return undefined;
-    this.#ensureCatalog('statuses');
-    if (!this.#catalogMatchesLocale('statuses')) return undefined;
-    return this.statuses.find((entry) => entry.name === name);
+    return this.#getCatalogEntryByName('statuses', name);
   }
 
   /** The localized catalog screen with this id, or undefined (safe while rendering). */
@@ -106,6 +111,26 @@ class ReferenceDisplayCache {
   /** The localized notification scheme with this id, or undefined (safe while rendering). */
   getNotificationSetting(id) {
     return this.#catalogEntry('notification_settings', id);
+  }
+
+  /** The localized item type with this id, or undefined (safe while rendering). */
+  getItemType(id) {
+    return this.#catalogEntry('item_types', id);
+  }
+
+  /** The localized item type with this stored name (names are unique). */
+  getItemTypeByName(name) {
+    return this.#getCatalogEntryByName('item_types', name);
+  }
+
+  /** The localized priority with this id, or undefined (safe while rendering). */
+  getPriority(id) {
+    return this.#catalogEntry('priorities', id);
+  }
+
+  /** The localized priority with this stored name (names are unique). */
+  getPriorityByName(name) {
+    return this.#getCatalogEntryByName('priorities', name);
   }
 
   /** Called by the authenticated shell once a signed-in session exists. */
@@ -135,6 +160,13 @@ class ReferenceDisplayCache {
     catalog.revision += 1;
     catalog.retryAt = 0;
     this[name] = [];
+  }
+
+  #getCatalogEntryByName(name, storedName) {
+    if (!storedName) return undefined;
+    this.#ensureCatalog(name);
+    if (!this.#catalogMatchesLocale(name)) return undefined;
+    return this[name].find((entry) => entry.name === storedName);
   }
 
   #catalogEntry(name, id) {

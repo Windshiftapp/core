@@ -26,6 +26,7 @@
   import ItemTypeIcon from '../../components/ItemTypeIcon.svelte';
   import { t } from '../../stores/i18n.svelte.js';
   import { errorToast } from '../../stores/toasts.svelte.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let {
     workspaceId = null,
@@ -96,13 +97,14 @@
       width: '140px',
       html: true,
       render: (item) =>
-        `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium" style="background-color: ${escapeHtml(item.item_type_color)}20; color: ${escapeHtml(item.item_type_color)};">${escapeHtml(item.item_type_name)}</span>`
+        `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium" style="background-color: ${escapeHtml(item.item_type_color)}20; color: ${escapeHtml(item.item_type_color)};">${escapeHtml(objectDisplayName({ id: item.item_type_id, name: item.item_type_name }, 'item_type'))}</span>`
     },
     {
       key: 'status_name',
       label: t('common.status'),
       width: '120px',
-      render: (item) => item.status_name || '—'
+      render: (item) =>
+        objectDisplayName({ id: item.status_id, name: item.status_name, builtin_key: item.status_builtin_key }, 'status') || '—'
     },
     {
       key: 'is_covered',
@@ -400,7 +402,7 @@
               onclick={() => toggleItemType(type.id)}
             >
               <ItemTypeIcon itemType={type} />
-              <span class="type-name">{type.name}</span>
+                <span class="type-name">{objectDisplayName(type, 'item_type')}</span>
               {#if selectedTypeIds.includes(type.id)}
                 <IconCircleCheck class="type-check" />
               {/if}

@@ -72,6 +72,7 @@
                       {objectDisplayName({
                         name: item.priority_name,
                         builtin_key: item.priority_builtin_key,
+                        id: item.priority_id,
                       }, 'priority')}
                     </span>
                   {/if}

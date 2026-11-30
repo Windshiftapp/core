@@ -129,7 +129,7 @@
   let expandedScreenRows = $state(new Set());
 
   function getItemTypeDisplayName(itemType) {
-    return objectDisplayName(itemType);
+    return objectDisplayName(itemType, 'item_type');
   }
   $effect(() => {
     const next = new Set(expandedScreenRows);

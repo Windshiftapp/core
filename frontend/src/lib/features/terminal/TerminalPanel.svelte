@@ -16,6 +16,7 @@
   import { publicBaseURL } from '../../runtime/contextPath.js';
   import { isTauri as getIsTauri } from '../../utils/isTauri.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let terminalContainer = $state(null);
   let isDropTarget = $state(false);
@@ -480,8 +481,12 @@
       }
     }
 
-    if (item.priority_name) lines.push(`Priority: ${item.priority_name}`);
-    if (item.status_name) lines.push(`Status: ${item.status_name}`);
+    if (item.priority_name) {
+      lines.push(`Priority: ${objectDisplayName({ id: item.priority_id, name: item.priority_name, builtin_key: item.priority_builtin_key }, 'priority')}`);
+    }
+    if (item.status_name) {
+      lines.push(`Status: ${objectDisplayName({ id: item.status_id, name: item.status_name, builtin_key: item.status_builtin_key }, 'status')}`);
+    }
     if (item.assignee_name) lines.push(`Assignee: ${item.assignee_name}`);
     if (item.due_date) lines.push(`Due: ${item.due_date}`);
     if (item.milestone_name) lines.push(`Milestone: ${item.milestone_name}`);

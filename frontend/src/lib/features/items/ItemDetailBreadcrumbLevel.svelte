@@ -1,10 +1,11 @@
 <script>
   import ItemTypeIcon from '../../components/ItemTypeIcon.svelte';
   import Tooltip from '../../components/Tooltip.svelte';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let {
     itemType = null,
-    iconTooltip = itemType?.name,
+    iconTooltip = objectDisplayName(itemType, 'item_type') || itemType?.name,
     iconTitle = undefined,
     iconSlotTestId = undefined,
     iconTriggerTestId = undefined,

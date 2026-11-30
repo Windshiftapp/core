@@ -38,6 +38,7 @@
   import ItemCard from '../items/ItemCard.svelte';
   import Lozenge from '../../components/Lozenge.svelte';
   import { getStatusCategory } from '../../utils/statusColors.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import CollectionViewSwitcher from './CollectionViewSwitcher.svelte';
   import CollectionLevelFilter from './CollectionLevelFilter.svelte';
   import CollectionHierarchyLoadMore from './CollectionHierarchyLoadMore.svelte';
@@ -465,6 +466,12 @@
     return itemTypes.find(type => type.id === itemTypeId);
   }
 
+  function getStatusDisplayName(item) {
+    const name = item?.status_name || item?.status || '';
+    if (!name) return 'Status';
+    return (objectDisplayName({ id: item?.status_id, name }, 'status') || name).replace('_', ' ');
+  }
+
   function openItem(item) {
     itemModalStore.open(item.id, item.workspace_id ?? workspaceId);
   }
@@ -756,7 +763,7 @@
                 <!-- Text -->
                 <span class="text-sm">
                   {#if breadcrumb.itemType && breadcrumb.level !== 'root'}
-                    <span class="font-medium">{breadcrumb.itemType.name}:</span>
+                    <span class="font-medium">{objectDisplayName(breadcrumb.itemType, 'item_type')}:</span>
                   {/if}
                   {breadcrumb.title}
                 </span>
@@ -770,7 +777,7 @@
             {#if currentBreadcrumb.isCurrent}
               <div class="mt-3 flex items-center gap-3 text-xs" style="color: var(--ctx-text-subtle, var(--ds-text-subtle));">
                 <span>
-                  Showing <strong>{backboneItems.length}</strong> {currentBreadcrumb.itemType?.name || 'item'}{backboneItems.length !== 1 ? 's' : ''}
+                  Showing <strong>{backboneItems.length}</strong> {objectDisplayName(currentBreadcrumb.itemType, 'item_type') || 'item'}{backboneItems.length !== 1 ? 's' : ''}
                 </span>
                 <span>•</span>
                 <span>
@@ -811,7 +818,7 @@
                     {itemType}
                     icon={backboneItem.item_type_icon}
                     color={backboneItem.item_type_color}
-                    title={backboneItem.item_type_name || undefined}
+                    title={objectDisplayName(itemType ?? { id: backboneItem.item_type_id, name: backboneItem.item_type_name }, 'item_type') || undefined}
                     testId={`map-item-type-icon-${backboneItem.id}`}
                   />
                 {/if}
@@ -821,7 +828,7 @@
               </div>
 
               <div class="flex items-center gap-1.5">
-                <Tooltip class="flex items-center" content={(backboneItem.status_name || backboneItem.status)?.replace('_', ' ') || 'Status'}>
+                <Tooltip class="flex items-center" content={getStatusDisplayName(backboneItem)}>
                   {#snippet children()}
                     <Lozenge
                       square
@@ -898,7 +905,7 @@
                   style={styles.glassSubtleTextStyle}
                 />
               </div>
-              <Tooltip class="flex items-center" content={(childItem.status_name || childItem.status)?.replace('_', ' ') || 'Status'}>
+              <Tooltip class="flex items-center" content={getStatusDisplayName(childItem)}>
                 {#snippet children()}
                   <Lozenge
                     square

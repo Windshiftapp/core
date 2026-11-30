@@ -18,6 +18,7 @@
   import { workspacesStore } from '../stores/workspaces.svelte.js';
   import { workspacePermissions } from '../stores/workspacePermissions.svelte.js';
   import { t } from '../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import { formatDateOnly, formatDueDate } from '../utils/dateFormatter.js';
   import MilkdownEditor from '../editors/LazyMilkdownEditor.svelte';
   import ChipPicker from '../pickers/ChipPicker.svelte';
@@ -264,7 +265,7 @@
         value={store.formData.item_type_id}
         items={store.availableItemTypes}
         getValue={(t) => t.id}
-        getLabel={(t) => t.name}
+        getLabel={(itemType) => objectDisplayName(itemType, 'item_type')}
         icon={Layers}
         placeholder={t('createModal.type')}
         testId="create-item-type-chip"
@@ -276,7 +277,7 @@
         {/snippet}
         {#snippet itemSnippet({ item })}
           <ItemTypeIcon itemType={item} />
-          <span>{item.name}</span>
+          <span>{objectDisplayName(item, 'item_type')}</span>
         {/snippet}
       </ChipPicker>
     {/if}
@@ -330,7 +331,7 @@
               style="color: {store.formData.priority_id ? 'var(--ds-text)' : 'var(--ds-text-subtle)'};"
             >
               <Flag size={14} style="color: var(--ds-text-subtle); flex-shrink: 0;" />
-              <span class="truncate max-w-[120px]">{selectedPriorityObj?.name || t('createModal.priority')}</span>
+              <span class="truncate max-w-[120px]">{objectDisplayName(selectedPriorityObj, 'priority') || t('createModal.priority')}</span>
               <ChevronDown size={12} style="color: var(--ds-text-subtle); flex-shrink: 0;" />
             </div>
           {/snippet}

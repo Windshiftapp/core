@@ -41,8 +41,16 @@
     md: 'w-2 h-2'
   }[size] || 'w-1.5 h-1.5');
 
-  // Get display text - supports both name and label properties
-  let displayText = $derived(objectDisplayName(status, 'status') || status?.label || '');
+  // Get display text - supports both name and label properties. A label-only
+  // status (page links) still resolves through the shared catalog by name.
+  let displayText = $derived.by(() => {
+    const fromStatus = objectDisplayName(status, 'status');
+    if (fromStatus) return fromStatus;
+    if (!status?.label) return '';
+    return (
+      objectDisplayName({ id: status.status_id, name: status.label }, 'status') || status.label
+    );
+  });
 </script>
 
 {#if status}

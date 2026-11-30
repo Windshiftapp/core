@@ -6,6 +6,7 @@
   import { workspaces as workspacesApi } from '../../api/workspaces.js';
   import { channelIntakes } from '../../api/channels.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import { errorToast, successToast } from '../../stores/toasts.svelte.js';
   import Button from '../../components/Button.svelte';
   import TextField from '../../components/TextField.svelte';
@@ -349,7 +350,7 @@
             disabled={!editing.workspace_id}
             options={[
               { value: null, label: t('channel.selectItemType') },
-              ...itemTypes.map((type) => ({ value: type.id, label: type.name }))
+              ...itemTypes.map((type) => ({ value: type.id, label: objectDisplayName(type, 'item_type') }))
             ]}
             bind:value={editing.item_type_id}
           />
