@@ -852,6 +852,9 @@ export default {
     enableInternalComments: 'Activer les commentaires internes',
     enableInternalCommentsHint:
       'Autoriser le marquage des commentaires comme notes internes sur tous les éléments, pas seulement sur les demandes du portail.',
+    restrictAssigneesToMembers: 'Limiter les assignés aux membres',
+    restrictAssigneesToMembersHint:
+      'Seules les personnes ayant le rôle Éditeur ou Administrateur dans cet espace de travail peuvent se voir attribuer des éléments. Désactivé, toute personne pouvant consulter l’espace peut être assignée.',
     availableAsTemplate: 'Disponible comme modèle',
     availableAsTemplateHelp:
       'Les créateurs d’espaces de travail peuvent démarrer un nouvel espace à partir d’une copie de l’ensemble de configuration, des modèles d’éléments et des éléments actuels de cet espace. Les membres, l’historique et les fichiers ne sont jamais copiés.',

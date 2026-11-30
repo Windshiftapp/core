@@ -1303,6 +1303,9 @@ export default {
     enableInternalComments: 'Włącz komentarze wewnętrzne',
     enableInternalCommentsHint:
       'Pozwól oznaczać komentarze jako notatki wewnętrzne we wszystkich elementach, nie tylko w zgłoszeniach portalu.',
+    restrictAssigneesToMembers: 'Ogranicz osoby przypisane do członków',
+    restrictAssigneesToMembersHint:
+      'Tylko osoby z rolą Edytor lub Administrator w tej przestrzeni mogą otrzymywać przypisane elementy. Po wyłączeniu każdy, kto widzi przestrzeń, może zostać przypisany.',
     availableAsTemplate: 'Dostępna jako szablon',
     availableAsTemplateHelp:
       'Twórcy przestrzeni roboczych mogą utworzyć nową przestrzeń roboczą z kopii zestawu konfiguracji, szablonów elementów pracy i bieżących elementów tej przestrzeni. Członkowie, historia i pliki nigdy nie są kopiowane.',

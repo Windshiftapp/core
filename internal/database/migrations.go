@@ -4027,6 +4027,16 @@ END $$;
 		CheckPostgres: pgColumnCheck("screen_fields", "hint"),
 		SQLite:        `ALTER TABLE screen_fields ADD COLUMN hint TEXT`,
 		Postgres:      `ALTER TABLE screen_fields ADD COLUMN IF NOT EXISTS hint TEXT`,
+	},
+	{
+		// Optional strict assignee roster: when true, only explicit Editor and
+		// Administrator role holders may be assigned items in the workspace.
+		Version:       "20261214_workspace_assignee_restriction",
+		Name:          "Add the strict assignee roster switch (WI-2526)",
+		CheckSQLite:   sqliteColumnCheck("workspaces", "restrict_assignees_to_members"),
+		CheckPostgres: pgColumnCheck("workspaces", "restrict_assignees_to_members"),
+		SQLite:        `ALTER TABLE workspaces ADD COLUMN restrict_assignees_to_members BOOLEAN DEFAULT false`,
+		Postgres:      `ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS restrict_assignees_to_members BOOLEAN DEFAULT false`,
 	}}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (

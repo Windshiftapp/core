@@ -1283,6 +1283,9 @@ export default {
     enableInternalComments: 'Interne reacties inschakelen',
     enableInternalCommentsHint:
       'Sta toe dat reacties op alle items als interne notities worden gemarkeerd, niet alleen bij portaalverzoeken.',
+    restrictAssigneesToMembers: 'Toegewezene beperken tot leden',
+    restrictAssigneesToMembersHint:
+      'Alleen mensen met de rol Editor of Beheerder in deze werkruimte kunnen aan items worden toegewezen. Uitgeschakeld: iedereen die de werkruimte kan bekijken, kan worden toegewezen.',
     availableAsTemplate: 'Beschikbaar als sjabloon',
     availableAsTemplateHelp:
       'Aanmakers van werkruimten kunnen een nieuwe werkruimte starten vanuit een kopie van de configuratieset, werkitemsjablonen en huidige items van deze werkruimte. Leden, geschiedenis en bestanden worden nooit gekopieerd.',

@@ -122,7 +122,8 @@ func (s *WorkspaceService) List(params WorkspaceListParams) ([]models.Workspace,
 	// instead of a separate COUNT per fetched page.
 	rows, err := s.db.Query(`
 		SELECT w.id, w.name, w.key, w.description, w.active, w.is_template, w.is_personal,
-		       w.icon, w.color, w.internal_comments_enabled, w.created_at, w.updated_at,
+		       w.icon, w.color, w.internal_comments_enabled, w.restrict_assignees_to_members,
+		       w.created_at, w.updated_at,
 		       COUNT(*) OVER ()
 		FROM workspaces w
 		`+where+`
@@ -140,7 +141,8 @@ func (s *WorkspaceService) List(params WorkspaceListParams) ([]models.Workspace,
 		var ws models.Workspace
 		var icon, color sql.NullString
 		err = rows.Scan(&ws.ID, &ws.Name, &ws.Key, &ws.Description, &ws.Active, &ws.IsTemplate, &ws.IsPersonal,
-			&icon, &color, &ws.InternalCommentsEnabled, &ws.CreatedAt, &ws.UpdatedAt, &total)
+			&icon, &color, &ws.InternalCommentsEnabled, &ws.RestrictAssigneesToMembers,
+			&ws.CreatedAt, &ws.UpdatedAt, &total)
 		if err != nil {
 			continue
 		}
@@ -463,8 +465,11 @@ type UpdateWorkspaceParams struct {
 	AvatarURL               NullableUpdate[string]
 	DefaultView             *string
 	InternalCommentsEnabled *bool
-	TimeProjectCategories   *[]int
-	IsTemplate              *bool
+	// RestrictAssigneesToMembers limits the assignee roster to explicit Editor
+	// and Administrator role holders.
+	RestrictAssigneesToMembers *bool
+	TimeProjectCategories      *[]int
+	IsTemplate                 *bool
 }
 
 // Update changes only the supplied workspace fields. Personal workspaces and
@@ -543,6 +548,9 @@ func (s *WorkspaceService) Update(params UpdateWorkspaceParams) (*models.Workspa
 	}
 	if params.InternalCommentsEnabled != nil {
 		appendField("internal_comments_enabled", *params.InternalCommentsEnabled)
+	}
+	if params.RestrictAssigneesToMembers != nil {
+		appendField("restrict_assignees_to_members", *params.RestrictAssigneesToMembers)
 	}
 	if params.IsTemplate != nil {
 		appendField("is_template", *params.IsTemplate)

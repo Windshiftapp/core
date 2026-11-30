@@ -711,6 +711,9 @@ export default {
     failedToUploadAvatar: 'Avatar-Upload fehlgeschlagen: {error}',
     enableInternalComments: 'Interne Kommentare aktivieren',
     enableInternalCommentsHint: 'Ermöglicht es, Kommentare bei allen Vorgängen als interne Notizen zu markieren, nicht nur bei Portal-Anfragen.',
+    restrictAssigneesToMembers: 'Bearbeiter auf Mitglieder beschränken',
+    restrictAssigneesToMembersHint:
+      'Nur Personen mit der Rolle Editor oder Administrator in diesem Arbeitsbereich können Vorgänge zugewiesen bekommen. Ausgeschaltet kann jeder mit Lesezugriff zugewiesen werden.',
     availableAsTemplate: 'Als Vorlage verfügbar',
     availableAsTemplateHelp:
       'Ersteller von Arbeitsbereichen können einen neuen Arbeitsbereich aus einer Kopie des Konfigurationssatzes, der Vorgangsvorlagen und der aktuellen Vorgänge dieses Arbeitsbereichs starten. Mitglieder, Verlauf und Dateien werden nie kopiert.',

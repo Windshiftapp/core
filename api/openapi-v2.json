@@ -34520,6 +34520,10 @@
                   "nullable": true,
                   "type": "integer"
                 },
+                "restrict_assignees_to_members": {
+                  "description": "The restrict assignees to members value.",
+                  "type": "boolean"
+                },
                 "time_project_id": {
                   "description": "The time project id value.",
                   "nullable": true,
@@ -34543,6 +34547,7 @@
                 "is_template",
                 "key",
                 "name",
+                "restrict_assignees_to_members",
                 "updated_at"
               ],
               "type": "object"
@@ -41751,6 +41756,10 @@
                 "nullable": true,
                 "type": "integer"
               },
+              "restrict_assignees_to_members": {
+                "description": "The restrict assignees to members value.",
+                "type": "boolean"
+              },
               "time_project_id": {
                 "description": "The time project id value.",
                 "nullable": true,
@@ -41774,6 +41783,7 @@
               "is_template",
               "key",
               "name",
+              "restrict_assignees_to_members",
               "updated_at"
             ],
             "type": "object"
@@ -65326,6 +65336,11 @@
             "nullable": true,
             "type": "string"
           },
+          "restrict_assignees_to_members": {
+            "description": "The restrict assignees to members value.",
+            "nullable": true,
+            "type": "boolean"
+          },
           "time_project_categories": {
             "description": "The time project categories value.",
             "items": {
@@ -65415,6 +65430,10 @@
                 "nullable": true,
                 "type": "integer"
               },
+              "restrict_assignees_to_members": {
+                "description": "The restrict assignees to members value.",
+                "type": "boolean"
+              },
               "time_project_id": {
                 "description": "The time project id value.",
                 "nullable": true,
@@ -65438,6 +65457,7 @@
               "is_template",
               "key",
               "name",
+              "restrict_assignees_to_members",
               "updated_at"
             ],
             "type": "object"
@@ -94543,6 +94563,10 @@
                 "nullable": true,
                 "type": "integer"
               },
+              "restrict_assignees_to_members": {
+                "description": "The restrict assignees to members value.",
+                "type": "boolean"
+              },
               "time_project_id": {
                 "description": "The time project id value.",
                 "nullable": true,
@@ -94566,6 +94590,7 @@
               "is_template",
               "key",
               "name",
+              "restrict_assignees_to_members",
               "updated_at"
             ],
             "type": "object"

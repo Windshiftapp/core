@@ -72,24 +72,27 @@ func registerScopedCatalogRoutes(builder *routeBuilder, catalog catalogReader, w
 }
 
 type workspaceDTO struct {
-	ID                      int     `json:"id"`
-	Name                    string  `json:"name"`
-	Key                     string  `json:"key"`
-	Description             string  `json:"description"`
-	Active                  bool    `json:"active"`
-	TimeProjectID           *int    `json:"time_project_id"`
-	IsPersonal              bool    `json:"is_personal"`
-	OwnerID                 *int    `json:"owner_id"`
-	IsTemplate              bool    `json:"is_template"`
-	InternalCommentsEnabled bool    `json:"internal_comments_enabled"`
-	Icon                    string  `json:"icon"`
-	Color                   string  `json:"color"`
-	AvatarURL               *string `json:"avatar_url"`
-	DefaultView             string  `json:"default_view"`
-	IsRestricted            bool    `json:"is_restricted,omitempty"`
-	ConfigurationSetID      *int64  `json:"configuration_set_id"`
-	CreatedAt               string  `json:"created_at"`
-	UpdatedAt               string  `json:"updated_at"`
+	ID                      int    `json:"id"`
+	Name                    string `json:"name"`
+	Key                     string `json:"key"`
+	Description             string `json:"description"`
+	Active                  bool   `json:"active"`
+	TimeProjectID           *int   `json:"time_project_id"`
+	IsPersonal              bool   `json:"is_personal"`
+	OwnerID                 *int   `json:"owner_id"`
+	IsTemplate              bool   `json:"is_template"`
+	InternalCommentsEnabled bool   `json:"internal_comments_enabled"`
+	// RestrictAssigneesToMembers limits assignee options to explicit Editor and
+	// Administrator role holders.
+	RestrictAssigneesToMembers bool    `json:"restrict_assignees_to_members"`
+	Icon                       string  `json:"icon"`
+	Color                      string  `json:"color"`
+	AvatarURL                  *string `json:"avatar_url"`
+	DefaultView                string  `json:"default_view"`
+	IsRestricted               bool    `json:"is_restricted,omitempty"`
+	ConfigurationSetID         *int64  `json:"configuration_set_id"`
+	CreatedAt                  string  `json:"created_at"`
+	UpdatedAt                  string  `json:"updated_at"`
 }
 
 type workspaceTemplateDTO struct {
@@ -121,18 +124,19 @@ type workspaceCreateRequest struct {
 }
 
 type workspacePatchRequest struct {
-	Name                    Optional[string] `json:"name"`
-	Key                     Optional[string] `json:"key"`
-	Description             Optional[string] `json:"description"`
-	Active                  Optional[bool]   `json:"active"`
-	TimeProjectID           Optional[int]    `json:"time_project_id"`
-	Icon                    Optional[string] `json:"icon"`
-	Color                   Optional[string] `json:"color"`
-	AvatarURL               Optional[string] `json:"avatar_url"`
-	DefaultView             Optional[string] `json:"default_view"`
-	InternalCommentsEnabled Optional[bool]   `json:"internal_comments_enabled"`
-	TimeProjectCategories   Optional[[]int]  `json:"time_project_categories"`
-	IsTemplate              Optional[bool]   `json:"is_template"`
+	Name                       Optional[string] `json:"name"`
+	Key                        Optional[string] `json:"key"`
+	Description                Optional[string] `json:"description"`
+	Active                     Optional[bool]   `json:"active"`
+	TimeProjectID              Optional[int]    `json:"time_project_id"`
+	Icon                       Optional[string] `json:"icon"`
+	Color                      Optional[string] `json:"color"`
+	AvatarURL                  Optional[string] `json:"avatar_url"`
+	DefaultView                Optional[string] `json:"default_view"`
+	InternalCommentsEnabled    Optional[bool]   `json:"internal_comments_enabled"`
+	RestrictAssigneesToMembers Optional[bool]   `json:"restrict_assignees_to_members"`
+	TimeProjectCategories      Optional[[]int]  `json:"time_project_categories"`
+	IsTemplate                 Optional[bool]   `json:"is_template"`
 }
 
 func listWorkspaces(catalog catalogReader) pageOperation[workspaceDTO] {
@@ -263,7 +267,8 @@ func updateWorkspace(workspaces workspaceApplication) jsonOperation[workspacePat
 			Icon:          optionalValue(input.Icon), Color: optionalValue(input.Color),
 			AvatarURL:   services.NullableUpdate[string]{Present: input.AvatarURL.Set, Value: optionalNullableValue(input.AvatarURL)},
 			DefaultView: optionalValue(input.DefaultView), InternalCommentsEnabled: optionalValue(input.InternalCommentsEnabled),
-			TimeProjectCategories: optionalValue(input.TimeProjectCategories), IsTemplate: optionalValue(input.IsTemplate),
+			RestrictAssigneesToMembers: optionalValue(input.RestrictAssigneesToMembers),
+			TimeProjectCategories:      optionalValue(input.TimeProjectCategories), IsTemplate: optionalValue(input.IsTemplate),
 		}
 		workspace, err := workspaces.Update(auditActor(r, user), params)
 		if err != nil {
@@ -286,7 +291,8 @@ func deleteWorkspace(workspaces workspaceApplication) commandOperation {
 func workspacePatchHasInvalidNull(input workspacePatchRequest) bool {
 	return input.Name.Null || input.Description.Null || input.Active.Null ||
 		input.Icon.Null || input.Color.Null || input.DefaultView.Null ||
-		input.InternalCommentsEnabled.Null || input.TimeProjectCategories.Null || input.IsTemplate.Null
+		input.InternalCommentsEnabled.Null || input.RestrictAssigneesToMembers.Null ||
+		input.TimeProjectCategories.Null || input.IsTemplate.Null
 }
 
 func workspaceMutationError(err error) error {
@@ -774,7 +780,8 @@ func workspaceFromModel(workspace *models.Workspace) workspaceDTO {
 		Active: workspace.Active, TimeProjectID: workspace.TimeProjectID, IsPersonal: workspace.IsPersonal,
 		OwnerID: workspace.OwnerID, IsTemplate: workspace.IsTemplate, IsRestricted: workspace.IsRestricted,
 		InternalCommentsEnabled: workspace.InternalCommentsEnabled, Icon: workspace.Icon, Color: workspace.Color,
-		AvatarURL: workspace.AvatarURL, DefaultView: workspace.DefaultView, ConfigurationSetID: workspace.ConfigurationSetID,
+		RestrictAssigneesToMembers: workspace.RestrictAssigneesToMembers,
+		AvatarURL:                  workspace.AvatarURL, DefaultView: workspace.DefaultView, ConfigurationSetID: workspace.ConfigurationSetID,
 		CreatedAt: timestamp(workspace.CreatedAt), UpdatedAt: timestamp(workspace.UpdatedAt),
 	}
 }

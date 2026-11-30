@@ -1283,6 +1283,9 @@ export default {
     enableInternalComments: 'Enable internal comments',
     enableInternalCommentsHint:
       'Allow marking comments as internal notes on all items, not just portal requests.',
+    restrictAssigneesToMembers: 'Restrict assignees to members',
+    restrictAssigneesToMembersHint:
+      'Only people holding the Editor or Administrator role in this workspace can be assigned items. Off, anyone who can view the workspace can be assigned.',
     availableAsTemplate: 'Available as template',
     availableAsTemplateHelp:
       'Workspace creators can start a new workspace from a copy of this workspace\u2019s configuration set, work item templates, and current items. Members, history, and files are never copied.',

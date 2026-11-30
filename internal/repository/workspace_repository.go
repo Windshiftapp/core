@@ -25,13 +25,13 @@ func NewWorkspaceRepository(db database.Database) *WorkspaceRepository {
 }
 
 // workspaceSelectBase is the common SELECT columns for workspace queries.
-const workspaceSelectBase = `SELECT w.id, w.name, w.key, w.description, w.active, w.is_template, w.time_project_id, w.is_personal, w.owner_id, w.icon, w.color, w.avatar_url, w.default_view, w.display_mode, w.internal_comments_enabled, w.created_at, w.updated_at,
+const workspaceSelectBase = `SELECT w.id, w.name, w.key, w.description, w.active, w.is_template, w.time_project_id, w.is_personal, w.owner_id, w.icon, w.color, w.avatar_url, w.default_view, w.display_mode, w.internal_comments_enabled, w.restrict_assignees_to_members, w.created_at, w.updated_at,
        tp.name as time_project_name`
 
 const workspaceFromJoinsBase = ` FROM workspaces w
 LEFT JOIN time_projects tp ON w.time_project_id = tp.id`
 
-const workspaceGroupByBase = ` GROUP BY w.id, w.name, w.key, w.description, w.active, w.is_template, w.time_project_id, w.is_personal, w.owner_id, w.icon, w.color, w.avatar_url, w.default_view, w.display_mode, w.internal_comments_enabled, w.created_at, w.updated_at, tp.name`
+const workspaceGroupByBase = ` GROUP BY w.id, w.name, w.key, w.description, w.active, w.is_template, w.time_project_id, w.is_personal, w.owner_id, w.icon, w.color, w.avatar_url, w.default_view, w.display_mode, w.internal_comments_enabled, w.restrict_assignees_to_members, w.created_at, w.updated_at, tp.name`
 
 // scanWorkspaceBase scans a standard workspace row and applies nullable fields.
 func scanWorkspaceBase(s interface{ Scan(dest ...any) error }) (models.Workspace, error) {
@@ -40,7 +40,7 @@ func scanWorkspaceBase(s interface{ Scan(dest ...any) error }) (models.Workspace
 	err := s.Scan(&ws.ID, &ws.Name, &ws.Key, &ws.Description,
 		&ws.Active, &ws.IsTemplate, &ws.TimeProjectID, &ws.IsPersonal, &ws.OwnerID,
 		&icon, &color, &ws.AvatarURL, &defaultView, &displayMode,
-		&ws.InternalCommentsEnabled,
+		&ws.InternalCommentsEnabled, &ws.RestrictAssigneesToMembers,
 		&ws.CreatedAt, &ws.UpdatedAt, &timeProjectName)
 	if err != nil {
 		return ws, err
@@ -59,7 +59,7 @@ func scanWorkspaceBaseWithTotal(s interface{ Scan(dest ...any) error }, total *i
 	err := s.Scan(&ws.ID, &ws.Name, &ws.Key, &ws.Description,
 		&ws.Active, &ws.IsTemplate, &ws.TimeProjectID, &ws.IsPersonal, &ws.OwnerID,
 		&icon, &color, &ws.AvatarURL, &defaultView, &displayMode,
-		&ws.InternalCommentsEnabled,
+		&ws.InternalCommentsEnabled, &ws.RestrictAssigneesToMembers,
 		&ws.CreatedAt, &ws.UpdatedAt, &timeProjectName, total)
 	if err != nil {
 		return ws, err
@@ -254,7 +254,7 @@ func (r *WorkspaceRepository) FindByID(id int) (*models.Workspace, error) {
 	`, id).Scan(&workspace.ID, &workspace.Name, &workspace.Key, &workspace.Description,
 		&workspace.Active, &workspace.IsTemplate, &workspace.TimeProjectID, &workspace.IsPersonal, &workspace.OwnerID,
 		&icon, &color, &workspace.AvatarURL, &defaultView, &displayMode,
-		&workspace.InternalCommentsEnabled,
+		&workspace.InternalCommentsEnabled, &workspace.RestrictAssigneesToMembers,
 		&workspace.CreatedAt, &workspace.UpdatedAt,
 		&timeProjectName, &configSetID)
 
@@ -282,11 +282,13 @@ func (r *WorkspaceRepository) FindByIDBasic(id int) (*models.Workspace, error) {
 	var icon, color sql.NullString
 
 	err := r.db.QueryRow(`
-		SELECT id, name, key, COALESCE(description, ''), active, is_personal, is_template, icon, color, internal_comments_enabled
+		SELECT id, name, key, COALESCE(description, ''), active, is_personal, is_template, icon, color,
+		       internal_comments_enabled, restrict_assignees_to_members
 		FROM workspaces
 		WHERE id = ?
 	`, id).Scan(&workspace.ID, &workspace.Name, &workspace.Key, &workspace.Description,
-		&workspace.Active, &workspace.IsPersonal, &workspace.IsTemplate, &icon, &color, &workspace.InternalCommentsEnabled)
+		&workspace.Active, &workspace.IsPersonal, &workspace.IsTemplate, &icon, &color,
+		&workspace.InternalCommentsEnabled, &workspace.RestrictAssigneesToMembers)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

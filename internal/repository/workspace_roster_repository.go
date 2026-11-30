@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -32,10 +33,47 @@ type WorkspaceRosterFilter struct {
 	// PermissionKey is the workspace permission the grant must include, for
 	// example models.PermissionItemView.
 	PermissionKey string
-	// RoleBuiltinKey optionally restricts the roster to grants made through one
-	// built-in workspace role. Empty accepts any enabled role grant and
-	// personal-workspace ownership.
-	RoleBuiltinKey string
+	// RoleBuiltinKeys optionally restricts the roster to grants made through
+	// these built-in workspace roles. Empty accepts any enabled role grant.
+	RoleBuiltinKeys []string
+}
+
+// WorkspaceAssigneePolicy is the workspace's assignee-roster setting.
+type WorkspaceAssigneePolicy struct {
+	// Found is false when the workspace does not exist; callers keep the
+	// unrestricted behavior and let the grant check deny.
+	Found bool
+	// Restricted limits the roster to the roles named by the resolver instead
+	// of admitting every user the Everyone fallback covers.
+	Restricted bool
+	// Personal marks a personal workspace, where ownership is the only grant.
+	// The restriction does not apply: it would leave the owner unassignable.
+	Personal bool
+}
+
+// RestrictsToMembers reports whether the policy limits the roster.
+func (p WorkspaceAssigneePolicy) RestrictsToMembers() bool {
+	return p.Found && p.Restricted && !p.Personal
+}
+
+// AssigneePolicy reads the workspace's assignee restriction.
+func (r *WorkspaceRosterRepository) AssigneePolicy(ctx context.Context, workspaceID int) (WorkspaceAssigneePolicy, error) {
+	if workspaceID <= 0 {
+		return WorkspaceAssigneePolicy{}, nil
+	}
+	var policy WorkspaceAssigneePolicy
+	err := r.db.QueryRowContext(ctx,
+		`SELECT restrict_assignees_to_members, is_personal FROM workspaces WHERE id = ?`,
+		workspaceID,
+	).Scan(&policy.Restricted, &policy.Personal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkspaceAssigneePolicy{}, nil
+	}
+	if err != nil {
+		return WorkspaceAssigneePolicy{}, fmt.Errorf("workspace roster: read assignee policy for workspace %d: %w", workspaceID, err)
+	}
+	policy.Found = true
+	return policy, nil
 }
 
 // ListGrantedUsers returns active users whose workspace grants include the
@@ -50,8 +88,14 @@ func (r *WorkspaceRosterRepository) ListGrantedUsers(ctx context.Context, worksp
 		return nil, fmt.Errorf("workspace roster: permission key is required")
 	}
 
-	query, args := rosterGrantQuery(workspaceID, filter)
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	cte, args := rosterGrantCTE(workspaceID, filter)
+	rows, err := r.db.QueryContext(ctx, cte+`
+SELECT u.id, u.username, u.first_name, u.last_name, u.is_active, u.avatar_url,
+       COALESCE(u.is_agent, false), u.created_at
+FROM users u
+WHERE u.is_active = true
+  AND (`+rosterGrantMatchSQL+`)
+ORDER BY u.first_name, u.last_name, u.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("workspace roster: list granted users: %w", err)
 	}
@@ -79,11 +123,43 @@ func (r *WorkspaceRosterRepository) ListGrantedUsers(ctx context.Context, worksp
 	return users, nil
 }
 
-// rosterGrantQuery builds the roster statement: one CTE of grant-holder ids,
-// then the active users whose own id or owner id is in it. The id lookups keep
-// the plan on the users primary key and idx_users_agent_owner instead of
-// walking the directory.
-func rosterGrantQuery(workspaceID int, filter WorkspaceRosterFilter) (query string, args []any) {
+// IsGrantedUser reports whether one active user holds the filter's grant. It
+// runs the same grant query as ListGrantedUsers narrowed to that user, so the
+// write-path check and the roster cannot diverge.
+func (r *WorkspaceRosterRepository) IsGrantedUser(ctx context.Context, workspaceID, userID int, filter WorkspaceRosterFilter) (bool, error) {
+	if workspaceID <= 0 || userID <= 0 {
+		return false, nil
+	}
+	if filter.PermissionKey == "" {
+		return false, fmt.Errorf("workspace roster: permission key is required")
+	}
+
+	cte, args := rosterGrantCTE(workspaceID, filter)
+	args = append(args, userID)
+	var granted bool
+	if err := r.db.QueryRowContext(ctx, cte+`
+SELECT EXISTS(
+	SELECT 1
+	FROM users u
+	WHERE u.is_active = true
+	  AND u.id = ?
+	  AND (`+rosterGrantMatchSQL+`)
+)`, args...).Scan(&granted); err != nil {
+		return false, fmt.Errorf("workspace roster: check granted user %d: %w", userID, err)
+	}
+	return granted, nil
+}
+
+// rosterGrantMatchSQL matches a user by its own id or by its owner's id, which
+// is how an owned agent inherits the owner's grants.
+const rosterGrantMatchSQL = `u.id IN (SELECT user_id FROM granted)
+	OR (COALESCE(u.is_agent, false) = true AND u.agent_owner_user_id IN (SELECT user_id FROM granted))`
+
+// rosterGrantCTE builds the grant-holder CTE: enabled role grants, grants
+// through active groups, and personal-workspace ownership. Personal ownership
+// grants every permission key, and it is the only grant a personal workspace
+// has, so it stays in the CTE even when the roster is role-filtered.
+func rosterGrantCTE(workspaceID int, filter WorkspaceRosterFilter) (cte string, args []any) {
 	var sqlText strings.Builder
 	args = make([]any, 0, 8)
 
@@ -98,10 +174,12 @@ func rosterGrantQuery(workspaceID int, filter WorkspaceRosterFilter) (query stri
 	sqlText.WriteString(`
 	  AND p.permission_key = ?`)
 	args = append(args, filter.PermissionKey)
-	if filter.RoleBuiltinKey != "" {
+	if len(filter.RoleBuiltinKeys) > 0 {
 		sqlText.WriteString(`
-	  AND wr.builtin_key = ?`)
-		args = append(args, filter.RoleBuiltinKey)
+	  AND wr.builtin_key IN (` + placeholders(len(filter.RoleBuiltinKeys)) + `)`)
+		for _, key := range filter.RoleBuiltinKeys {
+			args = append(args, key)
+		}
 	}
 
 	sqlText.WriteString(`
@@ -115,35 +193,22 @@ func rosterGrantQuery(workspaceID int, filter WorkspaceRosterFilter) (query stri
 	JOIN permissions p ON p.id = rp.permission_id
 	WHERE p.permission_key = ?`)
 	args = append(args, workspaceID, filter.PermissionKey)
-	if filter.RoleBuiltinKey != "" {
+	if len(filter.RoleBuiltinKeys) > 0 {
 		sqlText.WriteString(`
-	  AND wr.builtin_key = ?`)
-		args = append(args, filter.RoleBuiltinKey)
-	}
-
-	// Personal workspace ownership grants every permission key, so it counts as
-	// a grant of the filtered permission whatever the key is. It is not a role
-	// grant, so a role-filtered roster skips it.
-	if filter.RoleBuiltinKey == "" {
-		sqlText.WriteString(`
-	UNION
-	SELECT w.owner_id
-	FROM workspaces w
-	WHERE w.id = ? AND w.is_personal = true AND w.active = true AND w.owner_id IS NOT NULL`)
-		args = append(args, workspaceID)
+	  AND wr.builtin_key IN (` + placeholders(len(filter.RoleBuiltinKeys)) + `)`)
+		for _, key := range filter.RoleBuiltinKeys {
+			args = append(args, key)
+		}
 	}
 
 	sqlText.WriteString(`
+	UNION
+	SELECT w.owner_id
+	FROM workspaces w
+	WHERE w.id = ? AND w.is_personal = true AND w.active = true AND w.owner_id IS NOT NULL
 )
-SELECT u.id, u.username, u.first_name, u.last_name, u.is_active, u.avatar_url,
-       COALESCE(u.is_agent, false), u.created_at
-FROM users u
-WHERE u.is_active = true
-  AND (
-	u.id IN (SELECT user_id FROM granted)
-	OR (COALESCE(u.is_agent, false) = true AND u.agent_owner_user_id IN (SELECT user_id FROM granted))
-  )
-ORDER BY u.first_name, u.last_name, u.id`)
+`)
+	args = append(args, workspaceID)
 
 	return sqlText.String(), args
 }

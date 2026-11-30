@@ -113,6 +113,14 @@ const (
 	RoleBuiltinTester        = "tester"
 )
 
+// AssignableWorkspaceRoleKeys returns the built-in roles whose explicit holders
+// stay assignable when a workspace restricts its assignee roster to members.
+// Administrators are included because they can already edit every item; a
+// workspace that wants editors only assigns no Administrator role.
+func AssignableWorkspaceRoleKeys() []string {
+	return []string{RoleBuiltinEditor, RoleBuiltinAdministrator}
+}
+
 // UserPermissionSummary is the compact permission profile served to the SPA
 // boot path: permission keys only, grouped by workspace, with no joined
 // display objects. At a 10k-workspace tenant the Everyone fallback produces

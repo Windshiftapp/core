@@ -67,6 +67,7 @@ import WorkspaceCannedResponses from './WorkspaceCannedResponses.svelte';
       time_project_id: null,
       default_view: 'board',
       internal_comments_enabled: false,
+      restrict_assignees_to_members: false,
       is_template: false
     };
   }
@@ -170,6 +171,7 @@ import WorkspaceCannedResponses from './WorkspaceCannedResponses.svelte';
           time_project_id: loaded.time_project_id || null,
           default_view: loaded.default_view || 'board',
           internal_comments_enabled: loaded.internal_comments_enabled || false,
+          restrict_assignees_to_members: loaded.restrict_assignees_to_members || false,
           is_template: loaded.is_template || false
         };
         selectedTimeProjectCategories = loaded.time_project_categories || [];
@@ -423,6 +425,23 @@ import WorkspaceCannedResponses from './WorkspaceCannedResponses.svelte';
           </div>
           <Toggle bind:checked={formData.internal_comments_enabled} />
         </div>
+
+        {#if workspace && !workspace.is_personal}
+          <div class="flex items-center justify-between" data-testid="workspace-assignee-restriction-row">
+            <div>
+              <div class="text-sm font-medium mb-1 text-ds-text">
+                {t('workspaceSettings.restrictAssigneesToMembers')}
+              </div>
+              <p class="text-xs text-ds-text-subtle">
+                {t('workspaceSettings.restrictAssigneesToMembersHint')}
+              </p>
+            </div>
+            <Toggle
+              bind:checked={formData.restrict_assignees_to_members}
+              dataTestid="workspace-assignee-restriction-toggle"
+            />
+          </div>
+        {/if}
 
         {#if workspace && !workspace.is_personal}
           <div class="flex items-center justify-between" data-testid="workspace-template-toggle-row">

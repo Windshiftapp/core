@@ -26,14 +26,18 @@ type Workspace struct {
 	// Time tracking integration
 	TimeProjectID *int `json:"time_project_id,omitempty"` // Default time-tracking project for worklogs on items in this workspace
 	// Visual identity fields
-	Icon                    string    `json:"icon"`                      // Lucide icon name for workspace
-	Color                   string    `json:"color"`                     // Hex color code for workspace
-	AvatarURL               *string   `json:"avatar_url,omitempty"`      // Custom avatar image URL
-	HomepageLayout          *string   `json:"homepage_layout,omitempty"` // JSON object with sections and widgets
-	DefaultView             string    `json:"default_view,omitempty"`    // Default view when entering workspace (board, backlog, list, tree, map)
-	InternalCommentsEnabled bool      `json:"internal_comments_enabled"` // Allow internal comments on all items
-	CreatedAt               time.Time `json:"created_at"`
-	UpdatedAt               time.Time `json:"updated_at"`
+	Icon                    string  `json:"icon"`                      // Lucide icon name for workspace
+	Color                   string  `json:"color"`                     // Hex color code for workspace
+	AvatarURL               *string `json:"avatar_url,omitempty"`      // Custom avatar image URL
+	HomepageLayout          *string `json:"homepage_layout,omitempty"` // JSON object with sections and widgets
+	DefaultView             string  `json:"default_view,omitempty"`    // Default view when entering workspace (board, backlog, list, tree, map)
+	InternalCommentsEnabled bool    `json:"internal_comments_enabled"` // Allow internal comments on all items
+	// RestrictAssigneesToMembers limits the assignee roster to explicit Editor
+	// and Administrator role holders instead of the open-workspace Everyone
+	// fallback.
+	RestrictAssigneesToMembers bool      `json:"restrict_assignees_to_members"`
+	CreatedAt                  time.Time `json:"created_at"`
+	UpdatedAt                  time.Time `json:"updated_at"`
 	// Joined fields for API responses
 	IsRestricted          bool   `json:"is_restricted,omitempty"` // Explicit Viewer-role assignments gate this workspace to assigned users only
 	TimeProjectName       string `json:"time_project_name,omitempty"`
