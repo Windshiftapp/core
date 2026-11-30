@@ -18,6 +18,7 @@ type WorkspaceUserResolver struct {
 	users       *UserReadService
 	permissions *PermissionService
 	presence    *AgentPresenceService
+	roster      *repository.WorkspaceRosterRepository
 }
 
 // NewWorkspaceUserResolver constructs a workspace-scoped user resolver.
@@ -29,6 +30,7 @@ func NewWorkspaceUserResolver(db database.Database, permissions *PermissionServi
 			repository.NewWorkspaceAgentBindingRepository(db),
 			repository.NewRunnerRepository(db),
 		),
+		roster: repository.NewWorkspaceRosterRepository(db),
 	}
 }
 
@@ -37,30 +39,23 @@ func (r *WorkspaceUserResolver) List(ctx context.Context, workspaceID int) ([]mo
 	if workspaceID <= 0 {
 		return nil, fmt.Errorf("workspace user resolver: invalid workspace id %d", workspaceID)
 	}
-	if r == nil || r.users == nil || r.permissions == nil || r.presence == nil {
+	if r == nil || r.users == nil || r.permissions == nil || r.presence == nil || r.roster == nil {
 		return nil, errors.New("workspace user resolver is not configured")
 	}
 
-	users, err := r.users.ListAll()
+	candidates, err := r.grantedUsers(ctx, workspaceID)
 	if err != nil {
-		return nil, fmt.Errorf("workspace user resolver: list users: %w", err)
+		return nil, err
 	}
 	presence, err := r.presence.ForWorkspace(ctx, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("workspace user resolver: %w", err)
 	}
 
-	resolved := make([]models.User, 0, len(users))
-	for _, user := range users {
+	resolved := make([]models.User, 0, len(candidates))
+	for _, user := range candidates {
 		agentPresence, readyAgent := presence[user.ID]
 		if user.IsAgent && !readyAgent {
-			continue
-		}
-		allowed, err := r.permissions.HasWorkspaceGrant(user.ID, workspaceID, models.PermissionItemView)
-		if err != nil {
-			return nil, fmt.Errorf("workspace user resolver: check access for user %d: %w", user.ID, err)
-		}
-		if !allowed {
 			continue
 		}
 
@@ -73,6 +68,33 @@ func (r *WorkspaceUserResolver) List(ctx context.Context, workspaceID int) ([]mo
 		resolved = append(resolved, user)
 	}
 	return resolved, nil
+}
+
+// grantedUsers returns the active users whose workspace grants include
+// item.view. When the Everyone fallback admits every active user there is no
+// per-user grant to evaluate and the directory read is the whole roster;
+// otherwise the roster is joined from the workspace grant tables so unrelated
+// accounts are never loaded or granted a permission snapshot.
+func (r *WorkspaceUserResolver) grantedUsers(ctx context.Context, workspaceID int) ([]models.User, error) {
+	everyone, err := r.permissions.EveryoneGrants(workspaceID, models.PermissionItemView)
+	if err != nil {
+		return nil, fmt.Errorf("workspace user resolver: %w", err)
+	}
+	if everyone {
+		users, err := r.users.ListAll()
+		if err != nil {
+			return nil, fmt.Errorf("workspace user resolver: list users: %w", err)
+		}
+		return users, nil
+	}
+
+	users, err := r.roster.ListGrantedUsers(ctx, workspaceID, repository.WorkspaceRosterFilter{
+		PermissionKey: models.PermissionItemView,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("workspace user resolver: %w", err)
+	}
+	return users, nil
 }
 
 // CanAct reports whether an active user belongs in the workspace picker

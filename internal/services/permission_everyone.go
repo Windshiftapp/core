@@ -175,6 +175,17 @@ func (ps *PermissionService) buildEveryoneTable(generation uint64) (*everyoneTab
 	return table, nil
 }
 
+// EveryoneGrants reports whether the process-wide Everyone fallback grants
+// permission in the workspace. Roster queries use it to skip per-user grant
+// checks when the fallback alone admits every active user.
+func (ps *PermissionService) EveryoneGrants(workspaceID int, permission string) (bool, error) {
+	table, err := ps.ensureEveryoneTable()
+	if err != nil {
+		return false, fmt.Errorf("resolve everyone grants for workspace %d: %w", workspaceID, err)
+	}
+	return table.has(workspaceID, permission), nil
+}
+
 // ensureEveryoneTable returns the shared Everyone table, rebuilding it after an
 // authorization mutation advanced the generation. Concurrent callers share one
 // build.
