@@ -353,9 +353,9 @@
     ), collapsedSections.has('unassigned') ? 0 : unassignedItems.length)
   );
 
-  let backlogTotal = $derived(collectionStore.backlogPagination?.total_items ?? backlogItems.length);
+  let backlogTotal = $derived(collectionStore.backlogTotal ?? backlogItems.length);
   let backlogShownCount = $derived(collectionStore.loading ? null : shownItemCount);
-  let backlogRemaining = $derived(Math.max(0, backlogTotal - backlogItems.length));
+  let backlogRemaining = $derived(collectionStore.backlogRemaining);
   let backlogCountSummary = $derived(formatItemCount(backlogTotal, backlogShownCount, t));
 
   // Centralized gradient styling
@@ -414,12 +414,25 @@
       await workspaceDataStore.initializeGlobal();
     }
     restorePersistedState();
+    await collectionStore.loadBacklog(
+      workspaceId,
+      collectionId,
+      visibleIterations.map((iteration) => iteration.id)
+    );
     loading = false;
+  });
+
+  // Iteration visibility can change without remounting the view (completed
+  // toggle or global iteration picker). Keep the server-side split aligned
+  // with the sections currently rendered.
+  $effect(() => {
+    const iterationIds = visibleIterations.map((iteration) => iteration.id);
+    if (!loading) void collectionStore.setBacklogIterationScope(iterationIds);
   });
 
   // Keep backlog count in sync
   $effect(() => {
-    backlogStore.setCount(workspaceId, backlogTotal);
+    if (!loading) backlogStore.setCount(workspaceId, backlogTotal);
   });
 
   // Scoped SSE invalidations (WI-1624): any frame runs the existing delta fetch,

@@ -1,6 +1,10 @@
 import { collections } from '../api/collections.js';
 import { items as itemsApi } from '../api/items.js';
 import { BACKGROUND_READ, FOREGROUND_READ } from '../api/readScheduler.js';
+import {
+  buildBacklogPartitionQueries,
+  normalizeBacklogIterationIds,
+} from '../features/collections/backlogPartitions.js';
 import { normalizeCompletedLimit } from '../features/collections/boardConfigPayload.js';
 import { collectionSubFilterQL } from '../features/collections/collectionFilters.js';
 import {
@@ -73,8 +77,12 @@ function delay(ms, signal) {
 }
 
 function appendUniqueItems(existing, incoming) {
-  const ids = new Set(existing.map((item) => item.id));
-  return [...existing, ...incoming.filter((item) => !ids.has(item.id))];
+  const ids = new Set();
+  return [...existing, ...incoming].filter((item) => {
+    if (ids.has(item.id)) return false;
+    ids.add(item.id);
+    return true;
+  });
 }
 
 function initialItemsPageSize(view) {
@@ -157,6 +165,22 @@ class CollectionStore {
   backlogPagination = $state(null);
   backlogHasMore = $state(false);
   backlogLoadingMore = $state(false);
+
+  get backlogTotal() {
+    const remainderTotal =
+      this.backlogPagination?.total_items ??
+      (this.#backlogIterationTotal === null ? this.backlogItems.length : 0);
+    return (this.#backlogIterationTotal ?? 0) + remainderTotal;
+  }
+
+  get backlogRemaining() {
+    const remainderTotal = this.backlogPagination?.total_items ?? 0;
+    const loadedCount =
+      this.#backlogIterationTotal === null
+        ? this.backlogItems.length
+        : this.#backlogRemainderLoadedCount;
+    return Math.max(0, remainderTotal - loadedCount);
+  }
 
   // Sub-filter QL (clears on navigation)
   subFilterQL = $state('');
@@ -350,6 +374,9 @@ class CollectionStore {
   #levelCountsScope = null;
   #levelCountsPromise = null;
   #levelCountsLoaded = false;
+  #backlogIterationIds = null;
+  #backlogIterationTotal = null;
+  #backlogRemainderLoadedCount = 0;
 
   reset() {
     this.#generation += 1;
@@ -376,6 +403,9 @@ class CollectionStore {
     this.backlogPagination = null;
     this.backlogHasMore = false;
     this.backlogLoadingMore = false;
+    this.#backlogIterationIds = null;
+    this.#backlogIterationTotal = null;
+    this.#backlogRemainderLoadedCount = 0;
     this.subFilterQL = '';
     this.subFilterRows = [];
     this.showCompleted = false;
@@ -414,9 +444,14 @@ class CollectionStore {
 
   /**
    * Initial load: fetches page 1 of items and backlog, resets all pagination state.
+   * @param {{ backlogIterationIds?: Array<number|string> }} [options]
    */
-  async load(wsId, colId, view = this.#currentView) {
+  async load(wsId, colId, view = this.#currentView, options = {}) {
+    const { backlogIterationIds } = options;
     if (wsId !== this.#wsId || colId !== this.#colId || view !== this.#currentView) this.reset();
+    if (backlogIterationIds !== undefined) {
+      this.#backlogIterationIds = normalizeBacklogIterationIds(backlogIterationIds);
+    }
     this.#clearScheduledReconciliation();
     const sameCollection = wsId === this.#wsId && colId === this.#colId;
     const viewChanged = view !== this.#currentView;
@@ -474,13 +509,15 @@ class CollectionStore {
             )
           : Promise.resolve(null),
         loadsBacklog(view)
-          ? fetchCollectionBacklog(wsId, colId, {
-              page: 1,
-              limit: DEFAULT_PAGE_SIZE,
-              sub_ql: this.effectiveBacklogSubFilterQL || undefined,
-              collection,
-              requestOptions: this.#readOptions(),
-            })
+          ? BACKLOG_VIEWS.has(view) && this.#backlogIterationIds !== null
+            ? this.#fetchPartitionedBacklog(wsId, colId, DEFAULT_PAGE_SIZE, collection, loadId)
+            : fetchCollectionBacklog(wsId, colId, {
+                page: 1,
+                limit: DEFAULT_PAGE_SIZE,
+                sub_ql: this.effectiveBacklogSubFilterQL || undefined,
+                collection,
+                requestOptions: this.#readOptions(),
+              })
           : Promise.resolve(null),
         loadsItems(view)
           ? this.#fetchBoardDeferredItems(wsId, colId, boardPartition, collection)
@@ -564,6 +601,13 @@ class CollectionStore {
       if (BOARD_VIEWS.has(this.#currentView)) this.#recordBoardPlacement(this.backlogItems);
       this.backlogPagination = backlogResult.pagination;
       this.backlogHasMore = calcHasMore(backlogResult.pagination);
+      if (backlogResult.partition) {
+        this.#backlogIterationTotal = backlogResult.partition.iterationTotal;
+        this.#backlogRemainderLoadedCount = backlogResult.partition.remainderLoadedCount;
+      } else {
+        this.#backlogIterationTotal = null;
+        this.#backlogRemainderLoadedCount = backlogResult.items.length;
+      }
       if (!itemsResult) {
         this.collectionName = backlogResult.collectionName;
         this.publicSlug =
@@ -829,10 +873,18 @@ class CollectionStore {
   // The backlog API clamps page_size to 100, so a single request cannot return
   // an accumulated backlog larger than that. Fetch the pages needed to cover
   // the loaded range and merge them.
-  async #fetchCompleteBacklog(wsId, colId, limit, subQL, collection, loadId) {
+  async #fetchBacklogPages(
+    wsId,
+    colId,
+    minimumItems,
+    subQL,
+    collection,
+    loadId,
+    { all = false } = {}
+  ) {
     const first = await fetchCollectionBacklog(wsId, colId, {
       page: 1,
-      limit,
+      limit: minimumItems,
       sub_ql: subQL,
       collection,
       requestOptions: this.#readOptions(),
@@ -840,11 +892,11 @@ class CollectionStore {
     const totalPages = first.pagination?.total_pages ?? 1;
     const pages = [first];
     let loadedCount = first.items.length;
-    for (let page = 2; loadedCount < limit && page <= totalPages; page++) {
+    for (let page = 2; (all || loadedCount < minimumItems) && page <= totalPages; page++) {
       if (loadId !== this.#loadId) return first;
       const result = await fetchCollectionBacklog(wsId, colId, {
         page,
-        limit,
+        limit: minimumItems,
         sub_ql: subQL,
         collection,
         requestOptions: this.#readOptions(BACKGROUND_READ),
@@ -858,6 +910,31 @@ class CollectionStore {
       items: pages.flatMap((result) => result.items),
       pagination: pages.at(-1).pagination,
       watermark: snapshotWatermark(...pages),
+    };
+  }
+
+  async #fetchPartitionedBacklog(wsId, colId, remainderLimit, collection, loadId) {
+    const { iterationQL, remainderQL } = buildBacklogPartitionQueries(
+      this.effectiveBacklogSubFilterQL,
+      this.#backlogIterationIds
+    );
+    const [iterationResult, remainderResult] = await Promise.all([
+      iterationQL
+        ? this.#fetchBacklogPages(wsId, colId, DEFAULT_PAGE_SIZE, iterationQL, collection, loadId, {
+            all: true,
+          })
+        : Promise.resolve(null),
+      this.#fetchBacklogPages(wsId, colId, remainderLimit, remainderQL, collection, loadId),
+    ]);
+    const iterationItems = iterationResult?.items ?? [];
+    return {
+      ...remainderResult,
+      items: appendUniqueItems(iterationItems, remainderResult.items),
+      watermark: snapshotWatermark(iterationResult, remainderResult),
+      partition: {
+        iterationTotal: iterationResult?.pagination?.total_items ?? iterationItems.length,
+        remainderLoadedCount: remainderResult.items.length,
+      },
     };
   }
 
@@ -1158,21 +1235,29 @@ class CollectionStore {
     this.backlogLoadingMore = true;
 
     try {
+      const partitionQueries = buildBacklogPartitionQueries(
+        this.effectiveBacklogSubFilterQL,
+        this.#backlogIterationIds
+      );
       const result = await fetchCollectionBacklog(this.#wsId, this.#colId, {
         page: nextPage,
         collection: this.boardCollection ?? undefined,
         limit: this.backlogPagination?.limit ?? DEFAULT_PAGE_SIZE,
-        sub_ql: this.effectiveBacklogSubFilterQL || undefined,
+        sub_ql:
+          BACKLOG_VIEWS.has(this.#currentView) && this.#backlogIterationIds !== null
+            ? partitionQueries.remainderQL
+            : this.effectiveBacklogSubFilterQL || undefined,
         requestOptions: this.#readOptions(BACKGROUND_READ),
       });
 
       if (loadId !== this.#loadId) return;
-      this.backlogItems = [...this.backlogItems, ...result.items];
+      this.backlogItems = appendUniqueItems(this.backlogItems, result.items);
       if (BOARD_VIEWS.has(this.#currentView)) this.#recordBoardPlacement(result.items);
       this.backlogPagination = result.pagination;
       this.backlogHasMore = result.pagination
         ? result.pagination.page < result.pagination.total_pages
         : false;
+      this.#backlogRemainderLoadedCount += result.items.length;
       this.#changesWatermark = minimumWatermark(this.#changesWatermark, result.watermark ?? 0);
     } catch (error) {
       if (loadId !== this.#loadId || isExpectedBackgroundSyncError(error)) return;
@@ -1245,7 +1330,12 @@ class CollectionStore {
     const accumulatesPages =
       BOARD_VIEWS.has(this.#currentView) || HIERARCHY_VIEWS.has(this.#currentView);
     const itemsPage = accumulatesPages ? 1 : (this.itemsPagination?.page ?? 1);
-    const backlogLimit = Math.max(DEFAULT_PAGE_SIZE, this.backlogItems.length);
+    const backlogLimit = Math.max(
+      DEFAULT_PAGE_SIZE,
+      BACKLOG_VIEWS.has(this.#currentView) && this.#backlogIterationIds !== null
+        ? this.#backlogRemainderLoadedCount
+        : this.backlogItems.length
+    );
 
     try {
       const boardPartition = await this.#resolveBoardPartition(
@@ -1276,14 +1366,22 @@ class CollectionStore {
             )
           : Promise.resolve(null),
         loadsBacklog(this.#currentView)
-          ? this.#fetchCompleteBacklog(
-              this.#wsId,
-              this.#colId,
-              backlogLimit,
-              this.effectiveBacklogSubFilterQL || undefined,
-              collection,
-              loadId
-            )
+          ? BACKLOG_VIEWS.has(this.#currentView) && this.#backlogIterationIds !== null
+            ? this.#fetchPartitionedBacklog(
+                this.#wsId,
+                this.#colId,
+                backlogLimit,
+                collection,
+                loadId
+              )
+            : this.#fetchBacklogPages(
+                this.#wsId,
+                this.#colId,
+                backlogLimit,
+                this.effectiveBacklogSubFilterQL || undefined,
+                collection,
+                loadId
+              )
           : Promise.resolve(null),
         loadsItems(this.#currentView)
           ? this.#fetchBoardDeferredItems(
@@ -1325,6 +1423,36 @@ class CollectionStore {
     if (this.#wsId || this.#colId) {
       this.load(this.#wsId, this.#colId, this.#currentView);
     }
+  }
+
+  /**
+   * Configure the iteration sections rendered by a backlog view. Their items
+   * are fetched independently from the paginated remainder so every visible
+   * section is complete on first paint.
+   */
+  async setBacklogIterationScope(iterationIds) {
+    const normalized = normalizeBacklogIterationIds(iterationIds);
+    if (
+      this.#backlogIterationIds !== null &&
+      normalized.length === this.#backlogIterationIds.length &&
+      normalized.every((id, index) => id === this.#backlogIterationIds[index])
+    ) {
+      return;
+    }
+
+    this.#backlogIterationIds = normalized;
+    if (BACKLOG_VIEWS.has(this.#currentView) && (this.#wsId || this.#colId)) {
+      await this.load(this.#wsId, this.#colId, this.#currentView);
+    }
+  }
+
+  /**
+   * Initial backlog load. The component owns this entry point because it must
+   * restore iteration visibility before the first backlog request is issued.
+   */
+  loadBacklog(wsId, colId, iterationIds) {
+    const view = wsId != null ? 'workspace-backlog' : 'collection-backlog';
+    return this.load(wsId, colId, view, { backlogIterationIds: iterationIds });
   }
 
   /**

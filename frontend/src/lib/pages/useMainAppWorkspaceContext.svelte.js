@@ -11,6 +11,7 @@ import {
 } from './mainAppWorkspaceContext.js';
 
 const collectionViews = new Set(['board', 'backlog', 'list', 'tree', 'map', 'roadmap']);
+const componentLoadedViews = new Set(['workspace-backlog', 'collection-backlog']);
 
 export function useMainAppWorkspaceContext(getRoute, getPersonalWorkspaceId) {
   const identity = $derived(mainAppNavigationIdentity(getRoute(), getPersonalWorkspaceId()));
@@ -46,7 +47,10 @@ export function useMainAppWorkspaceContext(getRoute, getPersonalWorkspaceId) {
       }
       if (token !== request) return;
       const view = route.view;
-      if (collectionViews.has(view?.split('-').at(-1))) {
+      // Backlog waits for the component's iteration preferences so its first
+      // request can use the final server-side partition instead of loading and
+      // discarding an unscoped page first.
+      if (collectionViews.has(view?.split('-').at(-1)) && !componentLoadedViews.has(view)) {
         if (context.kind === 'workspace') {
           void collectionStore.load(context.workspaceId, route.params?.collectionId ?? null, view);
         } else if (context.kind === 'global-collection') {
