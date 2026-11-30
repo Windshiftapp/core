@@ -79,6 +79,13 @@ import NativeSelect from '../../components/NativeSelect.svelte';
     onclose = null
   } = $props();
 
+  // Claim the requested identity before the first render. The shared store may
+  // still hold the item from a previously opened detail; leaving it in place
+  // would mount that item's panels here and start their reads against the
+  // outgoing ID before `loadData` runs.
+  // svelte-ignore state_referenced_locally
+  itemDetailStore.claimRequest(workspaceId, itemId, { workspaceKey, itemNumber });
+
   // Initialize attachment composable
   const attachmentManager = useItemAttachments(
     () => item?.id,

@@ -277,6 +277,71 @@ class ItemDetailStore {
   }
 
   /**
+   * Resolve the key lookup of a request: the workspace key plus the workspace
+   * item number for key routes, or nulls for global-id routes.
+   */
+  #resolveLookup(workspaceId, itemId, options = {}) {
+    const lookupWorkspaceKey =
+      options.workspaceKey || (workspaceId && !isNumericID(workspaceId) ? workspaceId : null);
+    return {
+      lookupWorkspaceKey,
+      lookupItemNumber: options.itemNumber || (lookupWorkspaceKey ? itemId : null),
+    };
+  }
+
+  /**
+   * Claim the identity a detail view is about to request, before its first
+   * render.
+   *
+   * The shared store outlives the views that use it, so a freshly mounted
+   * detail can find the previously opened item still installed. Clearing it
+   * here — synchronously, before any child renders — keeps that item's panels
+   * from mounting and issuing their reads against the outgoing ID. A claim for
+   * the item already on screen is a no-op, so reopening the same item keeps
+   * its stale-while-revalidate path.
+   */
+  claimRequest(workspaceId, itemId, options = {}) {
+    const { lookupWorkspaceKey, lookupItemNumber } = this.#resolveLookup(
+      workspaceId,
+      itemId,
+      options
+    );
+    const requestIdentity = this.#identifyRequest(itemId, lookupWorkspaceKey, lookupItemNumber);
+    if (
+      this.#requestTargetsDisplayedItem(
+        this.item,
+        requestIdentity,
+        itemId,
+        lookupWorkspaceKey,
+        lookupItemNumber
+      )
+    ) {
+      return;
+    }
+
+    this.#requestIdentity = requestIdentity;
+    // Invalidate whatever the outgoing view was still loading so it cannot
+    // install its item between this claim and the destination's load.
+    this.#loadToken += 1;
+    this.#loadController?.abort();
+    this.#loadController = null;
+    this.#refreshToken += 1;
+    this.#refreshController?.abort();
+    this.#refreshController = null;
+    this.#refreshInFlight = false;
+    this.#refreshPending = false;
+    this.item = null;
+    this.itemId = itemId;
+    this.error = null;
+    this.notFound = false;
+    this.loading = true;
+    this.loadingLinks = true;
+    this.loadingStatusTransitions = true;
+    this.loadingWatchStatus = true;
+    this.loadingChildItems = true;
+  }
+
+  /**
    * Load all item data and related data.
    *
    * Stale-while-revalidate applies to the item already on screen: a same-item
@@ -305,9 +370,11 @@ class ItemDetailStore {
 
     let effectiveWorkspaceId = workspaceId;
     let effectiveItemId = itemId;
-    const lookupWorkspaceKey =
-      options.workspaceKey || (workspaceId && !isNumericID(workspaceId) ? workspaceId : null);
-    const lookupItemNumber = options.itemNumber || (lookupWorkspaceKey ? itemId : null);
+    const { lookupWorkspaceKey, lookupItemNumber } = this.#resolveLookup(
+      workspaceId,
+      itemId,
+      options
+    );
 
     const requestIdentity = this.#identifyRequest(
       effectiveItemId,
