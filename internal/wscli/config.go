@@ -24,6 +24,10 @@ type Config struct {
 type ServerConfig struct {
 	URL   string `toml:"url"`
 	Token string `toml:"token"`
+	// AgentName records the agent the token was minted for, so a later
+	// `ws init --refresh` re-mints for the same agent instead of
+	// provisioning a second one. Empty for pasted personal tokens.
+	AgentName string `toml:"agent_name,omitempty"`
 }
 
 type DefaultsConfig struct {
@@ -287,6 +291,67 @@ func saveGlobalConfig(config Config) error {
 
 func saveProjectConfig(config Config, path string) error {
 	return writeConfigAtomically(path, config)
+}
+
+// readConfigFileOrDefault parses a config file, treating a missing file as an
+// empty config. A file that exists but cannot be parsed is an error so callers
+// never overwrite settings they failed to read.
+func readConfigFileOrDefault(path string) (Config, error) {
+	var fileCfg Config
+	if path == "" {
+		return fileCfg, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return fileCfg, nil
+		}
+		return fileCfg, err
+	}
+	if _, err := toml.DecodeFile(path, &fileCfg); err != nil {
+		return fileCfg, fmt.Errorf("failed to parse %s: %w", path, err)
+	}
+	return fileCfg, nil
+}
+
+// applyCredentials replaces only the server credentials of a config, leaving
+// defaults, aliases, and cache sections intact.
+func applyCredentials(target *Config, instanceURL, token, agentName string) {
+	target.Server = ServerConfig{URL: instanceURL, Token: token, AgentName: agentName}
+	if target.StatusAliases == nil {
+		target.StatusAliases = map[string]string{}
+	}
+}
+
+// updateGlobalCredentials writes new server credentials to the global config
+// while preserving every other section it declares.
+func updateGlobalCredentials(instanceURL, token, agentName string) error {
+	current, err := readConfigFileOrDefault(getGlobalConfigPath())
+	if err != nil {
+		return err
+	}
+	applyCredentials(&current, instanceURL, token, agentName)
+	return saveGlobalConfig(current)
+}
+
+// updateProjectCredentials writes new server credentials to a project config
+// while preserving every other section it declares.
+func updateProjectCredentials(path, instanceURL, token, agentName string) error {
+	current, err := readConfigFileOrDefault(path)
+	if err != nil {
+		return err
+	}
+	applyCredentials(&current, instanceURL, token, agentName)
+	return writeConfigAtomically(path, current)
+}
+
+// storedAgentName returns the agent username recorded in a config file, or ""
+// when the file does not name one.
+func storedAgentName(path string) string {
+	fileCfg, err := readConfigFileOrDefault(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(fileCfg.Server.AgentName)
 }
 
 func writeConfigAtomically(path string, config Config) error {

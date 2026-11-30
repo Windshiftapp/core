@@ -333,8 +333,9 @@ var (
 
 // stdinIsTTY reports whether stdin is connected to a terminal. Returns false
 // when stdin is a pipe, file, or otherwise non-character-device — which is
-// the heuristic for "this is automation, do not prompt".
-func stdinIsTTY() bool {
+// the heuristic for "this is automation, do not prompt". Assigned as a
+// variable so tests can simulate an interactive terminal.
+var stdinIsTTY = func() bool {
 	fi, err := os.Stdin.Stat()
 	if err != nil {
 		return false

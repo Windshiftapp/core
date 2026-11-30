@@ -2,9 +2,12 @@ package wscli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -174,19 +177,76 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	resetFlagState()
 	debugHTTP = os.Getenv("WS_DEBUG_HTTP") == "1"
 
-	rootCmd.SetArgs(args)
+	rootCmd.SetArgs(normalizeHelpArgs(args))
 	rootCmd.SetOut(stdout)
 	rootCmd.SetErr(stderr)
 	rootCmd.SetIn(stdin)
 
 	// cobra already prints the error as "Error: <msg>" on stderr (plus a
-	// "Run 'ws --help' for usage." hint for unknown commands), so Run only
-	// maps the failure to the exit code. Printing it here as well would show
+	// "Run 'ws --help' for usage." hint for unknown commands), so Run only maps
+	// the failure to the exit code. Printing it here as well would show
 	// every error twice.
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
+		printCredentialHint(err)
 		return 1
 	}
 	return 0
+}
+
+// normalizeHelpArgs turns `<command> help` into `help <command>`. cobra treats
+// a trailing "help" as the help command only when the command has children (or
+// is not runnable); a runnable leaf such as `ws init` would otherwise receive
+// "help" as a positional argument and run for real.
+func normalizeHelpArgs(args []string) []string {
+	if len(args) == 2 && args[1] == "help" {
+		return []string{"help", args[0]}
+	}
+	return args
+}
+
+// printCredentialHint points at the fix for the two rejections a user cannot
+// resolve from the command they ran. Retrying an expired or under-scoped token
+// never works, so name the command that re-mints it.
+func printCredentialHint(err error) {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return
+	}
+
+	// Error codes are compared case-insensitively: older servers emit
+	// UPPER_SNAKE codes and newer ones lower_snake ones.
+	missing := requiredScopes(apiErr.Details)
+	switch {
+	case strings.EqualFold(apiErr.Code, "token_expired"):
+		_, _ = fmt.Fprintln(stderr, "hint: this API token has expired. Run `ws init --refresh` to mint a new one.")
+	case apiErr.Status == http.StatusForbidden && (strings.EqualFold(apiErr.Code, "insufficient_permission") || missing != ""):
+		if missing != "" {
+			_, _ = fmt.Fprintf(stderr, "hint: this API token is missing the %s scope(s). Run `ws init --refresh` to re-mint it with the current defaults.\n", missing)
+			return
+		}
+		_, _ = fmt.Fprintln(stderr, "hint: this API token lacks a scope the server requires. Run `ws init --refresh` to re-mint it with the current defaults.")
+	}
+}
+
+// requiredScopes flattens the details.required list from a permission error.
+func requiredScopes(details any) string {
+	fields, ok := details.(map[string]any)
+	if !ok {
+		return ""
+	}
+
+	var values []string
+	switch required := fields["required"].(type) {
+	case []string:
+		values = required
+	case []any:
+		for _, item := range required {
+			if scope, ok := item.(string); ok {
+				values = append(values, scope)
+			}
+		}
+	}
+	return strings.Join(values, ", ")
 }
 
 // Execute is kept as a convenience for the binary wrapper. Equivalent to

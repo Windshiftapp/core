@@ -81,8 +81,10 @@ func fetchCLICapabilities(instanceURL string) (*cliCapabilities, error) {
 // runCLIAuthFlow orchestrates the browser-based consent flow. It binds a
 // loopback listener, opens the consent page, waits for the browser to POST
 // back with a one-time code, then exchanges the code for a token. The
-// caller owns the returned token and must persist it.
-func runCLIAuthFlow(instanceURL, agentName, hostname string, scopes []string) (*cliAuthResult, error) {
+// caller owns the returned token and must persist it. replaceExisting asks
+// the server to revoke the agent's previous token for this machine as part of
+// the approval.
+func runCLIAuthFlow(instanceURL, agentName, hostname string, scopes []string, replaceExisting bool) (*cliAuthResult, error) {
 	if hostname == "" {
 		hostname = hostnameForAgent()
 	}
@@ -139,7 +141,7 @@ func runCLIAuthFlow(instanceURL, agentName, hostname string, scopes []string) (*
 		_ = srv.Shutdown(ctx)
 	}()
 
-	authorizeURL, err := buildAuthorizeURL(instanceURL, state, callbackURL, agentName, hostname, scopes)
+	authorizeURL, err := buildAuthorizeURL(instanceURL, state, callbackURL, agentName, hostname, scopes, replaceExisting)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +207,7 @@ func exchangeCode(instanceURL, code, state string) (*cliAuthResult, error) {
 // buildAuthorizeURL composes the consent-page URL. It strips a trailing /api
 // from the configured server URL the same way buildItemURL does, so the
 // browser lands on the web UI even when the API base is namespaced.
-func buildAuthorizeURL(instanceURL, state, callback, agentName, hostname string, scopes []string) (string, error) {
+func buildAuthorizeURL(instanceURL, state, callback, agentName, hostname string, scopes []string, replaceExisting bool) (string, error) {
 	u, err := url.Parse(strings.TrimSuffix(instanceURL, "/"))
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", fmt.Errorf("invalid instance URL: %s", instanceURL)
@@ -219,6 +221,9 @@ func buildAuthorizeURL(instanceURL, state, callback, agentName, hostname string,
 	q.Set("hostname", hostname)
 	q.Set("agent_name", agentName)
 	q.Set("scope", strings.Join(scopes, ","))
+	if replaceExisting {
+		q.Set("refresh", "1")
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

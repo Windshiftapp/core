@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// openBrowser opens the specified URL in the default browser
-func openBrowser(rawURL string) error {
+// openBrowser opens the specified URL in the default browser. Assigned as a
+// variable so tests can drive the consent flow without launching a browser.
+var openBrowser = func(rawURL string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

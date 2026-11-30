@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -81,6 +82,9 @@ type ApproveRequest struct {
 	FirstName   string   `json:"first_name,omitempty"`
 	LastName    string   `json:"last_name,omitempty"`
 	Scopes      []string `json:"scopes"`
+	// ReplaceExisting is set by `ws init --refresh`: the approval revokes the
+	// agent's earlier token for this machine instead of leaving it live.
+	ReplaceExisting bool `json:"replace_existing,omitempty"`
 }
 
 // sanitizeApproveRequest applies field policies to consent metadata. Callback
@@ -248,22 +252,66 @@ func (h *CLIAuthHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A refresh rotates this machine's credential: retire the tokens the
+	// approval just superseded before telling the CLI the flow succeeded.
+	replacedTokens := 0
+	if req.ReplaceExisting {
+		replacedTokens = h.revokeReplacedCLITokens(r, currentUser, agent.ID, tokenName, tokenResp.APIToken.ID)
+	}
+
 	h.auditor.LogWithDetails(r, currentUser, logger.ActionAPITokenCreate, logger.ResourceAPIToken, &tokenResp.APIToken.ID, tokenResp.APIToken.Name, map[string]any{
-		"origin":         "cli_onboarding",
-		"target_user_id": agent.ID,
-		"hostname":       req.Hostname,
-		"token_prefix":   tokenResp.APIToken.TokenPrefix,
+		"origin":          "cli_onboarding",
+		"target_user_id":  agent.ID,
+		"hostname":        req.Hostname,
+		"token_prefix":    tokenResp.APIToken.TokenPrefix,
+		"replaced_tokens": replacedTokens,
 	})
 
 	respondJSONOK(w, map[string]any{
-		"code":         code,
-		"state":        req.State,
-		"callback_url": req.CallbackURL,
+		"code":            code,
+		"state":           req.State,
+		"callback_url":    req.CallbackURL,
+		"replaced_tokens": replacedTokens,
 		"agent": map[string]any{
 			"id":       agent.ID,
 			"username": agent.Username,
 		},
 	})
+}
+
+// revokeReplacedCLITokens retires the agent's previous CLI tokens for this
+// machine. Tokens are named deterministically per hostname, so matching by
+// name rotates exactly the credential `ws init --refresh` replaces and leaves
+// tokens for other machines, other agents, and pasted personal tokens alone.
+// Each revocation is audited like a profile revoke. Best-effort: the new token
+// already works and revocation failures are only a hygiene problem the owner
+// can fix from their profile.
+func (h *CLIAuthHandler) revokeReplacedCLITokens(r *http.Request, user *models.User, agentID int, tokenName string, keepTokenID int) int {
+	tokens, err := h.tokenManager.GetUserTokens(agentID)
+	if err != nil {
+		slog.Warn("failed to list CLI tokens for replacement",
+			slog.String("component", "cli_auth"), slog.Int("agent_id", agentID), slog.Any("error", err))
+		return 0
+	}
+
+	revoked := 0
+	for _, token := range tokens {
+		if token.ID == keepTokenID || token.Name != tokenName {
+			continue
+		}
+		if err := h.tokenManager.AdminRevokeToken(token.ID); err != nil {
+			slog.Warn("failed to revoke replaced CLI token",
+				slog.String("component", "cli_auth"), slog.Int("token_id", token.ID), slog.Any("error", err))
+			continue
+		}
+		h.auditor.LogWithDetails(r, user, logger.ActionAPITokenRevoke, logger.ResourceAPIToken, &token.ID, token.Name, map[string]any{
+			"origin":               "cli_refresh",
+			"agent_id":             agentID,
+			"replaced_by_token_id": keepTokenID,
+		})
+		revoked++
+	}
+	return revoked
 }
 
 // Deny is called when the user declines on the consent page. Purely for

@@ -86,6 +86,9 @@
 				first_name: 'ws-cli',
 				last_name: params.hostname || 'agent',
 				scopes,
+				// A `ws init --refresh` authorize URL asks the server to rotate
+				// this machine's token instead of adding another live one.
+				replace_existing: params.refresh === '1',
 			});
 			const redirect = buildCallback({
 				code: resp.code,
