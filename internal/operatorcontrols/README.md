@@ -146,5 +146,9 @@ Per-run broker quotas and conversation admission remain separate controls.
 Enabled condition and action scripts share the instance-wide `concurrent_scripts`
 admission pool. `script_timeout_ms` caps both runtimes and action-script REST
 deadlines; node settings can only narrow the ceiling. Permits are released on
-success, error and cancellation. These ceilings are not heap/process isolation.
-Keep untrusted scripts disabled until a separately bounded worker design is available.
+success, error and cancellation. These ceilings are not heap/process isolation,
+and there is no separate author gate: `action.manage` is workspace-scoped and
+ordinary users hold it in their personal workspace. A script that allocates
+without bound can therefore exhaust the instance heap; this is an accepted
+availability risk (WI-2360, dropped), not a mitigated one. Leave the
+`server_scripts` capability disabled on any instance with untrusted users.

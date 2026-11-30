@@ -49,11 +49,14 @@ type ActionScriptWriteMarker interface {
 // through a short-lived bearer token minted for that executor and revoked in
 // cleanup.
 //
-// Trusted authors only: Sobek runs in-process and has no hard per-script heap
-// limit, so time and output budgets do not make a hostile allocation safe.
-// Restricting authorship to action managers and requiring action.set_actor for
-// executable edits of privileged actions is the current mitigation; process
-// isolation would be a prerequisite before accepting untrusted authors.
+// Sobek runs in-process and has no hard per-script heap limit, so the time and
+// output budgets do not make a hostile allocation safe. There is also no
+// effective author gate: action.manage is workspace-scoped and every
+// authenticated user holds it in their personal workspace. This is a known,
+// accepted availability risk (WI-2360, dropped) rather than a mitigated one;
+// process isolation would be a prerequisite before running untrusted scripts.
+// Operators can remove the capability altogether with the server_scripts
+// operator control.
 //
 // Side effects are not transactional. A script that mutates state and then
 // fails has already committed those writes, matching every other action node.
