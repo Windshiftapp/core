@@ -3,7 +3,7 @@
   import BacklogItemRow from './BacklogItemRow.svelte';
   import { projectBacklogRows } from './backlogVirtualRows';
   import { claimVirtualDrop, virtualDropAllowed } from '../../virtualization/virtualDragSession';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { items } from '../../api/items.js';
   import { iterations } from '../../api/planning.js';
   import { t } from '../../stores/i18n.svelte.js';
@@ -353,9 +353,9 @@
     ), collapsedSections.has('unassigned') ? 0 : unassignedItems.length)
   );
 
-  let backlogTotal = $derived(collectionStore.backlogPagination?.total_items ?? backlogItems.length);
+  let backlogTotal = $derived(collectionStore.backlogTotal ?? backlogItems.length);
   let backlogShownCount = $derived(collectionStore.loading ? null : shownItemCount);
-  let backlogRemaining = $derived(Math.max(0, backlogTotal - backlogItems.length));
+  let backlogRemaining = $derived(collectionStore.backlogRemaining);
   let backlogCountSummary = $derived(formatItemCount(backlogTotal, backlogShownCount, t));
 
   // Centralized gradient styling
@@ -387,10 +387,16 @@
 
   $effect(() => onWorkItemRefresh(handleRefreshWorkItems));
 
+  const initialization = new AbortController();
+  onDestroy(() => initialization.abort());
+
   onMount(async () => {
+    const { signal } = initialization;
     if (workspaceId) {
       await loadWorkspaceGradient(workspaceId);
+      if (signal.aborted) return;
       await workspaceDataStore.initialize(workspaceId);
+      if (signal.aborted) return;
 
       // Load iterations for this workspace
       try {
@@ -401,25 +407,41 @@
             (iteration) => !isPersonal || !iteration.is_global
           );
         } else {
-          const iters = await iterations.getAll({
-            workspace_id: workspaceId,
-            include_global: !isPersonal,
-          });
+          const iters = await iterations.getAll(
+            { workspace_id: workspaceId, include_global: !isPersonal },
+            { signal }
+          );
+          if (signal.aborted) return;
           allIterations = iters || [];
         }
       } catch (error) {
+        if (signal.aborted) return;
         console.error('Failed to load iterations:', error);
       }
     } else {
       await workspaceDataStore.initializeGlobal();
+      if (signal.aborted) return;
     }
     restorePersistedState();
-    loading = false;
+    await collectionStore.loadBacklog(
+      workspaceId,
+      collectionId,
+      visibleIterations.map((iteration) => iteration.id)
+    );
+    if (!signal.aborted) loading = false;
+  });
+
+  // Iteration visibility can change without remounting the view (completed
+  // toggle or global iteration picker). Keep the server-side split aligned
+  // with the sections currently rendered.
+  $effect(() => {
+    const iterationIds = visibleIterations.map((iteration) => iteration.id);
+    if (!loading) void collectionStore.setBacklogIterationScope(iterationIds);
   });
 
   // Keep backlog count in sync
   $effect(() => {
-    backlogStore.setCount(workspaceId, backlogTotal);
+    if (!loading) backlogStore.setCount(workspaceId, backlogTotal);
   });
 
   // Scoped SSE invalidations (WI-1624): any frame runs the existing delta fetch,
@@ -877,6 +899,7 @@
               <Button
                 variant="context"
                 dataTestid="backlog-load-more"
+                disabled={collectionStore.loading}
                 loading={collectionStore.backlogLoadingMore}
                 onclick={() => collectionStore.loadMoreBacklog()}
               >
