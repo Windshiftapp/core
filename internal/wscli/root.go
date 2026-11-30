@@ -175,6 +175,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	// Reset flag-backing globals so a previous run's --status etc. doesn't
 	// bleed into this one. cobra will re-populate from args during Execute.
 	resetFlagState()
+	prepareCommandTree()
 	debugHTTP = os.Getenv("WS_DEBUG_HTTP") == "1"
 
 	rootCmd.SetArgs(normalizeHelpArgs(args))
@@ -193,13 +194,62 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	return 0
 }
 
-// normalizeHelpArgs turns `<command> help` into `help <command>`. cobra treats
-// a trailing "help" as the help command only when the command has children (or
-// is not runnable); a runnable leaf such as `ws init` would otherwise receive
-// "help" as a positional argument and run for real.
+// prepareCommandTree installs the behavior shared by command groups and list
+// verbs. It is idempotent so repeated in-process runs keep the same tree.
+func prepareCommandTree() {
+	installGroupHelp(rootCmd)
+	installListAliases(rootCmd)
+}
+
+// installGroupHelp makes a pure parent command handle its own arguments. A
+// non-runnable cobra parent prints help and exits 0 for any argument, so
+// `ws task frobnicate` used to look like success. Bare groups still print help
+// and exit 0; unknown children now fail.
+func installGroupHelp(cmd *cobra.Command) {
+	for _, child := range cmd.Commands() {
+		installGroupHelp(child)
+	}
+	if cmd.HasSubCommands() && !cmd.Runnable() {
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return cmd.Help()
+		}
+	}
+}
+
+// installListAliases accepts both spellings for every list verb. The primary
+// spelling stays first in help and completion; the alias only resolves input.
+func installListAliases(cmd *cobra.Command) {
+	for _, child := range cmd.Commands() {
+		switch child.Name() {
+		case "ls":
+			child.Aliases = appendMissing(child.Aliases, "list")
+		case "list":
+			child.Aliases = appendMissing(child.Aliases, "ls")
+		}
+		installListAliases(child)
+	}
+}
+
+func appendMissing(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+// normalizeHelpArgs turns a trailing `<command-path> help` into
+// `help <command-path>`. cobra treats a trailing "help" as the help command
+// only when the target has no runnable implementation; a runnable leaf or a
+// group with argument handling would otherwise receive "help" as a positional
+// argument and run for real.
 func normalizeHelpArgs(args []string) []string {
-	if len(args) == 2 && args[1] == "help" {
-		return []string{"help", args[0]}
+	if len(args) >= 2 && args[len(args)-1] == "help" {
+		return append([]string{"help"}, args[:len(args)-1]...)
 	}
 	return args
 }

@@ -42,8 +42,9 @@ ws task edit <KEY-123> [-t "Title"] [-d "Details"] [--assignee <user-id>]
 ws task move <KEY-123> <status>           # Change status
 ws task parent <KEY-123>
 ws task children <KEY-123>
-ws comment list <KEY-123>
-ws comment add <KEY-123> -m "Markdown body"  # or --file body.md / --file - (stdin)
+ws task comment list <KEY-123>           # ws comment list also works
+ws task comment add <KEY-123> -m "Markdown body"  # or --file body.md / --file - (stdin)
+ws task diagram list <KEY-123>            # Excalidraw / mermaid diagrams
 ws link ls <KEY-123>                      # Linked items, pages, and tests
 ws milestone comment add <milestone-id> -m "Markdown body"
 ws milestone page add <milestone-id> <page-id>  # Link a page to a milestone
