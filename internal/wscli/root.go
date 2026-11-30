@@ -2,9 +2,12 @@ package wscli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -172,21 +175,128 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	// Reset flag-backing globals so a previous run's --status etc. doesn't
 	// bleed into this one. cobra will re-populate from args during Execute.
 	resetFlagState()
+	prepareCommandTree()
 	debugHTTP = os.Getenv("WS_DEBUG_HTTP") == "1"
 
-	rootCmd.SetArgs(args)
+	rootCmd.SetArgs(normalizeHelpArgs(args))
 	rootCmd.SetOut(stdout)
 	rootCmd.SetErr(stderr)
 	rootCmd.SetIn(stdin)
 
 	// cobra already prints the error as "Error: <msg>" on stderr (plus a
-	// "Run 'ws --help' for usage." hint for unknown commands), so Run only
-	// maps the failure to the exit code. Printing it here as well would show
+	// "Run 'ws --help' for usage." hint for unknown commands), so Run only maps
+	// the failure to the exit code. Printing it here as well would show
 	// every error twice.
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
+		printCredentialHint(err)
 		return 1
 	}
 	return 0
+}
+
+// prepareCommandTree installs the behavior shared by command groups and list
+// verbs. It is idempotent so repeated in-process runs keep the same tree.
+func prepareCommandTree() {
+	installGroupHelp(rootCmd)
+	installListAliases(rootCmd)
+}
+
+// installGroupHelp makes a pure parent command handle its own arguments. A
+// non-runnable cobra parent prints help and exits 0 for any argument, so
+// `ws task frobnicate` used to look like success. Bare groups still print help
+// and exit 0; unknown children now fail.
+func installGroupHelp(cmd *cobra.Command) {
+	for _, child := range cmd.Commands() {
+		installGroupHelp(child)
+	}
+	if cmd.HasSubCommands() && !cmd.Runnable() {
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return cmd.Help()
+		}
+	}
+}
+
+// installListAliases accepts both spellings for every list verb. The primary
+// spelling stays first in help and completion; the alias only resolves input.
+func installListAliases(cmd *cobra.Command) {
+	for _, child := range cmd.Commands() {
+		switch child.Name() {
+		case "ls":
+			child.Aliases = appendMissing(child.Aliases, "list")
+		case "list":
+			child.Aliases = appendMissing(child.Aliases, "ls")
+		}
+		installListAliases(child)
+	}
+}
+
+func appendMissing(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+// normalizeHelpArgs turns a trailing `<command-path> help` into
+// `help <command-path>`. cobra treats a trailing "help" as the help command
+// only when the target has no runnable implementation; a runnable leaf or a
+// group with argument handling would otherwise receive "help" as a positional
+// argument and run for real.
+func normalizeHelpArgs(args []string) []string {
+	if len(args) >= 2 && args[len(args)-1] == "help" {
+		return append([]string{"help"}, args[:len(args)-1]...)
+	}
+	return args
+}
+
+// printCredentialHint points at the fix for the two rejections a user cannot
+// resolve from the command they ran. Retrying an expired or under-scoped token
+// never works, so name the command that re-mints it.
+func printCredentialHint(err error) {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return
+	}
+
+	// Error codes are compared case-insensitively: older servers emit
+	// UPPER_SNAKE codes and newer ones lower_snake ones.
+	missing := requiredScopes(apiErr.Details)
+	switch {
+	case strings.EqualFold(apiErr.Code, "token_expired"):
+		_, _ = fmt.Fprintln(stderr, "hint: this API token has expired. Run `ws init --refresh` to mint a new one.")
+	case apiErr.Status == http.StatusForbidden && (strings.EqualFold(apiErr.Code, "insufficient_permission") || missing != ""):
+		if missing != "" {
+			_, _ = fmt.Fprintf(stderr, "hint: this API token is missing the %s scope(s). Run `ws init --refresh` to re-mint it with the current defaults.\n", missing)
+			return
+		}
+		_, _ = fmt.Fprintln(stderr, "hint: this API token lacks a scope the server requires. Run `ws init --refresh` to re-mint it with the current defaults.")
+	}
+}
+
+// requiredScopes flattens the details.required list from a permission error.
+func requiredScopes(details any) string {
+	fields, ok := details.(map[string]any)
+	if !ok {
+		return ""
+	}
+
+	var values []string
+	switch required := fields["required"].(type) {
+	case []string:
+		values = required
+	case []any:
+		for _, item := range required {
+			if scope, ok := item.(string); ok {
+				values = append(values, scope)
+			}
+		}
+	}
+	return strings.Join(values, ", ")
 }
 
 // Execute is kept as a convenience for the binary wrapper. Equivalent to

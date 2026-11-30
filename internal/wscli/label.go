@@ -100,7 +100,7 @@ Examples:
 		}
 
 		// The workspace path supplies authorization context for catalog access.
-		item, err := client.GetItem(itemID, "")
+		item, err := client.GetItem(itemID)
 		if err != nil {
 			return fmt.Errorf("failed to get item: %w", err)
 		}

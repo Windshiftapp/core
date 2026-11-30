@@ -3,7 +3,6 @@ package wscli
 import (
 	"fmt"
 	"strconv"
-	"strings"
 )
 
 var (
@@ -77,7 +76,8 @@ func listTaskPage(client *Client, filters map[string]string, page, limit int, al
 }
 
 // A name must identify exactly one milestone in the selected workspace.
-// Never turn a misspelled filter into an unfiltered or fuzzy-matched list.
+// Never turn a misspelled filter into an unfiltered or fuzzy-matched list, so
+// list filters use the exact resolver the write paths build on.
 func resolveTaskMilestone(client *Client, value string, workspaceID *int) (int, error) {
 	if id, err := strconv.Atoi(value); err == nil {
 		return id, nil
@@ -85,33 +85,5 @@ func resolveTaskMilestone(client *Client, value string, workspaceID *int) (int, 
 	if workspaceID == nil {
 		return 0, fmt.Errorf("milestone names require a workspace: use -w, or supply a numeric milestone ID")
 	}
-	match := 0
-	for page := 1; ; page++ {
-		response, err := client.ListMilestonesInWorkspace(*workspaceID, map[string]string{"page": strconv.Itoa(page), "page_size": "100"})
-		if err != nil {
-			return 0, fmt.Errorf("resolve milestone: %w", err)
-		}
-		if response.Pagination.Page != page || response.Pagination.TotalPages < 0 ||
-			(response.Pagination.TotalPages == 0 && (len(response.Data) > 0 || response.Pagination.TotalItems > 0)) {
-			return 0, fmt.Errorf("invalid milestone pagination returned for page %d", page)
-		}
-		for _, milestone := range response.Data {
-			if strings.EqualFold(milestone.Name, value) {
-				if match != 0 && match != milestone.ID {
-					return 0, fmt.Errorf("milestone name %q is ambiguous; use its numeric ID", value)
-				}
-				match = milestone.ID
-			}
-		}
-		if page >= response.Pagination.TotalPages {
-			break
-		}
-		if len(response.Data) == 0 {
-			return 0, fmt.Errorf("milestone pagination made no progress on page %d", page)
-		}
-	}
-	if match == 0 {
-		return 0, fmt.Errorf("milestone not found: %s", value)
-	}
-	return match, nil
+	return client.ResolveMilestoneExactID(value, workspaceID)
 }

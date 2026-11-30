@@ -17,13 +17,10 @@
 	import Spinner from '../components/Spinner.svelte';
 	import { scopeCatalogStore } from '../stores/scopeCatalog.svelte.js';
 
-	// Scope descriptions come from the server catalog (auth.ScopeCatalog) so the
-	// consent screen can explain every scope a client might request. The previous
-	// hand-written map covered 8 of them and silently fell back to showing the
-	// raw scope string for the rest.
-	let scopeDescriptions = $derived(
-		Object.fromEntries(scopeCatalogStore.catalog.map((s) => [s.scope, s.description]))
-	);
+	// Scope metadata comes from the server catalog (auth.ScopeCatalog) so the
+	// consent screen can group requested scopes by resource and explain every
+	// one a client might request. Unknown scopes still fall back to raw names.
+	let scopeMeta = $derived(Object.fromEntries(scopeCatalogStore.catalog.map((s) => [s.scope, s])));
 
 	let params = $derived($currentRoute.query || {});
 	let callbackURL = $derived(params.callback || '');
@@ -86,6 +83,9 @@
 				first_name: 'ws-cli',
 				last_name: params.hostname || 'agent',
 				scopes,
+				// A `ws init --refresh` authorize URL asks the server to rotate
+				// this machine's token instead of adding another live one.
+				replace_existing: params.refresh === '1',
 			});
 			const redirect = buildCallback({
 				code: resp.code,
@@ -203,7 +203,7 @@
 		icon={Terminal}
 		title="Authorize Windshift CLI"
 		{scopes}
-		{scopeDescriptions}
+		{scopeMeta}
 		{error}
 		onAllow={approve}
 		onDeny={deny}

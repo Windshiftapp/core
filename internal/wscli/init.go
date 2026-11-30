@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/template"
 	"time"
@@ -24,6 +25,7 @@ var windshiftMDTemplate = template.Must(template.New("windshift.md").Parse(winds
 var (
 	initGlobal    bool
 	initManual    bool
+	initRefresh   bool
 	initNewAgent  bool
 	initAgentName string
 )
@@ -42,6 +44,13 @@ Two tiers:
       global token by default; pass --new-agent to provision a dedicated
       agent + token for this directory.
 
+Token refresh:
+  --refresh re-mints the token this directory already uses (the project
+  token when ws.toml has one, otherwise the global token) against the same
+  agent, writes the new token back to the config file that owns it, and
+  revokes the token it replaced. Use it when a token expired, was revoked,
+  or predates the scopes the current CLI and server expect.
+
 Manual fallback:
   * --manual skips the browser and prompts for a personal API token.
   * The CLI falls back to manual automatically when the instance has
@@ -50,16 +59,27 @@ Manual fallback:
 Examples:
   ws init                                 # Auto-detect tier; do the right thing.
   ws init --global                        # Force global-tier auth setup.
+  ws init --refresh                       # Re-mint the token in use.
+  ws init --global --refresh              # Re-mint the global token.
   ws init --manual                        # Prompt for a pasted token.
   ws init -w PROJ                         # Project-tier workspace setup.
   ws init --new-agent                     # Dedicated agent for this project.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		hasProjectFile := projectConfigFileExists()
+		if initRefresh && initNewAgent {
+			return fmt.Errorf("--refresh and --new-agent are mutually exclusive: --refresh re-mints the token this directory already uses, --new-agent provisions a new one")
+		}
+
 		hasGlobalToken := globalTokenConfigured()
 
 		// Explicit --global wins. Otherwise: if there's no project file AND
 		// no global token yet, this is the very first run — do global setup.
-		wantGlobal := initGlobal || (!hasProjectFile && !hasGlobalToken)
+		// A refresh with no project file is a refresh of the global token.
+		// The project file is the one config resolution actually loaded, so a
+		// run from a subdirectory refreshes the same credential normal
+		// commands use instead of falling back to the global token.
+		hasProjectFile := discoveredProjectConfig != "" || projectConfigFileExists()
+		wantGlobal := initGlobal || (!hasProjectFile && !hasGlobalToken) || (initRefresh && !hasProjectFile)
 		if wantGlobal {
 			return runGlobalInit()
 		}
@@ -71,15 +91,15 @@ func runGlobalInit() error {
 	reader := bufio.NewReader(stdin)
 	emitConfigWarnings()
 
+	agentName := initAgentName
+	if agentName == "" {
+		agentName = globalAgentName()
+	}
+
 	// Short-circuit when there's already a working global token and the
 	// user didn't ask for a refresh.
-	if !initManual && !initNewAgent && globalTokenConfigured() {
-		agentName := loadGlobalAgentName()
-		if agentName != "" {
-			_, _ = fmt.Fprintf(stdout, "Already connected as %s. Use --manual to reconfigure.\n", agentName)
-		} else {
-			_, _ = fmt.Fprintln(stdout, "CLI is already configured globally. Use --manual to reconfigure.")
-		}
+	if !initRefresh && !initManual && !initNewAgent && globalTokenConfigured() {
+		_, _ = fmt.Fprintf(stdout, "Already connected as %s. Use --refresh to re-mint the token or --manual to reconfigure.\n", agentName)
 		return nil
 	}
 
@@ -99,28 +119,22 @@ func runGlobalInit() error {
 		}
 	}
 
-	agentName := initAgentName
-	if agentName == "" {
-		agentName = defaultGlobalAgentName()
-	}
-
-	token, agentUsername, err := acquireToken(instanceURL, agentName, reader)
+	token, agentUsername, err := acquireToken(instanceURL, agentName, initRefresh, reader)
 	if err != nil {
 		return err
 	}
 
-	newCfg := Config{
-		Server:        ServerConfig{URL: instanceURL, Token: token},
-		Defaults:      DefaultsConfig{},
-		StatusAliases: map[string]string{},
-	}
-	if err := saveGlobalConfig(newCfg); err != nil {
+	if err := updateGlobalCredentials(instanceURL, token, agentUsername); err != nil {
 		return fmt.Errorf("failed to save global config: %w", err)
 	}
 	_, _ = fmt.Fprintf(stdout, "Saved global config at %s\n", getGlobalConfigPath())
+	if initRefresh {
+		_, _ = fmt.Fprintln(stdout, "Refreshed the global CLI token.")
+	}
 
 	cfg.Server.URL = instanceURL
 	cfg.Server.Token = token
+	cfg.Server.AgentName = agentUsername
 
 	// Sanity check — call /me so we fail loudly if the token doesn't work.
 	client, clientErr := NewClient()
@@ -154,7 +168,7 @@ func runProjectInit() error {
 		if agentName == "" {
 			agentName = defaultGlobalAgentName() + "-" + projectSlug()
 		}
-		token, agentUsername, err := acquireToken(cfg.Server.URL, agentName, reader)
+		token, agentUsername, err := acquireToken(cfg.Server.URL, agentName, false, reader)
 		if err != nil {
 			return err
 		}
@@ -165,6 +179,19 @@ func runProjectInit() error {
 
 	if cfg.Server.Token == "" {
 		return fmt.Errorf("no API token configured; run `ws init --global` first, or pass --new-agent to provision one for this project")
+	}
+
+	// Refresh replaces the token in the config file that owns it, then falls
+	// through to the normal project setup so WINDSHIFT.md is regenerated with
+	// the new credential. When the project owns the token, the ws.toml rewrite
+	// below has to carry the rotated credential forward.
+	if initRefresh {
+		refreshedToken, refreshedAgent, err := refreshEffectiveToken(reader)
+		if err != nil {
+			return err
+		}
+		projectTokenOverride = refreshedToken
+		projectAgentName = refreshedAgent
 	}
 
 	client, err := NewClient()
@@ -185,7 +212,7 @@ func runProjectInit() error {
 	statuses := wsCtx.Statuses
 	statusAliases := generateDefaultAliases(statuses)
 
-	if err := writeWindshiftMD(client, wsCtx, statusAliases, "WINDSHIFT.md"); err != nil {
+	if err := writeWindshiftMD(client, wsCtx, statusAliases, filepath.Join(filepath.Dir(projectConfigTarget()), "WINDSHIFT.md")); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(stdout, "Created WINDSHIFT.md")
@@ -195,15 +222,16 @@ func runProjectInit() error {
 	// project file portable across machines that share a repo.
 	projectConfig := Config{
 		Server: ServerConfig{
-			URL:   cfg.Server.URL,
-			Token: projectTokenOverride,
+			URL:       cfg.Server.URL,
+			Token:     projectTokenOverride,
+			AgentName: projectAgentName,
 		},
 		Defaults: DefaultsConfig{
 			WorkspaceKey: workspace.Key,
 		},
 		StatusAliases: statusAliases,
 	}
-	if err := saveProjectConfig(projectConfig, "./ws.toml"); err != nil {
+	if err := saveProjectConfig(projectConfig, projectConfigTarget()); err != nil {
 		return fmt.Errorf("failed to save ws.toml: %w", err)
 	}
 	_, _ = fmt.Fprintln(stdout, "Updated ws.toml")
@@ -219,8 +247,10 @@ func runProjectInit() error {
 
 // acquireToken runs the browser flow or the manual prompt. Returns the
 // minted (or pasted) token and, on the automatic path, the agent username
-// so the caller can surface it to the user.
-func acquireToken(instanceURL, agentName string, reader *bufio.Reader) (token, agentUsername string, err error) {
+// so the caller can surface it to the user. replaceExisting asks the server
+// to retire the agent's previous token for this machine, which is what makes
+// a refresh a rotation instead of a second live credential.
+func acquireToken(instanceURL, agentName string, replaceExisting bool, reader *bufio.Reader) (token, agentUsername string, err error) {
 	if initManual || !stdinIsTTY() {
 		t, perr := promptForToken(reader, instanceURL)
 		return t, "", perr
@@ -246,7 +276,7 @@ func acquireToken(instanceURL, agentName string, reader *bufio.Reader) (token, a
 		return "", "", fmt.Errorf("this instance has disabled both CLI auto-setup and API token creation; contact your administrator")
 	}
 
-	result, aerr := runCLIAuthFlow(instanceURL, agentName, hostnameForAgent(), defaultCLIScopes)
+	result, aerr := runCLIAuthFlow(instanceURL, agentName, hostnameForAgent(), defaultCLIScopes, replaceExisting)
 	if aerr != nil {
 		_, _ = fmt.Fprintf(stdout, "Automatic setup failed: %s\n", aerr)
 		if !caps.ManualTokensEnabled {
@@ -264,6 +294,16 @@ func projectConfigFileExists() bool {
 	return err == nil
 }
 
+// projectConfigTarget is the project file this invocation owns. When config
+// resolution found a ws.toml (including one found by walking up from cwd), that
+// file is the target; otherwise a fresh project config belongs in cwd.
+func projectConfigTarget() string {
+	if discoveredProjectConfig != "" {
+		return discoveredProjectConfig
+	}
+	return "./ws.toml"
+}
+
 func globalTokenConfigured() bool {
 	path := getGlobalConfigPath()
 	if path == "" {
@@ -279,13 +319,69 @@ func globalTokenConfigured() bool {
 	return gc.Server.URL != "" && gc.Server.Token != ""
 }
 
-// loadGlobalAgentName returns the cached agent username, if any, from the
-// global config. Best-effort — used only for friendly prompts.
-func loadGlobalAgentName() string {
-	// We don't persist the agent name in the config today, so derive the
-	// default that was likely used. Users who override with --agent-name
-	// won't see the actual name here, which is fine for the informational
-	// "already connected as X" message.
+// refreshEffectiveToken re-mints the credential this directory resolves to
+// and writes it back to the config file that owns it. A project token in
+// ws.toml wins over the global token, mirroring normal precedence; a token
+// that leaked into a git-tracked ws.toml is ignored (as everywhere else), so
+// the global token is what gets refreshed. Returns the project-layer token and
+// agent when ws.toml owns the credential, or empty strings for the global
+// layer.
+func refreshEffectiveToken(reader *bufio.Reader) (projectToken, projectAgent string, err error) {
+	projectPath := discoveredProjectConfig
+	projectCfg, err := readConfigFileOrDefault(projectPath)
+	if err != nil {
+		return "", "", err
+	}
+
+	if projectPath != "" && projectCfg.Server.Token != "" && discoveredFileTrusted(projectPath) {
+		agentName := strings.TrimSpace(projectCfg.Server.AgentName)
+		if agentName == "" {
+			agentName = defaultGlobalAgentName() + "-" + projectSlug()
+		}
+		token, agentUsername, err := acquireToken(cfg.Server.URL, agentName, true, reader)
+		if err != nil {
+			return "", "", err
+		}
+		if err := updateProjectCredentials(projectPath, cfg.Server.URL, token, agentUsername); err != nil {
+			return "", "", fmt.Errorf("failed to save %s: %w", projectPath, err)
+		}
+		cfg.Server.Token = token
+		cfg.Server.AgentName = agentUsername
+		_, _ = fmt.Fprintf(stdout, "Refreshed the project token in %s\n", projectPath)
+		if agentUsername != "" {
+			_, _ = fmt.Fprintf(stdout, "Agent for this project: %s\n", agentUsername)
+		}
+		return token, agentUsername, nil
+	}
+
+	agentName := initAgentName
+	if agentName == "" {
+		agentName = globalAgentName()
+	}
+	token, agentUsername, err := acquireToken(cfg.Server.URL, agentName, true, reader)
+	if err != nil {
+		return "", "", err
+	}
+	if err := updateGlobalCredentials(cfg.Server.URL, token, agentUsername); err != nil {
+		return "", "", fmt.Errorf("failed to save global config: %w", err)
+	}
+	cfg.Server.Token = token
+	cfg.Server.AgentName = agentUsername
+	_, _ = fmt.Fprintf(stdout, "Refreshed the global token in %s\n", getGlobalConfigPath())
+	if agentUsername != "" {
+		_, _ = fmt.Fprintf(stdout, "Agent for this machine: %s\n", agentUsername)
+	}
+	return "", "", nil
+}
+
+// globalAgentName returns the agent the global token belongs to: the name
+// recorded at mint time when available, otherwise the per-machine default.
+// Refreshes reuse it so a re-mint lands on the same agent instead of
+// provisioning a second one.
+func globalAgentName() string {
+	if name := storedAgentName(getGlobalConfigPath()); name != "" {
+		return name
+	}
 	return defaultGlobalAgentName()
 }
 
@@ -522,6 +618,7 @@ func init() {
 
 	initCmd.Flags().BoolVar(&initGlobal, "global", false, "force global-tier CLI setup (writes ~/.config/ws/config.toml)")
 	initCmd.Flags().BoolVar(&initManual, "manual", false, "skip the browser flow and prompt for a pasted API token")
+	initCmd.Flags().BoolVar(&initRefresh, "refresh", false, "re-mint the token this directory uses and revoke the one it replaces")
 	initCmd.Flags().BoolVar(&initNewAgent, "new-agent", false, "provision a project-specific agent + token (project tier)")
 	initCmd.Flags().StringVar(&initAgentName, "agent-name", "", "override the generated agent username")
 }

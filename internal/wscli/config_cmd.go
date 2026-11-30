@@ -268,62 +268,82 @@ This is useful when statuses have been renamed on the server or when aliases
 contain stale name-based values instead of numeric IDs.
 
 Examples:
-  ws config refresh                       # Refresh aliases in ./ws.toml`,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := NewClient()
-		if err != nil {
-			return err
-		}
+  ws config refresh                       # Refresh aliases in the discovered ws.toml
+  ws config aliases refresh               # Same operation under the aliases group`,
+	RunE: runConfigAliasesRefresh,
+}
 
-		wsKey := cfg.GetEffectiveWorkspace()
-		if wsKey == "" {
-			return fmt.Errorf("workspace is required: use -w flag or set defaults.workspace_key in config")
-		}
+var configAliasesCmd = &cobra.Command{
+	Use:   "aliases",
+	Short: "Manage workspace status aliases",
+	Long:  `Commands for regenerating the status aliases stored in the project config.`,
+}
 
-		wsID, err := client.ResolveWorkspaceID(wsKey)
-		if err != nil {
-			return fmt.Errorf("failed to resolve workspace: %w", err)
-		}
+var configAliasesRefreshCmd = &cobra.Command{
+	Use:   "refresh",
+	Short: "Regenerate workspace status aliases",
+	Long: `Re-fetch workspace statuses and regenerate status aliases with numeric IDs.
+Writes to the ws.toml this invocation loaded, even when run from a subdirectory.
 
-		statuses, err := client.GetWorkspaceStatuses(wsID)
-		if err != nil {
-			return fmt.Errorf("failed to get statuses: %w", err)
-		}
+Examples:
+  ws config aliases refresh`,
+	RunE: runConfigAliasesRefresh,
+}
 
-		// Regenerate aliases with numeric IDs
-		cfg.StatusAliases = generateDefaultAliases(statuses)
+func runConfigAliasesRefresh(_ *cobra.Command, _ []string) error {
+	client, err := NewClient()
+	if err != nil {
+		return err
+	}
 
-		// Write back to the same ws.toml we loaded so refresh from a
-		// subdirectory updates the repo-root file rather than creating a
-		// stray one in cwd. Fall back to ./ws.toml if none was discovered.
-		targetPath := discoveredProjectConfig
-		if targetPath == "" {
-			targetPath = "./ws.toml"
-		}
+	wsKey := cfg.GetEffectiveWorkspace()
+	if wsKey == "" {
+		return fmt.Errorf("workspace is required: use -w flag or set defaults.workspace_key in config")
+	}
 
-		// Keep the file's own [server] section. Writing cfg.Server would copy
-		// the global or environment token into the project file.
-		var existing Config
-		if _, err := toml.DecodeFile(targetPath, &existing); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("failed to read %s: %w", targetPath, err)
-		}
+	wsID, err := client.ResolveWorkspaceID(wsKey)
+	if err != nil {
+		return fmt.Errorf("failed to resolve workspace: %w", err)
+	}
 
-		projectConfig := Config{
-			Server:        existing.Server,
-			Defaults:      cfg.Defaults,
-			Cache:         cfg.Cache,
-			StatusAliases: cfg.StatusAliases,
-		}
-		if err := saveProjectConfig(projectConfig, targetPath); err != nil {
-			return fmt.Errorf("failed to save %s: %w", targetPath, err)
-		}
+	statuses, err := client.GetWorkspaceStatuses(wsID)
+	if err != nil {
+		return fmt.Errorf("failed to get statuses: %w", err)
+	}
 
-		_, _ = fmt.Fprintf(stdout, "Refreshed status aliases in %s:\n", targetPath)
-		for alias, id := range cfg.StatusAliases {
-			_, _ = fmt.Fprintf(stdout, "  %s -> %s\n", alias, id)
-		}
-		return nil
-	},
+	// Regenerate aliases with numeric IDs
+	cfg.StatusAliases = generateDefaultAliases(statuses)
+
+	// Write back to the same ws.toml we loaded so refresh from a
+	// subdirectory updates the repo-root file rather than creating a
+	// stray one in cwd. Fall back to ./ws.toml if none was discovered.
+	targetPath := discoveredProjectConfig
+	if targetPath == "" {
+		targetPath = "./ws.toml"
+	}
+
+	// Keep the file's own [server] section. Writing cfg.Server would copy
+	// the global or environment token into the project file.
+	var existing Config
+	if _, err := toml.DecodeFile(targetPath, &existing); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read %s: %w", targetPath, err)
+	}
+
+	projectConfig := Config{
+		Server:        existing.Server,
+		Defaults:      cfg.Defaults,
+		Cache:         cfg.Cache,
+		StatusAliases: cfg.StatusAliases,
+	}
+	if err := saveProjectConfig(projectConfig, targetPath); err != nil {
+		return fmt.Errorf("failed to save %s: %w", targetPath, err)
+	}
+
+	_, _ = fmt.Fprintf(stdout, "Refreshed status aliases in %s:\n", targetPath)
+	for alias, id := range cfg.StatusAliases {
+		_, _ = fmt.Fprintf(stdout, "  %s -> %s\n", alias, id)
+	}
+	return nil
 }
 
 var (
@@ -333,8 +353,9 @@ var (
 
 // stdinIsTTY reports whether stdin is connected to a terminal. Returns false
 // when stdin is a pipe, file, or otherwise non-character-device — which is
-// the heuristic for "this is automation, do not prompt".
-func stdinIsTTY() bool {
+// the heuristic for "this is automation, do not prompt". Assigned as a
+// variable so tests can simulate an interactive terminal.
+var stdinIsTTY = func() bool {
 	fi, err := os.Stdin.Stat()
 	if err != nil {
 		return false
@@ -426,6 +447,8 @@ func init() {
 	configCmd.AddCommand(configInitCmd)
 	configCmd.AddCommand(configShowCmd)
 	configCmd.AddCommand(configRefreshCmd)
+	configCmd.AddCommand(configAliasesCmd)
+	configAliasesCmd.AddCommand(configAliasesRefreshCmd)
 	configCmd.AddCommand(configDocsCmd)
 
 	configInitCmd.Flags().BoolVar(&configInitGlobal, "global", false, "create global config instead of project config")

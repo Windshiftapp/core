@@ -108,12 +108,11 @@ var taskCreatedCmd = &cobra.Command{
 			return fmt.Errorf("failed to get current user: %w", err)
 		}
 
-		filters, err := newFiltersWithWorkspace(client, map[string]string{
-			"creator_id": fmt.Sprintf("%d", user.ID),
-		})
+		filters, err := newFiltersWithWorkspace(client, nil)
 		if err != nil {
 			return err
 		}
+		appendSubQL(filters, fmt.Sprintf("creator = %d", user.ID))
 
 		items, err := client.ListItems(filters)
 		if err != nil {
@@ -220,16 +219,31 @@ Examples:
 			return fmt.Errorf("failed to resolve item: %w", err)
 		}
 
-		// Get item with transitions, comments, and attachments expanded. Server
-		// returns comments newest-first; we keep at most the latest 10 so the
-		// output stays scannable on busy items. Attachments drive the
-		// image-attachment hint that points a coding agent at view_image.
-		item, err := client.GetItem(itemID, "transitions,comments,attachments")
+		// Get the item, then load the related collections through their v2
+		// endpoints. The v2 single-item read does not expand them, and a failed
+		// related read is reported on stderr so an empty collection is not
+		// mistaken for an absent one.
+		item, err := client.GetItem(itemID)
 		if err != nil {
 			return fmt.Errorf("failed to get item: %w", err)
 		}
-		if len(item.Comments) > taskGetCommentLimit {
-			item.Comments = item.Comments[:taskGetCommentLimit]
+
+		if transitions, terr := client.GetItemTransitions(itemID); terr != nil {
+			warnRelatedRead("transitions", terr)
+		} else {
+			item.Transitions = transitions
+		}
+		comments, cerr := client.GetRecentComments(itemID, taskGetCommentLimit)
+		if cerr != nil {
+			warnRelatedRead("comments", cerr)
+		} else {
+			item.Comments = comments
+		}
+		attachments, aerr := client.ListAttachments(itemID)
+		if aerr != nil {
+			warnRelatedRead("attachments", aerr)
+		} else {
+			item.Attachments = attachments
 		}
 
 		// Open in browser if requested
@@ -553,7 +567,7 @@ Examples:
 		}
 		var itemForScope *Item
 		if !clearMilestone {
-			itemForScope, err = client.GetItem(itemID, "")
+			itemForScope, err = client.GetItem(itemID)
 			if err != nil {
 				return fmt.Errorf("failed to get item: %w", err)
 			}
@@ -716,7 +730,7 @@ Examples:
 			return fmt.Errorf("failed to resolve item: %w", err)
 		}
 
-		item, err := client.GetItem(itemID, "")
+		item, err := client.GetItem(itemID)
 		if err != nil {
 			return fmt.Errorf("failed to get item: %w", err)
 		}
@@ -728,9 +742,14 @@ Examples:
 
 		// Fetch the parent by its DB id — GET /items/{id} takes the numeric id
 		// directly, so this is correct by construction (no key arithmetic).
-		parent, err := client.GetItem(*item.ParentID, "transitions")
+		parent, err := client.GetItem(*item.ParentID)
 		if err != nil {
 			return fmt.Errorf("failed to get parent: %w", err)
+		}
+		if transitions, terr := client.GetItemTransitions(parent.ID); terr == nil {
+			parent.Transitions = transitions
+		} else {
+			warnRelatedRead("transitions", terr)
 		}
 
 		output := NewOutput()
@@ -768,7 +787,7 @@ Examples:
 		needsWorkspaceContext := cmd.Flags().Changed("type") || cmd.Flags().Changed("iteration")
 		var itemForScope *Item
 		if needsWorkspaceContext {
-			itemForScope, err = client.GetItem(itemID, "")
+			itemForScope, err = client.GetItem(itemID)
 			if err != nil {
 				return fmt.Errorf("failed to get item: %w", err)
 			}
@@ -1037,33 +1056,56 @@ func parseProjectFlag(value string) (int, error) {
 	return id, nil
 }
 
-// applyDateFilters parses created/updated relative date filters and adds them to the filters map.
+// applyDateFilters translates created/updated relative date filters into the
+// QL date bounds the v2 item list consumes. Structured created_after/before
+// query names are not part of v2, so sending them silently returned unfiltered
+// results.
 func applyDateFilters(filters map[string]string, createdFilter, updatedFilter string) error {
+	var clauses []string
 	if createdFilter != "" {
 		from, to, err := parseRelativeDate(createdFilter)
 		if err != nil {
 			return err
 		}
-		if from != "" {
-			filters["created_after"] = from
-		}
-		if to != "" {
-			filters["created_before"] = to
-		}
+		clauses = append(clauses, dateRangeClauses("created", from, to)...)
 	}
 	if updatedFilter != "" {
 		from, to, err := parseRelativeDate(updatedFilter)
 		if err != nil {
 			return err
 		}
-		if from != "" {
-			filters["updated_after"] = from
-		}
-		if to != "" {
-			filters["updated_before"] = to
-		}
+		clauses = append(clauses, dateRangeClauses("updated", from, to)...)
+	}
+	if len(clauses) > 0 {
+		appendSubQL(filters, strings.Join(clauses, " AND "))
 	}
 	return nil
+}
+
+func dateRangeClauses(field, from, to string) []string {
+	var clauses []string
+	if from != "" {
+		clauses = append(clauses, field+" >= "+from)
+	}
+	if to != "" {
+		clauses = append(clauses, field+" < "+to)
+	}
+	return clauses
+}
+
+// appendSubQL ANDs a QL expression onto the item-list filters. sub_ql combines
+// with the structured filters (workspace, status, assignee, milestone), unlike
+// ql which replaces them.
+func appendSubQL(filters map[string]string, clause string) {
+	if existing := filters["sub_ql"]; existing != "" {
+		filters["sub_ql"] = "(" + existing + ") AND (" + clause + ")"
+		return
+	}
+	filters["sub_ql"] = clause
+}
+
+func warnRelatedRead(name string, err error) {
+	_, _ = fmt.Fprintf(stderr, "warning: could not load %s: %v\n", name, err)
 }
 
 // taskGetCommentLimit is the maximum number of comments embedded in `ws task get`

@@ -12,13 +12,10 @@
 	import Spinner from '../components/Spinner.svelte';
 	import { scopeCatalogStore } from '../stores/scopeCatalog.svelte.js';
 
-	// Scope descriptions come from the server catalog (auth.ScopeCatalog) so the
-	// consent screen can explain every scope a client might request. The previous
-	// hand-written map covered 8 of them and silently fell back to showing the
-	// raw scope string for the rest.
-	let scopeDescriptions = $derived(
-		Object.fromEntries(scopeCatalogStore.catalog.map((s) => [s.scope, s.description]))
-	);
+	// Scope metadata comes from the server catalog (auth.ScopeCatalog) so the
+	// consent screen can group requested scopes by resource and explain every
+	// one a client might request. Unknown scopes still fall back to raw names.
+	let scopeMeta = $derived(Object.fromEntries(scopeCatalogStore.catalog.map((s) => [s.scope, s])));
 
 	// Parse the query string the third-party app sent the browser with.
 	const params = $derived($currentRoute.query || {});
@@ -143,7 +140,7 @@
 		icon={Lock}
 		title="Authorize {info.client_display_name}"
 		scopes={info.granted_scopes}
-		{scopeDescriptions}
+		{scopeMeta}
 		error={actionError}
 		onAllow={approve}
 		onDeny={deny}
