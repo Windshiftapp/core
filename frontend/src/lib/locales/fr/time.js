@@ -49,6 +49,8 @@ export default {
       'Saisissez l’heure de début + la durée (2h) pour calculer automatiquement l’heure de fin, ou saisissez les heures de début + de fin pour calculer la durée. Formats de temps : 1h, 30m, 1h30m, 2h15m, 1d (=8h)',
     invalidDuration:
       'Saisissez une durée entre 1m et 24h, par exemple 2h ou 1h30m.',
+    splitDuration:
+      'Le début et la fin ne peuvent pas représenter cette durée à cette date. Scindez l’entrée ou ajustez la durée.',
 
     // Feuille de temps
     timesheet: {

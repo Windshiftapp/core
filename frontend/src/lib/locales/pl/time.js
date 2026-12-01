@@ -49,6 +49,8 @@ export default {
       'Wprowadź czas początkowy + czas trwania (2h), aby automatycznie obliczyć czas końcowy, albo wprowadź czas początkowy + końcowy, aby automatycznie obliczyć czas trwania. Formaty czasu: 1h, 30m, 1h30m, 2h15m, 1d (=8h)',
     invalidDuration:
       'Wpisz czas trwania od 1m do 24h, na przykład 2h lub 1h30m.',
+    splitDuration:
+      'Początek i koniec nie mogą oddać tego zakresu w tej dacie. Podziel wpis lub zmień czas trwania.',
 
     pomodoro: {
       title: 'Ustawienia Pomodoro',

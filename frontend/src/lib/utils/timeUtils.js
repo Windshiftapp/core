@@ -181,25 +181,3 @@ export function minutesBetweenTimes(startTime, endTime) {
 
   return endTotal - startTotal;
 }
-
-/**
- * Provide guarded duration sync helpers to avoid infinite loops when updating start/end/duration.
- */
-export function createDurationSync() {
-  let isUpdating = false;
-
-  function guard(fn) {
-    if (isUpdating) return;
-    isUpdating = true;
-    try {
-      fn();
-    } finally {
-      isUpdating = false;
-    }
-  }
-
-  return {
-    guard,
-    isUpdating: () => isUpdating,
-  };
-}

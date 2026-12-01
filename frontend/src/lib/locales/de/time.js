@@ -48,6 +48,8 @@ export default {
       'Geben Sie Startzeit + Dauer (2h) ein, um die Endzeit automatisch zu berechnen, oder geben Sie Start + Ende ein, um die Dauer automatisch zu berechnen. Zeitformate: 1h, 30m, 1h30m, 2h15m, 1d (=8h)',
     invalidDuration:
       'Geben Sie eine Dauer zwischen 1m und 24h ein, zum Beispiel 2h oder 1h30m.',
+    splitDuration:
+      'Start und Ende können diese Spanne an diesem Datum nicht abbilden. Teile den Eintrag auf oder passe die Dauer an.',
     pomodoro: {
       title: 'Pomodoro-Einstellungen',
       subtitle:
