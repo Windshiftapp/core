@@ -63,6 +63,7 @@ export default {
     fieldTypes: {
       text: 'Text',
       number: 'Zahl',
+      duration: 'Dauer',
       date: 'Datum',
       select: 'Auswahl',
       multiselect: 'Mehrfachauswahl',
@@ -86,6 +87,30 @@ export default {
       custom: 'Benutzerdefinierte Felder',
     },
     fields: {
+      key: {
+        name: 'Schlüssel',
+        description: 'Element-Schlüssel',
+      },
+      team: {
+        name: 'Team',
+        description: 'Zuständiges Team',
+      },
+      project: {
+        name: 'Projekt',
+        description: 'Zugehöriges Projekt',
+      },
+      storyPoints: {
+        name: 'Story Points',
+        description: 'Aufwandsschätzung in Punkten',
+      },
+      timeInStatus: {
+        name: 'Zeit im Status',
+        description: 'Im aktuellen Status verbrachte Zeit',
+      },
+      sla: {
+        name: 'SLA',
+        description: 'Status der Service-Level-Vereinbarung',
+      },
       title: {
         name: 'Titel',
         description: 'Vorgangstitel',

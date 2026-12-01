@@ -1,77 +1,77 @@
+import {
+  BUILTIN_FIELDS,
+  getBuiltinField,
+  getFieldWireName,
+  getSystemFieldI18nKey,
+  getSystemFieldPickerType,
+} from '../../../stores/fieldConfig.js';
 import { t } from '../../../stores/i18n.svelte.js';
 
-// Mapping from FieldSelector IDs to backend column names. Shared between the
-// action editor's set_field / condition / trigger-field controls and the asset
-// FieldMappingsEditor so item-field sources resolve to the same backend keys.
-export const fieldIdToBackendName = {
-  title: 'title',
-  description: 'description',
-  status: 'status_id',
-  priority: 'priority_id',
-  assignee: 'assignee_id',
-  reporter: 'creator_id',
-  milestone: 'milestone_id',
-  iteration: 'iteration_id',
-  dueDate: 'due_date',
-  startDate: 'start_date',
-  endDate: 'end_date',
-  storyPoints: 'story_points',
-  parent: 'parent_id',
-  project: 'project_id',
-  itemType: 'item_type_id',
-};
+// Field metadata is derived from the shared built-in catalog. Wire names are
+// operation-specific: set_field, conditions, item-updated triggers, and asset
+// mapping sources do not all persist the same backend key for one field (for
+// example milestone_ids vs milestone_id).
+const OPERATIONS = ['write', 'condition', 'updateTrigger', 'itemSource'];
 
-export const backendNameToFieldId = {
-  ...Object.fromEntries(Object.entries(fieldIdToBackendName).map(([key, value]) => [value, key])),
-  milestone_ids: 'milestone',
-};
+function fieldEntriesWithCapability(operation) {
+  return BUILTIN_FIELDS.filter((field) => Boolean(field.capabilities?.[operation]));
+}
 
-export const standardFieldTypes = {
-  title: 'text',
-  description: 'text',
-  status: 'enum',
-  priority: 'enum',
-  assignee: 'user',
-  reporter: 'user',
-  milestone: 'enum',
-  iteration: 'enum',
-  dueDate: 'date',
-  startDate: 'date',
-  endDate: 'date',
-  storyPoints: 'number',
-  parent: 'reference',
-  project: 'enum',
-  itemType: 'enum',
-};
+function namesForField(field) {
+  return [field.identifier, ...(field.aliases || [])];
+}
 
-// FieldSelector ids → the i18n keys it uses for friendly field labels, so a
-// hydrated standard field shows "Assignee" rather than the bare id "assignee".
-const fieldIdToI18nKey = {
-  title: 'title',
-  description: 'description',
-  status: 'status',
-  priority: 'priority',
-  itemType: 'type',
-  assignee: 'assignee',
-  reporter: 'reporter',
-  milestone: 'milestone',
-  iteration: 'iteration',
-  dueDate: 'dueDate',
-  startDate: 'startDate',
-  endDate: 'endDate',
-  storyPoints: 'storyPoints',
-  parent: 'parent',
-  project: 'project',
-  open_child_count: 'openChildCount',
-  open_descendant_count: 'openDescendantCount',
-};
+function buildOperationMap(operation) {
+  const map = {};
+  for (const field of fieldEntriesWithCapability(operation)) {
+    const wireName = field.capabilities[operation].fieldName;
+    for (const name of namesForField(field)) map[name] = wireName;
+  }
+  return map;
+}
+
+// Mapping from picker identities to the backend column written by set_field.
+export const fieldIdToBackendName = buildOperationMap('write');
+
+// Every persisted spelling (any operation, plus legacy trigger event keys)
+// resolves back to the catalog entry that owns it.
+export const backendNameToFieldId = (() => {
+  const map = {};
+  for (const field of BUILTIN_FIELDS) {
+    for (const name of namesForField(field)) map[name] = field.identifier;
+    for (const operation of OPERATIONS) {
+      const capability = field.capabilities?.[operation];
+      if (capability?.fieldName) map[capability.fieldName] = field.identifier;
+      if (capability?.eventKey) map[capability.eventKey] = field.identifier;
+    }
+  }
+  return map;
+})();
+
+export const standardFieldTypes = (() => {
+  const map = {};
+  for (const field of BUILTIN_FIELDS) {
+    for (const name of namesForField(field)) map[name] = getSystemFieldPickerType(field.identifier);
+  }
+  return map;
+})();
+
+export function resolveBuiltinField(identifier) {
+  if (!identifier) return undefined;
+  return getBuiltinField(identifier) || getBuiltinField(backendNameToFieldId[identifier]);
+}
+
+function translatedFieldName(field, translate) {
+  const key = `pickers.fields.${getSystemFieldI18nKey(field.identifier)}`;
+  const translated = /** @type {any} */ (translate(key));
+  if (typeof translated === 'object' && translated) return translated.name || field.name;
+  if (typeof translated === 'string' && translated && translated !== key) return translated;
+  return field.name;
+}
 
 export function friendlyStandardFieldName(fieldId, translate = t) {
-  const key = Object.hasOwn(fieldIdToI18nKey, fieldId) ? fieldIdToI18nKey[fieldId] : null;
-  if (!key) return fieldId;
-  const tr = /** @type {any} */ (translate(`pickers.fields.${key}`));
-  if (typeof tr === 'object' && tr) return tr.name || fieldId;
-  return tr || fieldId;
+  const field = resolveBuiltinField(fieldId);
+  return field ? translatedFieldName(field, translate) : fieldId;
 }
 
 // Convert a stored config (field_name / custom_field_id) into the object shape
@@ -101,29 +101,41 @@ export function getFieldSelectorValue(config, translate = t) {
   if (backendName.startsWith('cf_')) {
     return { id: backendName, name: backendName.slice(3), isCustom: true };
   }
-  const fieldId = Object.hasOwn(backendNameToFieldId, backendName)
-    ? backendNameToFieldId[backendName]
-    : Object.hasOwn(fieldIdToI18nKey, backendName)
-      ? backendName
-      : null;
-  if (fieldId === 'milestone') {
-    return { id: fieldId, name: translate('common.milestone'), type: 'enum' };
+
+  // Parent-scoped condition fields are stored with a "parent." prefix.
+  const bareName = backendName.startsWith('parent.')
+    ? backendName.slice('parent.'.length)
+    : backendName;
+  const field = resolveBuiltinField(bareName);
+  if (field) {
+    return {
+      id: field.identifier,
+      name: translatedFieldName(field, translate),
+      type: getSystemFieldPickerType(field.identifier),
+    };
   }
-  return fieldId
-    ? {
-        id: fieldId,
-        name: friendlyStandardFieldName(fieldId, translate),
-        type: standardFieldTypes[fieldId] || '',
-      }
-    : { id: backendName, name: backendName, type: config?.field_type || '' };
+  return {
+    id: bareName,
+    name: config?.field_display_name || bareName,
+    type: config?.field_type || '',
+  };
 }
 
 // Inverse of getFieldSelectorValue: resolve a FieldSelector selection back to
-// the backend column / custom-field key persisted in node config.
-export function backendFieldName(field) {
+// the backend column / custom-field key persisted in node config. The
+// operation defaults to set_field writes; callers that persist a different
+// node read the matching capability.
+export function backendFieldName(field, operation = 'write') {
   if (!field) return '';
   if (field.customFieldId) return `custom_field_${field.customFieldId}`;
-  return fieldIdToBackendName[field.id] || field.id;
+  const fieldName = getFieldWireName(field.id, operation);
+  if (fieldName) return fieldName;
+  // A selection without the requested capability should not reach a picker.
+  // Fall back to the field's write wire name (or its identity) so legacy
+  // configs still round-trip instead of becoming empty.
+  return (
+    getFieldWireName(field.id, 'write') || resolveBuiltinField(field.id)?.identifier || field.id
+  );
 }
 
 // Collect every output_field name produced by nodes in the flow. Used to offer

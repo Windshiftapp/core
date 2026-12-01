@@ -1,50 +1,36 @@
-// System fields that are shown in the desktop create form and can be submitted
-// through the existing work-item create API. Fields omitted here are either
-// server-managed (key, created_at, time_in_status), relationship-context fields
-// (parent), or currently managed outside the create payload (status).
-export const CREATE_RENDERABLE_SYSTEM_FIELDS = new Set([
-  'title',
-  'description',
-  'priority',
-  'assignee',
-  'team',
-  'milestone',
-  'iteration',
-  'due_date',
-  'start_date',
-  'end_date',
-  'project',
-  'labels',
-  'story_points',
-  'estimate',
-  'estimate_minutes',
-]);
+import {
+  BUILTIN_FIELDS,
+  normalizeSystemFieldIdentifier,
+  getSystemFieldIdentifiers as systemFieldIdentifiers,
+} from '../stores/fieldConfig.js';
 
-export const CREATE_AUTO_MANAGED_SYSTEM_FIELDS = new Set([
-  'key',
-  'status',
-  'created_at',
-  'parent',
-  'time_in_status',
-]);
+// Screen capabilities live on the shared field catalog, so a field added there
+// automatically participates in the create/create-required/hint contracts.
+function identifiersWithScreenCapability(capability) {
+  return BUILTIN_FIELDS.filter((field) => Boolean(field.capabilities?.screen?.[capability])).map(
+    (field) => field.identifier
+  );
+}
+
+// System fields that are shown in the desktop create form and can be submitted
+// through the existing work-item create API.
+export const CREATE_RENDERABLE_SYSTEM_FIELDS = new Set(
+  identifiersWithScreenCapability('createRenderable')
+);
+
+export const CREATE_AUTO_MANAGED_SYSTEM_FIELDS = new Set(
+  identifiersWithScreenCapability('autoManaged')
+);
 
 // These are rendered in fixed item UI locations regardless of screen layout;
 // keep them present and locked in screen configuration.
-export const ALWAYS_VISIBLE_SYSTEM_FIELDS = ['title', 'description', 'status'];
+export const ALWAYS_VISIBLE_SYSTEM_FIELDS = identifiersWithScreenCapability('alwaysVisible');
 
-export const SYSTEM_FIELD_ALIASES = {
-  estimate: ['estimate', 'estimate_minutes'],
-  estimate_minutes: ['estimate', 'estimate_minutes'],
-};
+export const SYSTEM_FIELD_ALIASES = Object.fromEntries(
+  BUILTIN_FIELDS.map((field) => [field.identifier, [field.identifier, ...(field.aliases || [])]])
+);
 
-export function systemFieldIdentifiers(fieldName) {
-  return SYSTEM_FIELD_ALIASES[fieldName] || [fieldName];
-}
-
-export function normalizeSystemFieldIdentifier(fieldName) {
-  if (fieldName === 'estimate_minutes') return 'estimate';
-  return fieldName;
-}
+export { normalizeSystemFieldIdentifier, systemFieldIdentifiers };
 
 export function isSystemFieldConfigured(configuredFields, fieldName) {
   if (!Array.isArray(configuredFields)) return false;
@@ -120,12 +106,13 @@ export function isMainColumnScreenField(field) {
   return field?.field_type === 'custom' && field?.placement === 'main';
 }
 
-// System fields that can show a per-screen hint (only the description). Custom
-// fields qualify by type (text, multi-line, rich text; see supportsScreenHint).
-const HINT_SYSTEM_FIELDS = ['description'];
-
+// System fields that can show a per-screen hint. Custom fields qualify by type
+// (text, multi-line, rich text; see supportsScreenHint).
 export function systemFieldSupportsHint(identifier) {
-  return HINT_SYSTEM_FIELDS.includes(normalizeSystemFieldIdentifier(identifier));
+  return Boolean(
+    BUILTIN_FIELDS.find((field) => field.identifier === normalizeSystemFieldIdentifier(identifier))
+      ?.capabilities?.screen?.hint
+  );
 }
 
 // The per-screen hint for the description system field or a custom

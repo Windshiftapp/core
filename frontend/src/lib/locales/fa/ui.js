@@ -68,6 +68,7 @@ export default {
     "fieldTypes": {
       "text": "متن",
       "number": "شماره",
+      "duration": "مدت",
       "date": "تاریخ",
       "select": "انتخاب کنید",
       "multiselect": "چند انتخابی",
@@ -92,6 +93,30 @@ export default {
       "custom": "فیلدهای سفارشی"
     },
     "fields": {
+      "key": {
+        "name": "کلید",
+        "description": "کلید مورد"
+      },
+      "team": {
+        "name": "تیم",
+        "description": "تیم مالک"
+      },
+      "project": {
+        "name": "پروژه",
+        "description": "پروژه مرتبط"
+      },
+      "storyPoints": {
+        "name": "امتیاز داستان",
+        "description": "برآورد تلاش به امتیاز"
+      },
+      "timeInStatus": {
+        "name": "زمان در وضعیت",
+        "description": "زمان سپری‌شده در وضعیت فعلی"
+      },
+      "sla": {
+        "name": "SLA",
+        "description": "وضعیت توافقنامه سطح خدمات"
+      },
       "title": {
         "name": "عنوان",
         "description": "عنوان مورد"

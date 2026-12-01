@@ -233,7 +233,7 @@
         selectedField={filter.field}
         placeholder="Choose field..."
         {fieldGroups}
-        fieldSource={fieldGroups ? 'standard' : 'catalog'}
+        context={fieldGroups ? 'all' : 'ql-filter'}
         {customFieldItems}
         onSelect={handleFieldSelect}
         onClear={handleFieldClear}

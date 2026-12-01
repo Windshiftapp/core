@@ -70,9 +70,10 @@
               <div data-testid={`mapping-source-field-${index}`}>
                 <FieldSelector
                   customFieldItems={sourceFields}
+                  context="item-field-source"
                   placeholder={t('actions.config.fromField')}
                   selectedField={getFieldSelectorValue({ field_name: mapping.source_value })}
-                  onSelect={(field) => handleMappingChange(index, 'source_value', backendFieldName(field))}
+                  onSelect={(field) => handleMappingChange(index, 'source_value', backendFieldName(field, 'itemSource'))}
                   onClear={() => handleMappingChange(index, 'source_value', '')}
                 />
               </div>

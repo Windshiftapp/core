@@ -60,6 +60,7 @@ export default {
     fieldTypes: {
       text: '文本',
       number: '数字',
+      duration: '时长',
       date: '日期',
       select: '选择',
       multiselect: '多选',
@@ -83,6 +84,30 @@ export default {
       custom: '自定义字段',
     },
     fields: {
+      key: {
+        name: '键',
+        description: '工作项键',
+      },
+      team: {
+        name: '团队',
+        description: '所属团队',
+      },
+      project: {
+        name: '项目',
+        description: '关联项目',
+      },
+      storyPoints: {
+        name: '故事点',
+        description: '以点数表示的工量估算',
+      },
+      timeInStatus: {
+        name: '状态持续时间',
+        description: '在当前状态中花费的时间',
+      },
+      sla: {
+        name: 'SLA',
+        description: '服务级别协议状态',
+      },
       title: { name: '标题', description: '事项标题' },
       description: { name: '描述', description: '事项描述' },
       status: { name: '状态', description: '当前状态' },

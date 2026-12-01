@@ -162,6 +162,15 @@ func (g *SQLGenerator) generateNode(node *ASTNode) (sql string, args []any, err 
 func (g *SQLGenerator) generateNullCheck(node *ASTNode) (sql string, args []any, err error) {
 	negated := strings.EqualFold(node.Operator, "IS NOT NULL")
 	if node.Left.Type == NodeIdentifier {
+		// Labels are a join table, not a scalar column, so "has any label"
+		// is an EXISTS check rather than an IS NULL over a mapped column.
+		if isLabelField(node.Left.Value) {
+			expr := fmt.Sprintf("EXISTS (SELECT 1 FROM item_labels lbl_null WHERE lbl_null.item_id = %si.id)", g.aliasPrefix)
+			if negated {
+				return expr, nil, nil
+			}
+			return "NOT " + expr, nil, nil
+		}
 		if info, ok := g.lookupCustomFieldInfo(node.Left.Value); ok {
 			switch info.Kind {
 			case CFKindMultiselect:
