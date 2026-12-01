@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -81,9 +81,9 @@ func (c *dynamicFantasyClient) Available() bool { return true }
 // OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages protocols.
 type fantasyClient struct {
 	model            fantasy.LanguageModel
-	modelID          string
 	protocol         string
 	providerConfig   string
+	anthropicVersion string
 	initErr          error
 	replay           *reasoningReplayState
 	completionTokens completionTokenNegotiator
@@ -108,13 +108,15 @@ func newFantasyClient(opts fantasyClientOptions) *fantasyClient {
 	if opts.timeout <= 0 {
 		opts.timeout = DefaultRequestTimeout
 	}
+	return newFantasyClientWithHTTPClient(opts, newAdminConfiguredHTTPClient(opts.timeout))
+}
+
+func newFantasyClientWithHTTPClient(opts fantasyClientOptions, httpClient *http.Client) *fantasyClient {
 	client := &fantasyClient{
-		modelID:        opts.model,
 		protocol:       opts.protocol,
 		providerConfig: opts.providerConfig,
 		replay:         &reasoningReplayState{},
 	}
-	httpClient := newAdminConfiguredHTTPClient(opts.timeout)
 	transport := httpClient.Transport
 	if transport == nil {
 		transport = utils.NewSSRFSafeTransport(opts.timeout)
@@ -129,10 +131,13 @@ func newFantasyClient(opts fantasyClientOptions) *fantasyClient {
 	var err error
 	switch opts.protocol {
 	case APIContractAnthropic:
+		endpoint, _ := url.Parse(opts.baseURL)
+		client.anthropicVersion = anthropicAPIVersion(endpoint)
 		provider, err = anthropic.New(
 			anthropic.WithBaseURL(strings.TrimRight(opts.baseURL, "/")),
 			anthropic.WithAPIKey(opts.apiKey),
 			anthropic.WithHTTPClient(httpClient),
+			anthropic.WithHeaders(map[string]string{"anthropic-version": client.anthropicVersion}),
 		)
 	case APIContractResponses:
 		provider, err = openai.New(
@@ -239,9 +244,8 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	c.replay.set(replays, responseRequestOverrides(req, c.protocol))
 
 	providerOptions, thinkingEnabled := c.callProviderOptions(req)
-	anthropicWithoutSampling := c.protocol == APIContractAnthropic && anthropicOmitsSampling(c.modelID)
 	maxTokens := int64(req.MaxTokens)
-	if maxTokens <= 0 && (thinkingEnabled || anthropicWithoutSampling) {
+	if maxTokens <= 0 && thinkingEnabled {
 		maxTokens = int64(ProviderConfigMaxOutputTokens(c.providerConfig))
 		if maxTokens <= 0 {
 			// Thinking and the visible answer share the same output budget.
@@ -262,7 +266,8 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 		call.Temperature = &temperature
 	}
 	applyGenericCallOptions(&call, c.providerConfig)
-	if thinkingEnabled || anthropicWithoutSampling {
+	// The current Anthropic Messages contract removes sampling parameters.
+	if thinkingEnabled || c.anthropicVersion == anthropicCurrentAPIVersion {
 		call.Temperature = nil
 		call.TopP = nil
 	}
@@ -284,26 +289,6 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 		return nil, mapFantasyError(err)
 	}
 	return fromFantasyResponse(response)
-}
-
-// Claude Opus 4.7 and later Claude generations reject non-default sampling
-// parameters even without an explicit thinking configuration.
-func anthropicOmitsSampling(model string) bool {
-	switch model {
-	case "claude-opus-4-7", "claude-opus-4-8":
-		return true
-	}
-	parts := strings.SplitN(model, "-", 4)
-	if len(parts) < 3 || parts[0] != "claude" {
-		return false
-	}
-	switch parts[1] {
-	case "opus", "sonnet", "haiku", "fable", "mythos":
-	default:
-		return false
-	}
-	major, err := strconv.Atoi(parts[2])
-	return err == nil && major >= 5
 }
 
 // generate keeps Windshift's neutral endpoint request/response while allowing

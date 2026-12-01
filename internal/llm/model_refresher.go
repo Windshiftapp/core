@@ -174,12 +174,7 @@ func setCatalogAuth(req *http.Request, scheme, apiKey string) {
 		if apiKey != "" {
 			req.Header.Set("x-api-key", apiKey)
 		}
-		// Keep the legacy version for Anthropic-compatible gateways.
-		version := "2023-06-01"
-		if req.URL.Hostname() == "api.anthropic.com" {
-			version = "2026-10-21"
-		}
-		req.Header.Set("anthropic-version", version)
+		req.Header.Set("anthropic-version", anthropicAPIVersion(req.URL))
 	case "google":
 		if apiKey != "" {
 			req.Header.Set("x-goog-api-key", apiKey)
