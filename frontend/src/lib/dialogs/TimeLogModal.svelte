@@ -57,6 +57,9 @@
   }
 
   const durationSync = createDurationSync(); // Guarded updates to avoid recursive time sync
+  // Clock the current duration string placed ('start' or 'end'), or null when
+  // the user supplied the clocks themselves.
+  let durationAnchor = null;
   // Worklogs and drafts share the same field names (absolute unix timestamps
   // plus duration_minutes), so one source record drives the editable form.
   const sourceRecord = editingWorklog ?? draft ?? null;
@@ -162,7 +165,9 @@
 
   // The field being edited wins; the other two are filled from it. Without
   // this, a clock entered before its partner leaves the duration blank, and the
-  // entry cannot be saved (GH #624).
+  // entry cannot be saved (GH #624). `durationAnchor` records the clock a typed
+  // duration placed, so a compound duration keeps moving that clock instead of
+  // the one the user entered.
   function parsedDurationMinutes() {
     const minutes = parseDuration(formData.duration);
     return minutes > 0 ? minutes : 0;
@@ -173,31 +178,47 @@
     const minutes = minutesBetweenTimes(formData.start_time, formData.end_time);
     if (minutes > 0) {
       formData.duration = durationToString(minutes);
+      durationAnchor = null;
     }
+  }
+
+  function placeEndFromDuration() {
+    const minutes = parsedDurationMinutes();
+    if (!formData.start_time || minutes <= 0) return false;
+    formData.end_time = addMinutesToTime(formData.start_time, minutes);
+    durationAnchor = 'end';
+    return true;
+  }
+
+  function placeStartFromDuration() {
+    const minutes = parsedDurationMinutes();
+    if (!formData.end_time || minutes <= 0) return false;
+    formData.start_time = addMinutesToTime(formData.end_time, -minutes);
+    durationAnchor = 'start';
+    return true;
   }
 
   // Handle start time changes
   function onStartTimeChange() {
     durationSync.guard(() => {
+      durationAnchor = null;
       if (!formData.start_time) return;
-      const minutes = parsedDurationMinutes();
-      if (minutes > 0) {
-        formData.end_time = addMinutesToTime(formData.start_time, minutes);
-      } else {
-        deriveDurationFromClocks();
-      }
+      // Without a duration the two clocks define the interval.
+      if (!placeEndFromDuration()) deriveDurationFromClocks();
     });
   }
 
   // Handle duration changes
   function onDurationChange() {
     durationSync.guard(() => {
-      const minutes = parsedDurationMinutes();
-      if (minutes <= 0) return;
-      if (formData.start_time) {
-        formData.end_time = addMinutesToTime(formData.start_time, minutes);
-      } else if (formData.end_time) {
-        formData.start_time = addMinutesToTime(formData.end_time, -minutes);
+      if (parsedDurationMinutes() <= 0) return;
+      if (durationAnchor === 'start') {
+        placeStartFromDuration();
+      } else if (durationAnchor === 'end') {
+        placeEndFromDuration();
+      } else if (!placeEndFromDuration()) {
+        // Only an end clock so far: it stays put and the start follows.
+        placeStartFromDuration();
       }
     });
   }
@@ -205,14 +226,12 @@
   // Handle end time changes
   function onEndTimeChange() {
     durationSync.guard(() => {
+      durationAnchor = null;
       if (!formData.end_time) return;
       if (formData.start_time) {
         deriveDurationFromClocks();
       } else {
-        const minutes = parsedDurationMinutes();
-        if (minutes > 0) {
-          formData.start_time = addMinutesToTime(formData.end_time, -minutes);
-        }
+        placeStartFromDuration();
       }
     });
   }
@@ -228,16 +247,15 @@
   }
 
   function handleSave() {
-    // Clearing the duration field must not block a save between two distinct
-    // clocks; fill it from them. Equal clocks are skipped: that is the
-    // sub-minute draft shape, not an implied 24-hour entry.
-    if (
-      !formData.duration &&
-      formData.start_time &&
-      formData.end_time &&
-      formData.start_time !== formData.end_time
-    ) {
-      deriveDurationFromClocks();
+    // An empty duration field leaves the clocks in charge, whatever the last
+    // duration pinned; fill the field from two distinct clocks so the intended
+    // span stays visible. Equal clocks are skipped: that is the sub-minute
+    // draft shape, not an implied 24-hour entry.
+    if (!formData.duration) {
+      durationAnchor = null;
+      if (formData.start_time && formData.end_time && formData.start_time !== formData.end_time) {
+        deriveDurationFromClocks();
+      }
     }
     const timeChanged =
       formData.date !== initialTimeFields.date ||
@@ -247,17 +265,21 @@
     // A create, or an edit that touched any time field, submits the full
     // civil date/clocks/duration in the explicit form timezone. A metadata-only
     // edit sends no time fields so the stored interval is preserved exactly.
-    // A complete clock pair is sent without a duration: the server resolves the
-    // interval itself, so a client wall-clock duration cannot disagree with it
-    // (for example across a DST transition) and fail the save.
+    // Only one of the two representations is sent. A duration the user typed
+    // (or imported) is the authoritative span: submit the start clock with it so
+    // the server books the duration, including beyond 24 hours, instead of
+    // reading back a wall-clock pair that can differ on a DST transition. A
+    // clock pair without a typed duration is submitted on its own so the server
+    // resolves the interval from the clocks.
     const clocksSet = !!formData.start_time && !!formData.end_time;
+    const durationDrivesInterval = durationAnchor !== null || !clocksSet;
     const timeFields = (!editingWorklog || timeChanged)
       ? {
           date: formData.date,
           timezone: formTimezone,
           ...(formData.start_time ? { start_time: formData.start_time } : {}),
-          ...(formData.end_time ? { end_time: formData.end_time } : {}),
-          ...(!clocksSet && formData.duration ? { duration: formData.duration } : {})
+          ...(!durationDrivesInterval && formData.end_time ? { end_time: formData.end_time } : {}),
+          ...(durationDrivesInterval && formData.duration ? { duration: formData.duration } : {})
         }
       : {};
     const data = {
@@ -275,7 +297,12 @@
     oncancel();
   }
 
-  const isFormValid = $derived(formData.project_id && formData.description.trim() && formData.duration);
+  const hasDistinctClocks = $derived(
+    !!formData.start_time && !!formData.end_time && formData.start_time !== formData.end_time
+  );
+  const isFormValid = $derived(
+    formData.project_id && formData.description.trim() && (formData.duration || hasDistinctClocks)
+  );
 </script>
 
 <Modal
