@@ -205,11 +205,12 @@ func parseOpenAIModels(body []byte) ([]ModelInfo, error) {
 			name = m.ID
 		}
 		out = append(out, ModelInfo{
-			ID:             m.ID,
-			Name:           name,
-			MaxTokens:      m.TopProvider.MaxCompletionTokens,
-			ContextWindow:  m.ContextLength,
-			SupportsVision: hasImageModality(m.Architecture.InputModalities),
+			ID:                m.ID,
+			Name:              name,
+			MaxTokens:         m.TopProvider.MaxCompletionTokens,
+			MaxTokensIsOutput: m.TopProvider.MaxCompletionTokens > 0,
+			ContextWindow:     m.ContextLength,
+			SupportsVision:    hasImageModality(m.Architecture.InputModalities),
 			Pricing: parsePricing(
 				m.Pricing.Prompt, m.Pricing.Completion,
 				m.Pricing.InputCacheRead, m.Pricing.InputCacheWrite,
@@ -260,7 +261,10 @@ func parseAnthropicModels(body []byte) ([]ModelInfo, error) {
 		if name == "" {
 			name = m.ID
 		}
-		out = append(out, ModelInfo{ID: m.ID, Name: name, MaxTokens: m.MaxTokens, ContextWindow: m.MaxInputTokens})
+		out = append(out, ModelInfo{
+			ID: m.ID, Name: name, MaxTokens: m.MaxTokens, ContextWindow: m.MaxInputTokens,
+			MaxTokensIsOutput: m.MaxTokens > 0,
+		})
 	}
 	return out, nil
 }
@@ -285,7 +289,10 @@ func parseGeminiModels(body []byte) ([]ModelInfo, error) {
 		if name == "" {
 			name = id
 		}
-		out = append(out, ModelInfo{ID: id, Name: name, MaxTokens: m.OutputTokenLimit, ContextWindow: m.InputTokenLimit})
+		out = append(out, ModelInfo{
+			ID: id, Name: name, MaxTokens: m.OutputTokenLimit, ContextWindow: m.InputTokenLimit,
+			MaxTokensIsOutput: m.OutputTokenLimit > 0,
+		})
 	}
 	return out, nil
 }

@@ -15,6 +15,7 @@ import (
 	"charm.land/fantasy"
 	"charm.land/fantasy/providers/anthropic"
 	"charm.land/fantasy/providers/openai"
+	fantasyschema "charm.land/fantasy/schema"
 	sdkoption "github.com/openai/openai-go/v3/option"
 
 	"windshift/internal/toolschema"
@@ -80,13 +81,13 @@ func (c *dynamicFantasyClient) Available() bool { return true }
 // neutral request and response types stay at this boundary; Fantasy owns the
 // OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages protocols.
 type fantasyClient struct {
-	model            fantasy.LanguageModel
-	protocol         string
-	providerConfig   string
-	omitSampling     bool
-	initErr          error
-	replay           *reasoningReplayState
-	completionTokens completionTokenNegotiator
+	model             fantasy.LanguageModel
+	protocol          string
+	providerConfig    string
+	officialAnthropic bool
+	initErr           error
+	replay            *reasoningReplayState
+	completionTokens  completionTokenNegotiator
 }
 
 // fantasyClientOptions is the resolved configuration for one provider/model
@@ -132,9 +133,7 @@ func newFantasyClientWithHTTPClient(opts fantasyClientOptions, httpClient *http.
 	switch opts.protocol {
 	case APIContractAnthropic:
 		endpoint, _ := url.Parse(opts.baseURL)
-		// Anthropic rejects custom sampling on newer models even on the SDK's
-		// legacy Messages version. Leave gateway sampling behavior unchanged.
-		client.omitSampling = isOfficialAnthropicEndpoint(endpoint)
+		client.officialAnthropic = isOfficialAnthropicEndpoint(endpoint)
 		provider, err = anthropic.New(
 			anthropic.WithBaseURL(strings.TrimRight(opts.baseURL, "/")),
 			anthropic.WithAPIKey(opts.apiKey),
@@ -266,12 +265,16 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 		call.Temperature = &temperature
 	}
 	applyGenericCallOptions(&call, c.providerConfig)
-	if thinkingEnabled || c.omitSampling {
+	// Official Anthropic models may reject sampling even on the legacy API.
+	if thinkingEnabled || c.officialAnthropic {
 		call.Temperature = nil
 		call.TopP = nil
 	}
 
 	if req.StructuredOutput != nil && len(req.StructuredOutput.Schema) > 0 && len(req.Tools) == 0 {
+		if c.protocol == APIContractAnthropic {
+			return c.streamAnthropicObject(ctx, call, req.StructuredOutput, thinkingEnabled)
+		}
 		return c.generateObject(ctx, call, req.StructuredOutput)
 	}
 	response, err := c.generate(ctx, call)
@@ -343,6 +346,52 @@ func collectFantasyStream(stream fantasy.StreamResponse) (*fantasy.Response, err
 		}
 	}
 	return response, nil
+}
+
+// streamAnthropicObject uses the completed tool input, not partial streamed
+// JSON. Thinking requests cannot force a tool, so prompt for it with auto choice.
+func (c *fantasyClient) streamAnthropicObject(ctx context.Context, call fantasy.Call, config *StructuredOutputConfig, thinkingEnabled bool) (*CompletionResponse, error) {
+	var schema fantasy.Schema
+	if err := json.Unmarshal(config.Schema, &schema); err != nil {
+		return nil, fmt.Errorf("invalid structured output schema: %w", err)
+	}
+	name := config.SchemaName
+	if name == "" {
+		name = "generate_object"
+	}
+	choice := fantasy.SpecificToolChoice(name)
+	// Official Anthropic models can think even without explicit configuration.
+	if thinkingEnabled || c.officialAnthropic {
+		choice = fantasy.ToolChoiceAuto
+		call.Prompt = append(fantasy.Prompt{{
+			Role: fantasy.MessageRoleSystem,
+			Content: []fantasy.MessagePart{
+				fantasy.TextPart{Text: "Return the structured result by calling the " + name + " tool."},
+			},
+		}}, call.Prompt...)
+	}
+	call.ToolChoice = &choice
+	call.Tools = []fantasy.Tool{fantasy.FunctionTool{
+		Name: name, Description: "Generate a structured object matching the schema", InputSchema: fantasyschema.ToMap(schema),
+	}}
+
+	response, err := c.generate(ctx, call)
+	if err != nil {
+		return nil, mapFantasyError(err)
+	}
+	usage := normalizeFantasyUsage(response.Usage, response.ProviderMetadata)
+	var text strings.Builder
+	for _, part := range response.Content {
+		switch content := part.(type) {
+		case fantasy.ToolCallContent:
+			if content.ToolName == name {
+				return normalizedFantasyResponse(content.Input, nil, nil, usage, response.FinishReason), nil
+			}
+		case fantasy.TextContent:
+			text.WriteString(content.Text)
+		}
+	}
+	return normalizedFantasyResponse(text.String(), nil, nil, usage, response.FinishReason), nil
 }
 
 func (c *fantasyClient) generateObject(ctx context.Context, call fantasy.Call, config *StructuredOutputConfig) (*CompletionResponse, error) {
