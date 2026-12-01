@@ -424,7 +424,7 @@ func (m *ConnectionManager) resolveModelLimits(providerType ProviderType, modelI
 		if entry, err := m.modelCache.Get(providerType); err == nil {
 			for _, mi := range entry.Models {
 				if mi.ID == modelID {
-					if mi.ContextWindow > 0 {
+					if mi.ContextWindow > 0 || mi.MaxTokensIsOutput {
 						contextWindow = mi.ContextWindow
 						maxOutput = mi.MaxTokens
 					} else {

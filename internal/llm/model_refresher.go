@@ -68,12 +68,13 @@ type openaiModelsResponse struct {
 	} `json:"data"`
 }
 
-// anthropicModelsResponse matches Anthropic's `/v1/models`. They use
-// `display_name` (not `name`) and don't expose context window in the list.
+// anthropicModelsResponse matches Anthropic's `/v1/models`.
 type anthropicModelsResponse struct {
 	Data []struct {
-		ID          string `json:"id"`
-		DisplayName string `json:"display_name"`
+		ID             string `json:"id"`
+		DisplayName    string `json:"display_name"`
+		MaxInputTokens int    `json:"max_input_tokens"`
+		MaxTokens      int    `json:"max_tokens"`
 	} `json:"data"`
 }
 
@@ -173,7 +174,11 @@ func setCatalogAuth(req *http.Request, scheme, apiKey string) {
 		if apiKey != "" {
 			req.Header.Set("x-api-key", apiKey)
 		}
-		req.Header.Set("anthropic-version", "2023-06-01")
+		version := anthropicLegacyAPIVersion
+		if isOfficialAnthropicEndpoint(req.URL) {
+			version = anthropicCatalogAPIVersion
+		}
+		req.Header.Set("anthropic-version", version)
 	case "google":
 		if apiKey != "" {
 			req.Header.Set("x-goog-api-key", apiKey)
@@ -200,11 +205,12 @@ func parseOpenAIModels(body []byte) ([]ModelInfo, error) {
 			name = m.ID
 		}
 		out = append(out, ModelInfo{
-			ID:             m.ID,
-			Name:           name,
-			MaxTokens:      m.TopProvider.MaxCompletionTokens,
-			ContextWindow:  m.ContextLength,
-			SupportsVision: hasImageModality(m.Architecture.InputModalities),
+			ID:                m.ID,
+			Name:              name,
+			MaxTokens:         m.TopProvider.MaxCompletionTokens,
+			MaxTokensIsOutput: m.TopProvider.MaxCompletionTokens > 0,
+			ContextWindow:     m.ContextLength,
+			SupportsVision:    hasImageModality(m.Architecture.InputModalities),
 			Pricing: parsePricing(
 				m.Pricing.Prompt, m.Pricing.Completion,
 				m.Pricing.InputCacheRead, m.Pricing.InputCacheWrite,
@@ -255,7 +261,10 @@ func parseAnthropicModels(body []byte) ([]ModelInfo, error) {
 		if name == "" {
 			name = m.ID
 		}
-		out = append(out, ModelInfo{ID: m.ID, Name: name})
+		out = append(out, ModelInfo{
+			ID: m.ID, Name: name, MaxTokens: m.MaxTokens, ContextWindow: m.MaxInputTokens,
+			MaxTokensIsOutput: m.MaxTokens > 0,
+		})
 	}
 	return out, nil
 }
@@ -280,7 +289,10 @@ func parseGeminiModels(body []byte) ([]ModelInfo, error) {
 		if name == "" {
 			name = id
 		}
-		out = append(out, ModelInfo{ID: id, Name: name, MaxTokens: m.OutputTokenLimit, ContextWindow: m.InputTokenLimit})
+		out = append(out, ModelInfo{
+			ID: id, Name: name, MaxTokens: m.OutputTokenLimit, ContextWindow: m.InputTokenLimit,
+			MaxTokensIsOutput: m.OutputTokenLimit > 0,
+		})
 	}
 	return out, nil
 }

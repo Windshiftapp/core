@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"charm.land/fantasy"
 	"charm.land/fantasy/providers/anthropic"
 	"charm.land/fantasy/providers/openai"
+	fantasyschema "charm.land/fantasy/schema"
 	sdkoption "github.com/openai/openai-go/v3/option"
 
 	"windshift/internal/toolschema"
@@ -79,13 +81,13 @@ func (c *dynamicFantasyClient) Available() bool { return true }
 // neutral request and response types stay at this boundary; Fantasy owns the
 // OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages protocols.
 type fantasyClient struct {
-	model            fantasy.LanguageModel
-	modelID          string
-	protocol         string
-	providerConfig   string
-	initErr          error
-	replay           *reasoningReplayState
-	completionTokens completionTokenNegotiator
+	model             fantasy.LanguageModel
+	protocol          string
+	providerConfig    string
+	officialAnthropic bool
+	initErr           error
+	replay            *reasoningReplayState
+	completionTokens  completionTokenNegotiator
 }
 
 // fantasyClientOptions is the resolved configuration for one provider/model
@@ -107,13 +109,15 @@ func newFantasyClient(opts fantasyClientOptions) *fantasyClient {
 	if opts.timeout <= 0 {
 		opts.timeout = DefaultRequestTimeout
 	}
+	return newFantasyClientWithHTTPClient(opts, newAdminConfiguredHTTPClient(opts.timeout))
+}
+
+func newFantasyClientWithHTTPClient(opts fantasyClientOptions, httpClient *http.Client) *fantasyClient {
 	client := &fantasyClient{
-		modelID:        opts.model,
 		protocol:       opts.protocol,
 		providerConfig: opts.providerConfig,
 		replay:         &reasoningReplayState{},
 	}
-	httpClient := newAdminConfiguredHTTPClient(opts.timeout)
 	transport := httpClient.Transport
 	if transport == nil {
 		transport = utils.NewSSRFSafeTransport(opts.timeout)
@@ -128,6 +132,8 @@ func newFantasyClient(opts fantasyClientOptions) *fantasyClient {
 	var err error
 	switch opts.protocol {
 	case APIContractAnthropic:
+		endpoint, _ := url.Parse(opts.baseURL)
+		client.officialAnthropic = isOfficialAnthropicEndpoint(endpoint)
 		provider, err = anthropic.New(
 			anthropic.WithBaseURL(strings.TrimRight(opts.baseURL, "/")),
 			anthropic.WithAPIKey(opts.apiKey),
@@ -235,17 +241,24 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	if err != nil {
 		return nil, err
 	}
-	c.replay.set(replays, responseRequestOverrides(req, c.protocol))
+	overrides := responseRequestOverrides(req, c.protocol)
+	c.replay.set(replays, overrides)
 
-	maxTokens := int64(req.MaxTokens)
 	providerOptions, thinkingEnabled := c.callProviderOptions(req)
+	maxTokens := int64(req.MaxTokens)
+	if maxTokens <= 0 && c.protocol == APIContractAnthropic {
+		maxTokens = int64(ProviderConfigMaxOutputTokens(c.providerConfig))
+		if maxTokens <= 0 {
+			maxTokens = FallbackMaxOutputTokens
+		}
+	}
 	call := fantasy.Call{
 		Prompt:          prompt,
 		Tools:           toFantasyTools(req.Tools, req.EnablePromptCache),
 		ToolChoice:      toFantasyToolChoice(req.ToolChoice),
 		ProviderOptions: providerOptions,
 	}
-	if req.MaxTokens > 0 && (c.protocol != APIContractChatCompletions || c.completionTokens.useLegacy.Load()) {
+	if maxTokens > 0 && (c.protocol != APIContractChatCompletions || c.completionTokens.useLegacy.Load()) {
 		call.MaxOutputTokens = &maxTokens
 	}
 	if req.Temperature != 0 {
@@ -253,16 +266,14 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 		call.Temperature = &temperature
 	}
 	applyGenericCallOptions(&call, c.providerConfig)
-	if thinkingEnabled {
-		// Fantasy clears sampling parameters only on its explicit-budget
-		// thinking path. The effort path leaves them set, and Anthropic rejects
-		// temperature/top_p alongside thinking.
+	// Official Anthropic models may reject sampling even on the legacy API.
+	if thinkingEnabled || c.officialAnthropic {
 		call.Temperature = nil
 		call.TopP = nil
 	}
 
 	if req.StructuredOutput != nil && len(req.StructuredOutput.Schema) > 0 && len(req.Tools) == 0 {
-		return c.generateObject(ctx, call, req.StructuredOutput)
+		return c.completeObject(ctx, call, req.StructuredOutput, thinkingEnabled)
 	}
 	response, err := c.generate(ctx, call)
 	if err != nil && c.protocol == APIContractChatCompletions && req.MaxTokens > 0 {
@@ -277,7 +288,20 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	if err != nil {
 		return nil, mapFantasyError(err)
 	}
-	return fromFantasyResponse(response)
+	completion, err := fromFantasyResponse(response)
+	if err != nil {
+		return nil, err
+	}
+	if len(overrides) > 0 {
+		// Responses can return tool calls before its schema-constrained answer.
+		message := &completion.Choices[0].Message
+		if len(message.ToolCalls) == 0 {
+			if err := validateStructuredMessage(message, req.StructuredOutput.Schema); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return completion, nil
 }
 
 // generate keeps Windshift's neutral endpoint request/response while allowing
@@ -287,33 +311,69 @@ func (c *fantasyClient) generate(ctx context.Context, call fantasy.Call) (*fanta
 	if c.protocol != APIContractAnthropic {
 		return c.model.Generate(ctx, call)
 	}
+	return c.streamAnthropic(ctx, call, true)
+}
+
+func (c *fantasyClient) streamAnthropic(ctx context.Context, call fantasy.Call, retainReasoning bool) (*fantasy.Response, error) {
 	stream, err := c.model.Stream(ctx, call)
 	if err != nil {
 		return nil, err
 	}
-	return collectFantasyStream(stream)
+	return collectFantasyStream(stream, retainReasoning)
 }
 
-func collectFantasyStream(stream fantasy.StreamResponse) (*fantasy.Response, error) {
+type streamTextBlocks map[string]*strings.Builder
+
+func (b streamTextBlocks) write(id, delta string) {
+	if delta == "" {
+		return
+	}
+	block := b[id]
+	if block == nil {
+		block = &strings.Builder{}
+		b[id] = block
+	}
+	block.WriteString(delta)
+}
+
+func (b streamTextBlocks) take(id string) string {
+	block := b[id]
+	delete(b, id)
+	if block == nil {
+		return ""
+	}
+	return block.String()
+}
+
+func collectFantasyStream(stream fantasy.StreamResponse, retainReasoning bool) (*fantasy.Response, error) {
 	response := &fantasy.Response{}
-	text := map[string]string{}
-	reasoning := map[string]string{}
+	text := streamTextBlocks{}
+	var reasoning streamTextBlocks
+	if retainReasoning {
+		reasoning = streamTextBlocks{}
+	}
 	for part := range stream {
 		switch part.Type {
 		case fantasy.StreamPartTypeTextStart:
-			text[part.ID] = part.Delta
-		case fantasy.StreamPartTypeTextDelta:
-			text[part.ID] += part.Delta
-		case fantasy.StreamPartTypeTextEnd:
-			response.Content = append(response.Content, fantasy.TextContent{Text: text[part.ID], ProviderMetadata: part.ProviderMetadata})
 			delete(text, part.ID)
+			text.write(part.ID, part.Delta)
+		case fantasy.StreamPartTypeTextDelta:
+			text.write(part.ID, part.Delta)
+		case fantasy.StreamPartTypeTextEnd:
+			response.Content = append(response.Content, fantasy.TextContent{Text: text.take(part.ID), ProviderMetadata: part.ProviderMetadata})
 		case fantasy.StreamPartTypeReasoningStart:
-			reasoning[part.ID] = part.Delta
+			if retainReasoning {
+				delete(reasoning, part.ID)
+				reasoning.write(part.ID, part.Delta)
+			}
 		case fantasy.StreamPartTypeReasoningDelta:
-			reasoning[part.ID] += part.Delta
+			if retainReasoning {
+				reasoning.write(part.ID, part.Delta)
+			}
 		case fantasy.StreamPartTypeReasoningEnd:
-			response.Content = append(response.Content, fantasy.ReasoningContent{Text: reasoning[part.ID], ProviderMetadata: part.ProviderMetadata})
-			delete(reasoning, part.ID)
+			if retainReasoning {
+				response.Content = append(response.Content, fantasy.ReasoningContent{Text: reasoning.take(part.ID), ProviderMetadata: part.ProviderMetadata})
+			}
 		case fantasy.StreamPartTypeToolCall:
 			response.Content = append(response.Content, fantasy.ToolCallContent{
 				ToolCallID: part.ID, ToolName: part.ToolCallName, Input: part.ToolCallInput,
@@ -333,6 +393,74 @@ func collectFantasyStream(stream fantasy.StreamResponse) (*fantasy.Response, err
 		}
 	}
 	return response, nil
+}
+
+func (c *fantasyClient) completeObject(ctx context.Context, call fantasy.Call, config *StructuredOutputConfig, thinkingEnabled bool) (*CompletionResponse, error) {
+	var response *CompletionResponse
+	var err error
+	if c.protocol == APIContractAnthropic {
+		response, err = c.streamAnthropicObject(ctx, call, config, thinkingEnabled)
+	} else {
+		response, err = c.generateObject(ctx, call, config)
+	}
+	if err != nil {
+		var parseErr *fantasyschema.ParseError
+		var noObjectErr *fantasy.NoObjectGeneratedError
+		if errors.As(err, &parseErr) || errors.As(err, &noObjectErr) {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidStructuredOutput, err)
+		}
+		return nil, err
+	}
+	if err := validateStructuredMessage(&response.Choices[0].Message, config.Schema); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// streamAnthropicObject uses the completed tool input, not partial streamed
+// JSON. Thinking requests cannot force a tool, so prompt for it with auto choice.
+func (c *fantasyClient) streamAnthropicObject(ctx context.Context, call fantasy.Call, config *StructuredOutputConfig, thinkingEnabled bool) (*CompletionResponse, error) {
+	var schema fantasy.Schema
+	if err := json.Unmarshal(config.Schema, &schema); err != nil {
+		return nil, fmt.Errorf("invalid structured output schema: %w", err)
+	}
+	name := config.SchemaName
+	if name == "" {
+		name = "generate_object"
+	}
+	choice := fantasy.SpecificToolChoice(name)
+	// Official Anthropic models can think even without explicit configuration.
+	if thinkingEnabled || c.officialAnthropic {
+		choice = fantasy.ToolChoiceAuto
+		call.Prompt = append(fantasy.Prompt{{
+			Role: fantasy.MessageRoleSystem,
+			Content: []fantasy.MessagePart{
+				fantasy.TextPart{Text: "Return the structured result by calling the " + name + " tool."},
+			},
+		}}, call.Prompt...)
+	}
+	call.ToolChoice = &choice
+	call.Tools = []fantasy.Tool{fantasy.FunctionTool{
+		Name: name, Description: "Generate a structured object matching the schema", InputSchema: fantasyschema.ToMap(schema),
+	}}
+
+	response, err := c.streamAnthropic(ctx, call, false)
+	if err != nil {
+		return nil, mapFantasyError(err)
+	}
+	usage := normalizeFantasyUsage(response.Usage, response.ProviderMetadata)
+	var text strings.Builder
+	for _, part := range response.Content {
+		switch content := part.(type) {
+		case fantasy.ToolCallContent:
+			if content.ToolName == name {
+				return normalizedFantasyResponse(content.Input, nil, nil, usage, response.FinishReason), nil
+			}
+		case fantasy.TextContent:
+			text.WriteString(content.Text)
+		}
+	}
+	return normalizedFantasyResponse(text.String(), nil, nil, usage, response.FinishReason), nil
 }
 
 func (c *fantasyClient) generateObject(ctx context.Context, call fantasy.Call, config *StructuredOutputConfig) (*CompletionResponse, error) {

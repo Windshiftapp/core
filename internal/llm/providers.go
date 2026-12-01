@@ -37,6 +37,9 @@ type ModelInfo struct {
 	MaxTokens      int    `json:"max_tokens"`
 	ContextWindow  int    `json:"context_window"`
 	SupportsVision bool   `json:"supports_vision"`
+	// MaxTokensIsOutput disambiguates output-only catalogs from legacy caches
+	// that stored a context limit in max_tokens and had no context_window.
+	MaxTokensIsOutput bool `json:"max_tokens_is_output,omitempty"`
 	// Pricing carries per-unit USD rates when the provider catalog advertises
 	// them (OpenRouter today). nil means rates are unknown — usage is metered in
 	// tokens but cost is left unknown rather than guessed.
