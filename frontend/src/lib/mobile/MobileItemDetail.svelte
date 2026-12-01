@@ -639,7 +639,7 @@
     title={t('common.status')}
     options={transitions}
     getValue={(s) => s.id}
-    getLabel={(s) => s.name}
+    getLabel={(s) => objectDisplayName(s, 'status')}
     selectedValue={item.status_id ?? null}
     onSelect={(s) => s && changeStatus(s.id)}
     emptyText={t('mobile.item.noStatuses')}
@@ -648,7 +648,7 @@
     {#snippet row(s)}
       <span class="opt">
         <span class="opt-dot" style={s.category_color ? `background-color: ${s.category_color};` : ''}></span>
-        {s.name}
+        {objectDisplayName(s, 'status')}
       </span>
     {/snippet}
   </MobileOptionSheet>

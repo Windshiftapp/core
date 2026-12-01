@@ -54,7 +54,7 @@
             placeholder={t('hub.allStatuses', 'All Statuses')}
             options={[
               { value: '', label: t('hub.allStatuses', 'All Statuses') },
-              ...hubStore.inboxStatusFacets.map(f => ({ value: f.name, label: f.name })),
+              ...hubStore.inboxStatusFacets.map(f => ({ value: f.name, label: objectDisplayName(f, 'status') })),
             ]}
           />
         {/if}

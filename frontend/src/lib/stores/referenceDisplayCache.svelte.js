@@ -54,7 +54,7 @@ class ReferenceDisplayCache {
   // Only the authenticated app shell may fetch catalogs: the portal and public
   // boards share these label helpers but have no app session, and a 401 there
   // would be treated as an expired login.
-  #catalogsEnabled = false;
+  #catalogsEnabled = $state(false);
   #pendingAssetLoads = [];
   #flushScheduled = false;
   #generation = 0;
@@ -164,21 +164,20 @@ class ReferenceDisplayCache {
 
   #getCatalogEntryByName(name, storedName) {
     if (!storedName) return undefined;
-    this.#ensureCatalog(name);
-    if (!this.#catalogMatchesLocale(name)) return undefined;
-    return this[name].find((entry) => entry.name === storedName);
+    return this.#catalogEntries(name)?.find((entry) => entry.name === storedName);
   }
 
   #catalogEntry(name, id) {
     const entryID = validAssetID(id);
     if (!entryID) return undefined;
-    this.#ensureCatalog(name);
-    if (!this.#catalogMatchesLocale(name)) return undefined;
-    return this[name].find((entry) => entry.id === entryID);
+    return this.#catalogEntries(name)?.find((entry) => entry.id === entryID);
   }
 
-  #catalogMatchesLocale(name) {
-    return this.#catalogs[name].locale === i18n.getLocale();
+  #catalogEntries(name) {
+    // Subscribe even on a cold or wrong-locale read so the response updates mounted labels.
+    const entries = this[name];
+    this.#ensureCatalog(name);
+    return this.#catalogs[name].locale === i18n.getLocale() ? entries : undefined;
   }
 
   // A missing catalog is fetched once, outside the current render. A catalog
