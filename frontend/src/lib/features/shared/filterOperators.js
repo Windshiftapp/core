@@ -93,12 +93,31 @@ export function isNullOperator(operator) {
 }
 
 /**
+ * Whether a row carries the operand its operator needs. Null operators take
+ * none; IN/NOT IN take a list (or a comma-separated draft). `false` and `0`
+ * are values, not empty input.
+ */
+export function filterRowHasOperand(row) {
+  if (!row) return false;
+  if (isNullOperator(row.operator)) return true;
+  if (isMultiValueOperator(row.operator)) {
+    if (row.values?.length) return true;
+    // Match the serializer's tokenization: a draft of "," has no values.
+    return (
+      String(row.value ?? '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean).length > 0
+    );
+  }
+  return row.value !== '' && row.value !== null && row.value !== undefined;
+}
+
+/**
  * Whether a builder row expresses a condition that can be applied: it needs a
  * field, plus either a value (single or multi) or a null operator, which takes
  * no value.
  */
 export function isFilterRowActive(row) {
-  if (!row?.field) return false;
-  if (isNullOperator(row.operator)) return true;
-  return Boolean(row.value) || Boolean(row.values?.length);
+  return Boolean(row?.field) && filterRowHasOperand(row);
 }

@@ -72,6 +72,7 @@ export default {
     fieldTypes: {
       text: 'Текст',
       number: 'Число',
+      duration: 'Длительность',
       date: 'Дата',
       select: 'Выбор',
       multiselect: 'Множественный выбор',
@@ -96,6 +97,30 @@ export default {
       custom: 'Настраиваемые поля',
     },
     fields: {
+      key: {
+        name: 'Ключ',
+        description: 'Ключ элемента',
+      },
+      team: {
+        name: 'Команда',
+        description: 'Ответственная команда',
+      },
+      project: {
+        name: 'Проект',
+        description: 'Связанный проект',
+      },
+      storyPoints: {
+        name: 'Story Points',
+        description: 'Оценка трудозатрат в баллах',
+      },
+      timeInStatus: {
+        name: 'Время в статусе',
+        description: 'Время в текущем статусе',
+      },
+      sla: {
+        name: 'SLA',
+        description: 'Состояние соглашения об уровне обслуживания',
+      },
       title: { name: 'Название', description: 'Название элемента' },
       description: { name: 'Описание', description: 'Описание элемента' },
       status: { name: 'Статус', description: 'Текущий статус' },

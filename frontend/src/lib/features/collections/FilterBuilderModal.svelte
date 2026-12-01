@@ -6,6 +6,7 @@
   import Modal from '../../dialogs/Modal.svelte';
   import DynamicFieldFilter from '../items/DynamicFieldFilter.svelte';
   import { isFilterRowActive } from '../shared/filterOperators.js';
+  import { filterRowsBlocking } from '../../utils/qlCompletion.js';
   import { t } from '../../stores/i18n.svelte.js';
 
   // The one place the dynamic filter builder lives. It is opened from the
@@ -29,6 +30,7 @@
   let busy = $state(false);
 
   const hasRows = $derived(draftRows.some(isFilterRowActive));
+  const hasInvalidRows = $derived(filterRowsBlocking(draftRows));
 
   function blankRow() {
     return { field: null, operator: '=', value: '', values: [] };
@@ -67,6 +69,7 @@
   }
 
   function apply() {
+    if (hasInvalidRows) return;
     onApply(cloneRows(draftRows));
     isOpen = false;
   }
@@ -83,6 +86,7 @@
   }
 
   async function save() {
+    if (hasInvalidRows) return;
     if (!saveName.trim()) {
       error = t('collections.filterNameRequired');
       return;
@@ -117,7 +121,7 @@
   dataTestid="filter-builder-modal"
   closeOnBackdropClick={false}
   onSubmit={submit}
-  submitDisabled={!hasRows && !showSave}
+  submitDisabled={(!hasRows && !showSave) || hasInvalidRows}
 >
   <div class="p-4">
     <h3 class="mb-3 text-lg font-semibold" style="color: var(--ds-text);">
@@ -203,7 +207,7 @@
           variant="primary"
           size="sm"
           onclick={save}
-          disabled={busy || !hasRows}
+          disabled={busy || !hasRows || hasInvalidRows}
           dataTestid="filter-builder-save"
         >
           {t('common.save')}
@@ -213,7 +217,7 @@
           variant="secondary"
           size="sm"
           onclick={startSave}
-          disabled={!hasRows}
+          disabled={!hasRows || hasInvalidRows}
           dataTestid="filter-builder-save-toggle"
         >
           {t('collections.saveFilter')}
@@ -222,7 +226,7 @@
           variant="primary"
           size="sm"
           onclick={apply}
-          disabled={!hasRows}
+          disabled={!hasRows || hasInvalidRows}
           dataTestid="dynamic-filter-apply"
         >
           {t('common.apply')}

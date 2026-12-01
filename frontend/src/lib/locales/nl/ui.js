@@ -94,6 +94,7 @@ export default {
     fieldTypes: {
       text: 'Tekst',
       number: 'Getal',
+      duration: 'Duur',
       date: 'Datum',
       select: 'Selecteren',
       multiselect: 'Meervoudige selectie',
@@ -118,6 +119,30 @@ export default {
       custom: 'Aangepaste velden',
     },
     fields: {
+      key: {
+        name: 'Sleutel',
+        description: 'Itemsleutel',
+      },
+      team: {
+        name: 'Team',
+        description: 'Verantwoordelijk team',
+      },
+      project: {
+        name: 'Project',
+        description: 'Gekoppeld project',
+      },
+      storyPoints: {
+        name: 'Storypunten',
+        description: 'Inschatting van inspanning in punten',
+      },
+      timeInStatus: {
+        name: 'Tijd in status',
+        description: 'Tijd in de huidige status',
+      },
+      sla: {
+        name: 'SLA',
+        description: 'Status van de serviceovereenkomst',
+      },
       title: { name: 'Titel', description: 'Itemtitel' },
       description: { name: 'Beschrijving', description: 'Itembeschrijving' },
       status: { name: 'Status', description: 'Huidige status' },

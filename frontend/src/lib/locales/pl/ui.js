@@ -94,6 +94,7 @@ export default {
     fieldTypes: {
       text: 'Tekst',
       number: 'Liczba',
+      duration: 'Czas trwania',
       date: 'Data',
       select: 'Wybór',
       multiselect: 'Wybór wielokrotny',
@@ -118,6 +119,30 @@ export default {
       custom: 'Pola niestandardowe',
     },
     fields: {
+      key: {
+        name: 'Klucz',
+        description: 'Klucz elementu',
+      },
+      team: {
+        name: 'Zespół',
+        description: 'Zespół odpowiedzialny',
+      },
+      project: {
+        name: 'Projekt',
+        description: 'Powiązany projekt',
+      },
+      storyPoints: {
+        name: 'Punkty historii',
+        description: 'Szacunek nakładu w punktach',
+      },
+      timeInStatus: {
+        name: 'Czas w statusie',
+        description: 'Czas spędzony w bieżącym statusie',
+      },
+      sla: {
+        name: 'SLA',
+        description: 'Stan umowy o poziomie usług',
+      },
       title: { name: 'Tytuł', description: 'Tytuł elementu' },
       description: { name: 'Opis', description: 'Opis elementu' },
       status: { name: 'Status', description: 'Bieżący status' },

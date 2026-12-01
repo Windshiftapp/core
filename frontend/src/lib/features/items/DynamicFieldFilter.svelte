@@ -8,9 +8,10 @@
   import Button from '../../components/Button.svelte';
   import Input from '../../components/Input.svelte';
   import { queryLanguage } from '../../api/queryLanguage.js';
-  import { findQlCompletionField } from '../../utils/qlCompletion.js';
+  import { findQlCompletionField, validateFilterRow, FILTER_ROW_STATE } from '../../utils/qlCompletion.js';
   import { parseFieldOptions } from '../../utils/optionUtils.js';
   import { booleanOptions, operatorsByType, isMultiValueOperator, isNullOperator } from '../shared/filterOperators.js';
+  import { t } from '../../stores/i18n.svelte.js';
 
   let {
     filter = {
@@ -33,9 +34,46 @@
   let showTextModal = $state(false);
   let tempTextValue = $state('');
 
-  let operatorOptions = $derived(
-    operatorsByType[filter.field?.type] || operatorsByType.text
+  // Reuse the shared operator labels without letting a field's display type
+  // widen the operator set the backend catalog actually supports.
+  const operatorLabels = new Map();
+  for (const options of Object.values(operatorsByType)) {
+    for (const option of options) {
+      if (!operatorLabels.has(option.value)) operatorLabels.set(option.value, option.label);
+    }
+  }
+
+  function operatorOptionsFor(field, fieldUnavailable = false) {
+    if (fieldUnavailable) return [];
+    const catalogOperators = field?.completion?.operators;
+    if (Array.isArray(catalogOperators) && catalogOperators.length > 0) {
+      return catalogOperators.map((value) => ({
+        value,
+        label: operatorLabels.get(value) || value,
+      }));
+    }
+    return operatorsByType[field?.type] || operatorsByType.text;
+  }
+
+  const fieldUnavailable = $derived(filter.fieldUnavailable === true);
+  let operatorOptions = $derived(operatorOptionsFor(filter.field, fieldUnavailable));
+  // The shared validator is the single source of truth for whether a row may
+  // be applied: an unsupported field/operator, a changed meaning, a missing
+  // operand, or pending validation all block it.
+  const validation = $derived(validateFilterRow(filter));
+  const repairReason = $derived(
+    validation.invalidReason === 'field_unavailable' ||
+      validation.invalidReason === 'operator_unsupported' ||
+      validation.invalidReason === 'value_type_changed'
   );
+  const pickerField = $derived(
+    fieldUnavailable && filter.field
+      ? { ...filter.field, name: `${filter.field.name} (${t('collections.unavailable')})` }
+      : filter.field
+  );
+  // `~` matches text, so it always takes a free-text pattern even for fields
+  // that otherwise offer an ID picker (users, references, labels).
+  const usesTextPattern = $derived(filter.operator === '~');
   let valueOptions = $state([]); // For enum/select fields
   let loadingOptions = $state(false);
   let hasValuePicker = $state(false);
@@ -59,12 +97,9 @@
 
   $effect(() => {
     const field = filter.field;
-    if (!field) {
+    if (!field || fieldUnavailable) {
       loadedFieldKey = null;
       return;
-    }
-    if (!operatorOptions.some((operator) => operator.value === filter.operator)) {
-      onchange?.({ ...filter, operator: operatorOptions[0]?.value || '=' });
     }
     const fieldKey = `${field.id ?? ''}:${field.customFieldId ?? ''}`;
     if (fieldKey !== loadedFieldKey) {
@@ -143,33 +178,39 @@
   }
 
   function handleFieldSelect(field) {
-    const ops = operatorsByType[field.type] || operatorsByType.text;
-    operatorOptions = ops;
+    const ops = operatorOptionsFor(field);
     const validOps = ops.map(op => op.value);
     const newOperator = validOps.includes(filter.operator) ? filter.operator : (ops[0]?.value || '=');
-    onchange?.({
+    onchange?.(validateFilterRow({
       ...filter,
       field: field,
       operator: newOperator,
       value: '',
-      values: []
-    });
+      values: [],
+      fieldStale: false,
+      fieldUnavailable: false,
+      needsValueRepair: false, invalidReason: null,
+    }));
   }
 
   function handleFieldClear() {
-    onchange?.({
+    onchange?.(validateFilterRow({
       ...filter,
       field: null,
       value: '',
-      values: []
-    });
+      values: [],
+      fieldStale: false,
+      fieldUnavailable: false,
+      needsValueRepair: false, invalidReason: null,
+    }));
   }
 
   function handleValueChange(event) {
-    onchange?.({
+    onchange?.(validateFilterRow({
       ...filter,
-      value: event.target.value
-    });
+      value: event.target.value,
+      needsValueRepair: false, invalidReason: null,
+    }));
   }
 
   function handleValueKeydown(event) {
@@ -193,20 +234,22 @@
   }
 
   function applyTextValue() {
-    onchange?.({
+    onchange?.(validateFilterRow({
       ...filter,
-      value: tempTextValue
-    });
+      value: tempTextValue,
+      needsValueRepair: false, invalidReason: null,
+    }));
     onexecute?.();
     showTextModal = false;
   }
 
   function clearTextValue() {
     tempTextValue = '';
-    onchange?.({
+    onchange?.(validateFilterRow({
       ...filter,
-      value: ''
-    });
+      value: '',
+      needsValueRepair: false, invalidReason: null,
+    }));
     onexecute?.();
     showTextModal = false;
   }
@@ -230,14 +273,27 @@
   <div class={compact ? "flex items-start gap-2 w-full" : "flex-1 min-w-0"} style={compact ? "" : "max-width: 250px;"}>
     <div data-testid={testIdPrefix ? `${testIdPrefix}-field` : undefined} class={compact ? "flex-1" : ""}>
       <FieldSelector
-        selectedField={filter.field}
+        selectedField={pickerField}
         placeholder="Choose field..."
         {fieldGroups}
-        fieldSource={fieldGroups ? 'standard' : 'catalog'}
+        context={fieldGroups ? 'all' : 'ql-filter'}
         {customFieldItems}
         onSelect={handleFieldSelect}
         onClear={handleFieldClear}
       />
+      {#if repairReason || validation.validationState === FILTER_ROW_STATE.PENDING}
+        <p class="text-xs mt-1 text-ds-text-danger" data-testid={testIdPrefix ? `${testIdPrefix}-invalid` : undefined}>
+          {#if filter.fieldUnavailable}
+            {t('collections.savedFilterFieldUnavailable')}
+          {:else if validation.invalidReason === 'value_type_changed'}
+            {t('collections.savedFilterMeaningChanged')}
+          {:else if validation.invalidReason === 'operator_unsupported'}
+            {t('collections.savedFilterOperatorUnsupported', { operator: filter.operator })}
+          {:else}
+            {t('collections.savedFilterValidationPending')}
+          {/if}
+        </p>
+      {/if}
     </div>
   </div>
 
@@ -250,17 +306,20 @@
           value={filter.operator}
           items={operatorOptions}
           placeholder={compact ? "=" : "Select operator"}
+          resolveMissingLabel={(value) => `${value} (${t('collections.unsupported')})`}
           getValue={(item) => item.value}
           getLabel={(item) => compact ? item.value : item.label}
           onSelect={(item) => {
             if (item) {
               const newOperator = item.value;
               if (isMultiValueOperator(newOperator)) {
-                onchange?.({ ...filter, operator: newOperator, values: [], value: '' });
+                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], value: '', needsValueRepair: false, invalidReason: null }));
               } else if (isNullOperator(newOperator)) {
-                onchange?.({ ...filter, operator: newOperator, value: '', values: [] });
+                onchange?.(validateFilterRow({ ...filter, operator: newOperator, value: '', values: [], needsValueRepair: false, invalidReason: null }));
               } else {
-                onchange?.({ ...filter, operator: newOperator, values: [] });
+                // A scalar operator keeps the existing operand, so re-picking
+                // the operator must not certify a value that still needs repair.
+                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], invalidReason: null }));
               }
             }
           }}
@@ -289,7 +348,7 @@
             getLabel={(item) => item.label}
             itemSnippet={valueOptionSnippet}
             optionTestid={(option) => testIdPrefix ? `${testIdPrefix}-value-option-${option.value}` : undefined}
-            onChange={(values) => onchange?.({ ...filter, values, value: '' })}
+            onChange={(values) => onchange?.(validateFilterRow({ ...filter, values, value: '', needsValueRepair: false, invalidReason: null }))}
           />
         {:else}
           <!-- Multi-value text input via modal -->
@@ -318,7 +377,7 @@
             {/if}
           </div>
         {/if}
-      {:else if (loadingOptions && fieldCanHaveValueHelp(filter.field)) || hasValuePicker}
+      {:else if !usesTextPattern && ((loadingOptions && fieldCanHaveValueHelp(filter.field)) || hasValuePicker)}
         <BasePicker
           id={testIdPrefix ? `${testIdPrefix}-value-search` : undefined}
           inputTestid={testIdPrefix ? `${testIdPrefix}-value-search` : undefined}
@@ -335,7 +394,7 @@
           getLabel={(item) => item.label}
           itemSnippet={valueOptionSnippet}
           optionTestid={(option) => testIdPrefix ? `${testIdPrefix}-value-option-${option.value}` : undefined}
-          onSelect={(item) => onchange?.({ ...filter, value: item ? item.value : '' })}
+          onSelect={(item) => onchange?.(validateFilterRow({ ...filter, value: item ? item.value : '', needsValueRepair: false, invalidReason: null }))}
         />
       {:else if filter.field.type === 'date'}
         <!-- Date input -->
@@ -371,7 +430,7 @@
           getValue={(item) => item.value}
           getLabel={(item) => item.label}
           onSelect={(item) => {
-            onchange?.({ ...filter, value: item ? item.value : '' });
+            onchange?.(validateFilterRow({ ...filter, value: item ? item.value : '', needsValueRepair: false, invalidReason: null }));
           }}
         />
       {:else}

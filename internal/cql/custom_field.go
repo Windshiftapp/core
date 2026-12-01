@@ -2,6 +2,7 @@ package cql
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -76,6 +77,15 @@ func LinkingFieldOptions(optionsJSON string) (mirrorOfFieldID int, allowedTarget
 // uses this to resolve UI-supplied names (cf_<name>) to numeric JSON keys and to
 // pick the right lowering strategy per field type.
 type CustomFieldMap map[string]CustomFieldInfo
+
+// AddCustomField records a definition under its lowercase name and its stable
+// cfid_<id> key. Duplicate names collapse in the name index (the last definition
+// wins), but every id stays addressable so cfid_<id> resolution never loses a
+// field to a name collision.
+func (m CustomFieldMap) AddCustomField(name string, info CustomFieldInfo) {
+	m[strings.ToLower(name)] = info
+	m[fmt.Sprintf("cfid_%d", info.ID)] = info
+}
 
 // ClassifyCustomFieldKind maps a field_type string from custom_field_definitions
 // to the kind used by the QL generator. Unknown types fall back to scalar so the

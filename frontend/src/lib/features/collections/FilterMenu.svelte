@@ -19,14 +19,16 @@
   import FilterBuilderModal from './FilterBuilderModal.svelte';
   import { isFilterRowActive } from '../shared/filterOperators.js';
   import { queues } from '../../api/queues.js';
+  import { queryLanguage } from '../../api/queryLanguage.js';
   import { t } from '../../stores/i18n.svelte.js';
-  import { successToast, warningToast } from '../../stores/toasts.svelte.js';
+  import { successToast, surfaceError, warningToast } from '../../stores/toasts.svelte.js';
   import { collectionPreferences } from '../../stores/collectionPreferences.svelte.js';
   import { collectionStore } from '../../stores/collectionContext.svelte.js';
   import { workspaceDataStore } from '../../stores/workspaceDataStore.svelte.js';
   import { workspacePermissions } from '../../stores/workspacePermissions.svelte.js';
   import { authStore } from '../../stores/auth.svelte.js';
   import { QLBuilder } from '../../utils/ql.js';
+  import { markFilterRowsPending, resolveQlFilterRow } from '../../utils/qlCompletion.js';
   import {
     addSavedFilter,
     normalizeSavedFilters,
@@ -48,6 +50,8 @@
   } = $props();
 
   let open = $state(false);
+  let appliedFilterId = $state(null);
+  let builderRows = $state(null);
   const controlledOpen = toStore(
     () => open,
     (value) => {
@@ -204,7 +208,7 @@
 
   async function removeView(view) {
     if (busy) return;
-    const wasApplied = isApplied({ ql: view.ql });
+    const wasApplied = isApplied(view);
     busy = true;
     try {
       await queues.remove(view.id);
@@ -238,6 +242,10 @@
 
   // --- Applying and saving ------------------------------------------------
 
+  $effect(() => {
+    if (!applied) appliedFilterId = null;
+  });
+
   const hasActiveFilter = $derived(applied || activeRows.some(isFilterRowActive));
   // Built from the live rows so the menu can show what is applied and tell
   // which saved entry it came from. Deleting that entry must clear it too.
@@ -247,6 +255,7 @@
   const activeRowsList = $derived(activeRows.filter(isFilterRowActive));
 
   function isApplied(entry) {
+    if (entry?.id != null && appliedFilterId === entry.id) return true;
     return Boolean(activeQl) && activeQl === entry.ql;
   }
 
@@ -268,21 +277,79 @@
     }
   }
 
-  function applyRows(rows, ql) {
+  function applyRows(rows, ql, savedFilterId = null) {
+    appliedFilterId = savedFilterId;
     onapply(rows, ql ?? QLBuilder.buildQuery({ dynamicFields: rows }) ?? '');
     open = false;
   }
 
-  function applyShared(view) {
-    applyRows(parseRows(view.filter_state), view.ql);
+  let catalogPromise = null;
+
+  function savedFilterCatalog() {
+    if (!catalogPromise) {
+      catalogPromise = queryLanguage.getCatalog().catch((error) => {
+        surfaceError(error, { context: 'refreshSavedFilterMetadata', silent: true });
+        catalogPromise = null;
+        return null;
+      });
+    }
+    return catalogPromise;
   }
 
-  function applyPersonal(entry) {
-    applyRows(entry.rows, entry.ql);
+  // Saved views can carry a completion snapshot from an older catalog. Refresh
+  // the field and operator set before applying them, and rebuild the query when
+  // anything changed so an operator the backend dropped never runs.
+  async function applySavedRows(rows, storedQl, savedFilterId, serverInvalid = false) {
+    if (serverInvalid) {
+      // The server could not compile this stored predicate. Applying it would
+      // run a query the backend rejects, so require a repair instead.
+      warningToast(t('collections.savedFilterInvalid'));
+      return;
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      applyRows(rows, storedQl, savedFilterId);
+      return;
+    }
+    const catalog = await savedFilterCatalog();
+    let changed = false;
+    // A missing catalog must not let unvalidated saved rows run. Keep them
+    // pending and open the builder so the user can retry or repair.
+    const resolved = catalog
+      ? rows.map((row) => {
+          const next = resolveQlFilterRow(catalog, row);
+          if (next !== row) changed = true;
+          return next;
+        })
+      : markFilterRowsPending(rows, 'validation_failed');
+
+    // A filter that needs repair must not run, and dropping its row would
+    // broaden the result set. Open the builder with the exact saved predicate
+    // so the user can replace the field/operator explicitly.
+    if (resolved.some((row) => row.invalid === true)) {
+      builderRows = resolved;
+      builderSaveMode = false;
+      builderOpen = true;
+      open = false;
+      return;
+    }
+
+    const ql = changed
+      ? QLBuilder.buildQuery({ dynamicFields: resolved }) || storedQl
+      : storedQl;
+    applyRows(resolved, ql, savedFilterId);
+  }
+
+  async function applyShared(view) {
+    await applySavedRows(parseRows(view.filter_state), view.ql, view.id, view.invalid === true);
+  }
+
+  async function applyPersonal(entry) {
+    await applySavedRows(entry.rows, entry.ql, entry.id);
   }
 
   function openBuilder(saveMode) {
     open = false;
+    builderRows = null;
     builderSaveMode = saveMode;
     builderOpen = true;
   }
@@ -318,6 +385,7 @@
       successToast(t('collections.filterSaved'));
     }
 
+    appliedFilterId = null;
     onapply(rows, ql);
     return { ok: true };
   }
@@ -441,7 +509,7 @@
               >
                 {view.name}
               </button>
-              {#if isApplied({ ql: view.ql })}
+              {#if isApplied(view)}
                 <Check class="h-3.5 w-3.5 flex-shrink-0 text-ds-interactive" data-testid={`filter-menu-shared-applied-${view.id}`} />
               {/if}
               {#if canAuthor}
@@ -629,7 +697,7 @@
 
 <FilterBuilderModal
   bind:isOpen={builderOpen}
-  initialRows={activeRows}
+  initialRows={builderRows ?? activeRows}
   startInSaveMode={builderSaveMode}
   canShare={canAuthor}
   onApply={(rows, ql) => applyRows(rows, ql)}

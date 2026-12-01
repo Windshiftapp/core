@@ -1,3 +1,4 @@
+import { filterRowHasOperand } from '../features/shared/filterOperators.js';
 import { authStore } from '../stores/auth.svelte.js';
 
 // QL is a JQL-like filter language. It supports comparisons, boolean
@@ -858,13 +859,9 @@ export class QLBuilder {
 
     if (filters.dynamicFields && filters.dynamicFields.length > 0) {
       filters.dynamicFields.forEach((filter) => {
-        if (
-          filter.field &&
-          (filter.operator === 'IS NULL' ||
-            filter.operator === 'IS NOT NULL' ||
-            filter.value ||
-            (filter.values && filter.values.length > 0))
-        ) {
+        // Share the operand check with the builder and Apply button so `false`
+        // and `0` are treated as values, not as an empty row.
+        if (filter.field && filterRowHasOperand(filter)) {
           const condition = QLBuilder.buildFieldCondition(filter);
           if (condition) {
             conditions.push(condition);
@@ -886,13 +883,20 @@ export class QLBuilder {
 
     // Wrap field ID in backticks to handle names with spaces (e.g. cf_Time Estimate)
     const fieldId = `\`${field.id}\``;
+    // User/reference values mix numeric IDs with named groups and usernames,
+    // so their formatter decides quoting per value. Other fields use the
+    // catalog value type (the enum picker for projectId is still numeric).
+    const valueType =
+      field.type === 'user' || field.type === 'reference'
+        ? field.type
+        : field.valueType || field.type;
 
     if (operator === 'IS NULL' || operator === 'IS NOT NULL') {
       return `${fieldId} ${operator}`;
     }
 
     if ((operator === 'IN' || operator === 'NOT IN') && values && values.length > 0) {
-      const valuesList = values.map((v) => QLBuilder.formatValue(v, field.type)).join(', ');
+      const valuesList = values.map((v) => QLBuilder.formatValue(v, valueType)).join(', ');
       return `${fieldId} ${operator} (${valuesList})`;
     }
 
@@ -903,22 +907,21 @@ export class QLBuilder {
         .filter((v) => v);
       if (valueList.length > 0) {
         const formattedValues = valueList
-          .map((v) => QLBuilder.formatValue(v, field.type))
+          .map((v) => QLBuilder.formatValue(v, valueType))
           .join(', ');
         return `${fieldId} ${operator} (${formattedValues})`;
       }
       return null; // Empty value list
     }
 
-    if (!value && value !== 0 && value !== false) return null;
-
-    const formattedValue = QLBuilder.formatValue(value, field.type);
+    if (!filterRowHasOperand(filter)) return null;
 
     if (operator === '~') {
-      return `${fieldId} ~ ${formattedValue}`;
+      // Contains always matches text, so a numeric-looking ID is quoted.
+      return `${fieldId} ~ ${QLBuilder.formatValue(value, 'text')}`;
     }
 
-    return `${fieldId} ${operator} ${formattedValue}`;
+    return `${fieldId} ${operator} ${QLBuilder.formatValue(value, valueType)}`;
   }
 
   /**

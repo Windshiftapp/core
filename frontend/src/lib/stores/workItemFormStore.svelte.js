@@ -21,6 +21,7 @@ import {
 import { dateInputToISOString } from '../utils/dateFormatter.js';
 import { isGenericSubtaskType, sortItemTypesByHierarchy } from '../utils/hierarchy.js';
 import {
+  ALWAYS_VISIBLE_SYSTEM_FIELDS,
   isCreateSystemFieldAutoManaged,
   isCreateSystemFieldRenderable,
   isMainColumnScreenField,
@@ -38,9 +39,7 @@ const STORAGE_KEYS = {
 };
 
 // System fields managed or rendered outside generated form sections.
-const EXCLUDED_SYSTEM_FIELDS = ['status'];
-
-const FIXED_SYSTEM_FIELDS = ['title', 'description'];
+const FIXED_SYSTEM_FIELDS = ALWAYS_VISIBLE_SYSTEM_FIELDS;
 
 /**
  * Default work-item form values. Single source of truth for both initial
@@ -278,7 +277,6 @@ class WorkItemFormStore {
         f.is_required &&
         f.field_type === 'system' &&
         isCreateSystemFieldRenderable(f.field_identifier) &&
-        !EXCLUDED_SYSTEM_FIELDS.includes(f.field_identifier) &&
         !FIXED_SYSTEM_FIELDS.includes(f.field_identifier)
     );
   }

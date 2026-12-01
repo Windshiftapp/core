@@ -1,3 +1,5 @@
+import { filterRowHasOperand, isNullOperator } from '../features/shared/filterOperators.js';
+
 function normalize(value) {
   return String(value ?? '').toLowerCase();
 }
@@ -13,7 +15,192 @@ function matchesField(field, identifier) {
   );
 }
 
+// The filter-row control type. Value sources that need a picker render as
+// enums/users while still keeping the backend value type for serialization.
+export function qlFilterType(field) {
+  const source = field?.value_help?.source;
+  if (source === 'users' || source === 'teams') return 'user';
+  if (source) return 'enum';
+  if (field?.value_type === 'string') return 'text';
+  return field?.value_type || field?.field_type || 'text';
+}
+
+export function resolveQlCompletionField(catalog, filterField) {
+  if (!filterField || !catalog) return null;
+  const fields = catalog.fields || [];
+
+  // An explicit custom-field id pins the row to exactly one field. Legacy
+  // `cf_<name>` ids and display labels are not unique across custom fields, so
+  // a miss means unavailable, never a substitute with the same name.
+  if (filterField.customFieldId != null) {
+    const wanted = `cfid_${filterField.customFieldId}`;
+    const match = fields.find((field) => normalize(field.name) === normalize(wanted));
+    return match ? withFilterType(match) : null;
+  }
+
+  const stableIdentifiers = [];
+  if (filterField.id != null) stableIdentifiers.push(String(filterField.id));
+
+  // Stable names first, then aliases, so a legacy alias never loses to a
+  // built-in field whose display label happens to match. The label is last
+  // resort and only for rows without an explicit id.
+  let match = fields.find((field) =>
+    stableIdentifiers.some((identifier) => normalize(field.name) === normalize(identifier))
+  );
+  if (!match) {
+    match = fields.find((field) =>
+      stableIdentifiers.some((identifier) =>
+        (field.aliases || []).some((alias) => normalize(alias) === normalize(identifier))
+      )
+    );
+  }
+  if (!match && stableIdentifiers.length === 0 && filterField.name) {
+    match = fields.find((field) => matchesField(field, filterField.name));
+  }
+  return match ? withFilterType(match) : null;
+}
+
+function withFilterType(match) {
+  const resolved = completionFieldToFilterField(match);
+  resolved.type = qlFilterType(match);
+  return resolved;
+}
+
+// A restored or edited row is exactly one of these states:
+//   empty        no field yet; ignored by Apply/Save
+//   ok           field, operator, and operand are present and supported
+//   incomplete   field chosen but the operand is missing
+//   needs_repair the saved field/operator no longer exists or would change meaning
+//   pending      the catalog needed to validate the row is loading or failed
+// Only `empty` and `ok` rows may be applied or saved.
+export const FILTER_ROW_STATE = {
+  EMPTY: 'empty',
+  OK: 'ok',
+  INCOMPLETE: 'incomplete',
+  NEEDS_REPAIR: 'needs_repair',
+  PENDING: 'pending',
+};
+
+const BLOCKING_STATES = new Set([
+  FILTER_ROW_STATE.INCOMPLETE,
+  FILTER_ROW_STATE.NEEDS_REPAIR,
+  FILTER_ROW_STATE.PENDING,
+]);
+
+function withFilterRowState(row, state, reason = null) {
+  return {
+    ...row,
+    validationState: state,
+    invalid: BLOCKING_STATES.has(state),
+    invalidReason: reason,
+  };
+}
+
+// Mirrors the QL serializer's quoting decision: numbers and booleans emit bare,
+// everything else is quoted. A stored row whose field type would now serialize
+// the same operand differently has changed meaning (e.g. projectId "7" -> 7).
+function valueSerializedUnquoted(field) {
+  const type =
+    field?.type === 'user' || field?.type === 'reference'
+      ? field.type
+      : field?.valueType || field?.type;
+  return type === 'number' || type === 'boolean';
+}
+
+// Validate a row whose field is already resolved against the current catalog.
+// This is the single source of truth for Apply/Save gating.
+export function validateFilterRow(row) {
+  if (!row?.field) return withFilterRowState(row, FILTER_ROW_STATE.EMPTY);
+  // Metadata that has not been checked against a current catalog cannot be
+  // certified by an operand edit; keep the row pending until it is resolved.
+  if (row.fieldStale === true) {
+    return withFilterRowState(row, FILTER_ROW_STATE.PENDING, 'validation_pending');
+  }
+  if (row.fieldUnavailable) {
+    return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'field_unavailable');
+  }
+  const operators = row.field?.completion?.operators;
+  if (Array.isArray(operators) && operators.length > 0 && !operators.includes(row.operator)) {
+    return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'operator_unsupported');
+  }
+  if (row.needsValueRepair === true || row.invalidReason === 'value_type_changed') {
+    return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'value_type_changed');
+  }
+  if (!filterRowHasOperand(row)) {
+    return withFilterRowState(row, FILTER_ROW_STATE.INCOMPLETE, 'value_required');
+  }
+  return withFilterRowState(row, FILTER_ROW_STATE.OK);
+}
+
+// Mark rows that cannot be validated yet (catalog loading or unavailable).
+// They block Apply/Save until a retry resolves them.
+export function markFilterRowsPending(rows, reason = 'validation_pending') {
+  return (rows || []).map((row) =>
+    row?.field
+      ? withFilterRowState({ ...row, fieldStale: true }, FILTER_ROW_STATE.PENDING, reason)
+      : withFilterRowState(row, FILTER_ROW_STATE.EMPTY)
+  );
+}
+
+export function filterRowsBlocking(rows) {
+  return (rows || []).some((row) => row?.invalid === true);
+}
+
+export function filterRowsPending(rows) {
+  return (rows || []).some((row) => row?.validationState === FILTER_ROW_STATE.PENDING);
+}
+
+// Refresh one saved filter row without rewriting it. A field that no longer
+// exists or an operator the current field no longer supports leaves the row
+// visibly invalid; callers must require an explicit replacement instead of
+// substituting a different predicate.
+export function resolveQlFilterRow(catalog, row) {
+  if (!row) return row;
+  if (!catalog) {
+    const stale = { ...row, fieldStale: true };
+    return stale.field
+      ? withFilterRowState(stale, FILTER_ROW_STATE.PENDING, 'validation_pending')
+      : withFilterRowState(stale, FILTER_ROW_STATE.EMPTY);
+  }
+  const field = resolveQlCompletionField(catalog, row.field);
+  if (!field) {
+    return validateFilterRow({
+      ...row,
+      fieldStale: false,
+      fieldUnavailable: true,
+      invalidReason: null,
+    });
+  }
+  // Keep an outstanding meaning change across resolves: the first resolve
+  // rewrites the descriptor, so comparing it with itself would clear the flag
+  // before the user has replaced the operand. The dedicated flag also survives
+  // a pending (catalog unavailable) pass, which rewrites invalidReason. Null
+  // checks have no operand, so their predicate is unchanged by a value-type
+  // shift.
+  const needsValueRepair =
+    !isNullOperator(row.operator) &&
+    (row.needsValueRepair === true ||
+      row.invalidReason === 'value_type_changed' ||
+      (row.field != null &&
+        valueSerializedUnquoted(row.field) !== valueSerializedUnquoted(field) &&
+        filterRowHasOperand(row)));
+  return validateFilterRow({
+    ...row,
+    field,
+    fieldStale: false,
+    fieldUnavailable: false,
+    needsValueRepair,
+    invalidReason: needsValueRepair ? 'value_type_changed' : null,
+  });
+}
+
+// A saved filter can carry an old completion snapshot. When a current catalog
+// is available it wins, so pickers never offer operators the backend dropped.
 export function findQlCompletionField(catalog, filterField) {
+  if (catalog) {
+    const resolved = resolveQlCompletionField(catalog, filterField);
+    if (resolved) return resolved.completion;
+  }
   if (filterField?.completion) return filterField.completion;
 
   const identifiers = [filterField?.id];
@@ -38,6 +225,9 @@ export function completionFieldToFilterField(field) {
     customFieldId: customFieldId ? Number(customFieldId) : undefined,
     name: field?.label || field?.name || '',
     type: field?.field_type || field?.value_type || 'text',
+    // Keep the backend value type separate from the display type so ID
+    // filters serialize unquoted even when their UI uses an enum picker.
+    valueType: field?.value_type || '',
     description: field?.description || '',
     isCustom: Boolean(customFieldId),
     completion: field,

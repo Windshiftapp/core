@@ -4,12 +4,25 @@
   import X from '@lucide/svelte/icons/x';
   import { queryLanguage } from '../api/queryLanguage.js';
   import { t } from '../stores/i18n.svelte.js';
+  import { getBuiltinField, BUILTIN_FIELDS } from '../stores/fieldConfig.js';
   import BasePicker from './BasePicker.svelte';
   import { controlSizeClasses } from '../utils/controlSizes.js';
-  import {
-    completionFieldToFilterField,
-    findQlCompletionField,
-  } from '../utils/qlCompletion.js';
+  import { completionFieldToFilterField, qlFilterType } from '../utils/qlCompletion.js';
+
+  // 'ql-filter' is sourced from the backend query-language catalog; every
+  // other context derives its choices from the shared built-in field catalog's
+  // capability for that operation.
+  const CONTEXT_CAPABILITIES = {
+    'action-write': 'write',
+    'action-condition': 'condition',
+    'action-trigger': 'updateTrigger',
+    'item-field-source': 'itemSource',
+    screen: 'screen',
+    card: 'card',
+    'list-column': 'listColumn',
+  };
+
+  const CATEGORY_ORDER = ['basic', 'people', 'dates', 'workflow', 'automation', 'other'];
 
   let {
     placeholder = '',
@@ -17,13 +30,9 @@
     disabled = false,
     fieldGroups = null,
     customFieldItems = null,
-    excludedFieldIds = [],
-    includeAggregates = false,
-    // 'catalog' surfaces every item field the QL backend accepts (used by the
-    // filter builders) instead of the curated subset, so new backend fields
-    // cannot drift out of reach. 'standard' keeps the curated list for the
-    // action editors, which only support a fixed set of writable fields.
-    fieldSource = 'standard',
+    // Which capability decides the built-in field choices. Pass fieldGroups
+    // when a caller owns a non-work-item catalog (assets).
+    context = 'all',
     onSelect = () => {},
     onClear = () => {}
   } = $props();
@@ -47,108 +56,111 @@
     return { name: field || fieldKey, description: '' };
   }
 
-  // Catalog fields have no `pickers.fields` entry, so map the few identity
-  // fields users look for by name and fall back to the raw catalog label.
-  const CATALOG_FIELD_LABELS = {
-    key: () => t('common.key'),
-    id: () => t('common.id'),
-    parent: () => getFieldTranslation('parent').name,
-  };
-
-  function catalogFieldName(field) {
-    return CATALOG_FIELD_LABELS[field.name]?.() || field.label || field.name;
+  function translatedName(fieldKey, fallback) {
+    const translated = getFieldTranslation(fieldKey).name;
+    return translated === fieldKey ? fallback : translated;
   }
 
-  // Normalize the QL value type to the vocabulary the filter rows render.
-  function catalogFilterType(field) {
-    const source = field.value_help?.source;
-    if (source === 'users' || source === 'teams') return 'user';
-    if (source) return 'enum';
-    if (field.value_type === 'string') return 'text';
-    return field.value_type || 'text';
+  function categoryLabel(categoryKey) {
+    return categoryKey && categoryKey !== 'other'
+      ? t(`pickers.fieldCategories.${categoryKey}`)
+      : null;
   }
 
-  // Standard fields grouped by category
-  const curatedFieldGroups = $derived((fieldGroups || [
-    {
-      category: t('pickers.fieldCategories.basic'),
-      fields: [
-        { id: 'title', name: getFieldTranslation('title').name, type: 'text', description: getFieldTranslation('title').description },
-        { id: 'description', name: getFieldTranslation('description').name, type: 'text', description: getFieldTranslation('description').description },
-        { id: 'status', name: getFieldTranslation('status').name, type: 'enum', description: getFieldTranslation('status').description },
-        { id: 'priority', name: getFieldTranslation('priority').name, type: 'enum', description: getFieldTranslation('priority').description },
-        { id: 'itemType', name: getFieldTranslation('type').name, type: 'enum', description: getFieldTranslation('type').description }
-      ]
-    },
-    {
-      category: t('pickers.fieldCategories.people'),
-      fields: [
-        { id: 'assignee', name: getFieldTranslation('assignee').name, type: 'user', description: getFieldTranslation('assignee').description },
-        { id: 'reporter', name: getFieldTranslation('reporter').name, type: 'user', description: getFieldTranslation('reporter').description }
-      ]
-    },
-    {
-      category: t('pickers.fieldCategories.dates'),
-      fields: [
-        { id: 'createdAt', name: getFieldTranslation('createdAt').name, type: 'date', description: getFieldTranslation('createdAt').description },
-        { id: 'updatedAt', name: getFieldTranslation('updatedAt').name, type: 'date', description: getFieldTranslation('updatedAt').description },
-        { id: 'dueDate', name: getFieldTranslation('dueDate').name, type: 'date', description: getFieldTranslation('dueDate').description },
-        { id: 'startDate', name: getFieldTranslation('startDate').name, type: 'date', description: getFieldTranslation('startDate').description },
-        { id: 'endDate', name: getFieldTranslation('endDate').name, type: 'date', description: getFieldTranslation('endDate').description }
-      ]
-    },
-    {
-      category: t('pickers.fieldCategories.workflow'),
-      fields: [
-        { id: 'milestone', name: getFieldTranslation('milestone').name, type: 'enum', description: getFieldTranslation('milestone').description },
-        { id: 'iteration', name: getFieldTranslation('iteration').name, type: 'enum', description: getFieldTranslation('iteration').description },
-        { id: 'labels', name: getFieldTranslation('labels').name, type: 'enum', description: getFieldTranslation('labels').description }
-      ]
-    },
-    ...(includeAggregates
-      ? [
-          {
-            category: t('pickers.fieldCategories.automation'),
-            fields: [
-              { id: 'open_child_count', name: getFieldTranslation('openChildCount').name, type: 'number', description: getFieldTranslation('openChildCount').description },
-              { id: 'open_descendant_count', name: getFieldTranslation('openDescendantCount').name, type: 'number', description: getFieldTranslation('openDescendantCount').description }
-            ]
-          }
-        ]
-      : []),
-  ]).map((group) => ({
-    ...group,
-    fields: group.fields.map((field) => ({
-      ...field,
-      completion: findQlCompletionField(completionCatalog, field),
-    })),
-  })));
+  function matchesContext(field, contextName) {
+    const capability = CONTEXT_CAPABILITIES[contextName];
+    if (!capability) return true;
+    if (capability === 'screen') return Boolean(field.capabilities?.screen?.available);
+    return Boolean(field.capabilities?.[capability]);
+  }
 
-  // Catalog fields not covered by the curated groups (key, id, parent, …) are
-  // appended ungrouped, so the filter picker always matches the backend QL
-  // catalog (GH #328).
-  const standardFields = $derived.by(() => {
-    if (fieldSource !== 'catalog' || !completionCatalog) return curatedFieldGroups;
+  function fieldDescriptor(field) {
+    const fieldKey = field.i18nKey || field.identifier;
+    const translated = getFieldTranslation(fieldKey);
+    return {
+      id: field.identifier,
+      name: translated.name === fieldKey ? field.name : translated.name,
+      type: field.pickerType || field.type,
+      description: translated.description,
+      category: field.category || 'workflow',
+    };
+  }
 
-    const covered = new Set();
-    for (const group of curatedFieldGroups) {
-      for (const field of group.fields) {
-        covered.add(field.id);
-        if (field.completion?.name) covered.add(field.completion.name);
-      }
+  function groupDescriptors(fields) {
+    const buckets = new Map();
+    for (const field of fields) {
+      const key = field.category || 'other';
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(field);
     }
-    const extra = (completionCatalog.fields || [])
-      .filter((field) => !/^cfid_\d+$/i.test(field.name) && !covered.has(field.name))
-      .map((field) => ({
-        ...completionFieldToFilterField(field),
-        name: catalogFieldName(field),
-        type: catalogFilterType(field),
-      }));
+    return CATEGORY_ORDER.filter((key) => buckets.has(key)).map((key) => ({
+      category: categoryLabel(key),
+      fields: buckets.get(key),
+    }));
+  }
 
-    return extra.length
-      ? [...curatedFieldGroups, { category: null, fields: extra }]
-      : curatedFieldGroups;
+  // Built-in fields grouped by their catalog category.
+  const builtinFieldGroups = $derived(
+    groupDescriptors(
+      BUILTIN_FIELDS.filter((field) => matchesContext(field, context)).map(fieldDescriptor)
+    )
+  );
+
+  // Catalog-only fields (and operation-specific aliases such as statusId or
+  // creator) have no shared picker translation. Keep their distinct catalog
+  // identity visible instead of collapsing them onto one built-in label.
+  const LABEL_ACRONYMS = new Set(['id', 'url', 'sla', 'api', 'ql', 'scm']);
+
+  function humanizeFieldName(name) {
+    return String(name)
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .split(/[\s_]+/)
+      .filter(Boolean)
+      .map((word) => {
+        const lower = word.toLowerCase();
+        if (LABEL_ACRONYMS.has(lower)) return lower.toUpperCase();
+        return word.charAt(0).toUpperCase() + word.slice(1);
+      })
+      .join(' ');
+  }
+
+  function builtinForCatalogField(field) {
+    for (const name of [field.name, ...(field.aliases || [])]) {
+      const builtin = getBuiltinField(name);
+      if (builtin) return builtin;
+    }
+    return null;
+  }
+
+  function qlFieldName(field, builtin) {
+    const canonical =
+      builtin && (field.name === builtin.identifier || field.name === builtin.i18nKey);
+    if (canonical) return translatedName(builtin.i18nKey || builtin.identifier, builtin.name);
+    return humanizeFieldName(field.label || field.name);
+  }
+
+  // QL filter choices come from the backend catalog, so the picker can never
+  // offer a field the generator cannot resolve. Built-in metadata only supplies
+  // friendly labels and grouping.
+  const qlFieldGroups = $derived.by(() => {
+    if (!completionCatalog) return [];
+    const descriptors = [];
+    for (const field of completionCatalog.fields || []) {
+      if (/^cfid_\d+$/i.test(field.name)) continue;
+      const builtin = builtinForCatalogField(field);
+      descriptors.push({
+        ...completionFieldToFilterField(field),
+        name: qlFieldName(field, builtin),
+        type: qlFilterType(field),
+        category: builtin?.category || 'other',
+      });
+    }
+    return groupDescriptors(descriptors);
   });
+
+  const standardFields = $derived(
+    fieldGroups || (context === 'ql-filter' ? qlFieldGroups : builtinFieldGroups)
+  );
 
   // Flatten the grouped catalog for BasePicker, tagging each field with the
   // category header it renders under.
@@ -156,12 +168,12 @@
     const items = [];
     for (const group of standardFields) {
       for (const field of group.fields) {
-        if (!excludedFieldIds.includes(field.id)) items.push({ ...field, group: group.category });
+        items.push({ ...field, group: group.category });
       }
     }
     const customGroup = t('pickers.customFields');
     for (const field of customFields) {
-      if (!excludedFieldIds.includes(field.id)) items.push({ ...field, group: customGroup });
+      items.push({ ...field, group: customGroup });
     }
     return items;
   });
@@ -200,6 +212,7 @@
     const labels = {
       text: t('pickers.fieldTypes.text'),
       number: t('pickers.fieldTypes.number'),
+      duration: t('pickers.fieldTypes.duration'),
       date: t('pickers.fieldTypes.date'),
       enum: t('pickers.fieldTypes.select'),
       boolean: t('pickers.fieldTypes.boolean'),
@@ -217,6 +230,7 @@
     const colors = {
       text: 'bg-ds-accent-blue-subtle text-ds-text-accent-blue',
       number: 'bg-ds-accent-green-subtle text-ds-text-accent-green',
+      duration: 'bg-ds-accent-green-subtle text-ds-text-accent-green',
       date: 'bg-ds-accent-purple-subtle text-ds-text-accent-purple',
       enum: 'bg-ds-accent-orange-subtle text-ds-text-accent-orange',
       boolean: 'bg-ds-background-neutral text-ds-text-subtle',

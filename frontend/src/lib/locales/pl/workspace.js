@@ -784,6 +784,13 @@ export default {
     selectPriorities: 'Wybierz priorytety...',
     searchItems: 'Szukaj elementów...',
     addFieldFilter: 'Dodaj filtr pola',
+    unavailable: 'niedostępne',
+    unsupported: 'nieobsługiwane',
+    savedFilterFieldUnavailable: 'To pole nie jest już dostępne. Zastąp je lub usuń wiersz.',
+    savedFilterOperatorUnsupported: 'Porównanie „{operator}” nie jest już obsługiwane dla tego pola. Wybierz obsługiwane porównanie lub usuń wiersz.',
+    savedFilterInvalid: 'Ten zapisany filtr używa opcji, której bieżące pole już nie obsługuje. Napraw lub usuń odpowiedni wiersz przed zastosowaniem.',
+    savedFilterMeaningChanged: 'Przywrócenie tego wiersza zmieni to, co filtruje. Ponownie wybierz wartość lub usuń wiersz.',
+    savedFilterValidationPending: 'Trwa weryfikacja tego zapisanego filtra. Zastosuj i Zapisz pozostają wyłączone do jej zakończenia.',
     clearSearch: 'Wyczyść wyszukiwanie',
 
     // Edytor zapytań

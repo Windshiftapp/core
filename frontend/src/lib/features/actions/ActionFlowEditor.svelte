@@ -322,7 +322,7 @@
         value_display_name: '',
       };
     }
-    const fieldName = field.id === 'milestone' ? 'milestone_ids' : backendFieldName(field);
+    const fieldName = backendFieldName(field, 'write');
     const updates = {
       target: 'column',
       custom_field_id: 0,
@@ -679,9 +679,10 @@
         <FieldSelector
           customFieldItems={lookup('customFields').items}
           placeholder={t('actions.config.anyField')}
+          context="action-trigger"
           selectedField={getFieldSelectorValue(selectedNode.data?.config)}
           onSelect={(field) => {
-            store.updateNodeConfig(selectedNode.id, { field_name: backendFieldName(field) });
+            store.updateNodeConfig(selectedNode.id, { field_name: backendFieldName(field, 'updateTrigger') });
           }}
           onClear={() => store.updateNodeConfig(selectedNode.id, { field_name: '' })}
         />
@@ -777,8 +778,8 @@
         <label for="config-set-field-name" class="block text-xs font-medium mb-1">{t('actions.config.fieldName')}</label>
         <FieldSelector
           customFieldItems={lookup('customFields').items}
+          context="action-write"
           selectedField={getFieldSelectorValue(selectedNode.data?.config)}
-          excludedFieldIds={['itemType', 'createdAt', 'updatedAt', 'labels']}
           onSelect={(field) => {
             store.updateNodeConfig(selectedNode.id, setFieldConfigForSelection(field));
           }}
@@ -869,9 +870,9 @@
           />
           <FieldSelector
             customFieldItems={lookup('customFields').items}
+            context="action-condition"
             selectedField={getConditionSelectorValue(selectedNode.data?.config)}
-            includeAggregates
-            onSelect={(field) => store.updateNodeConfig(selectedNode.id, { field_name: withConditionScope(selectedNode.data?.config?.field_name, backendFieldName(field)) })}
+            onSelect={(field) => store.updateNodeConfig(selectedNode.id, { field_name: withConditionScope(selectedNode.data?.config?.field_name, backendFieldName(field, 'condition')) })}
             onClear={() => store.updateNodeConfig(selectedNode.id, { field_name: '' })}
           />
         </div>

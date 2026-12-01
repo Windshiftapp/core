@@ -52,7 +52,7 @@
   onMount(() => {
     async function restoreAndSearch() {
       currentPage = 1;
-      store.restoreFromURL();
+      await store.restoreFromURL();
       await store.executeSearch({ page: 1, limit: itemsPerPage });
     }
 
@@ -61,15 +61,20 @@
     }
 
     window.addEventListener('popstate', handleHistoryNavigation);
-    // Hydrate synchronously before yielding to reference-data requests. This
-    // prevents a fast first keystroke from being overwritten when those
-    // requests finish, while executeSearch still waits for workspace names.
-    store.restoreFromURL();
+    // Hydrate URL state before reference-data requests. restoreFromURL sets
+    // the non-filter fields synchronously, then refreshes dynamic filters
+    // against the current catalog before the first search runs.
     const startupSearchVersion = explicitSearchVersion;
-    void store.loadReferenceData().then(() => {
-      if (explicitSearchVersion !== startupSearchVersion) return;
-      return store.executeSearch({ page: 1, limit: itemsPerPage });
-    });
+    void store
+      .restoreFromURL()
+      .then(() => {
+        if (explicitSearchVersion !== startupSearchVersion) return;
+        return store.loadReferenceData();
+      })
+      .then(() => {
+        if (explicitSearchVersion !== startupSearchVersion) return;
+        return store.executeSearch({ page: 1, limit: itemsPerPage });
+      });
 
     return () => window.removeEventListener('popstate', handleHistoryNavigation);
   });

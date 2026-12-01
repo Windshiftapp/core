@@ -3044,7 +3044,7 @@ func (r *AssetRepository) GetCQLCustomFieldMap(setID int) (cql.CustomFieldMap, e
 		if info.Kind == cql.CFKindLinking {
 			info.MirrorOfFieldID, info.AllowedTargetTypes = cql.LinkingFieldOptions(options)
 		}
-		cfMap[name] = info
+		cfMap.AddCustomField(name, info)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to iterate custom fields: %w", err)

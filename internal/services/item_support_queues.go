@@ -23,6 +23,10 @@ type QueueView struct {
 	Builtin     bool    `json:"builtin"`
 	Position    int     `json:"position"`
 	Count       int64   `json:"count"`
+	// Invalid marks a stored predicate the QL generator can no longer compile
+	// (for example a pre-upgrade operator). The queue stays listed with a zero
+	// count so its editor can repair it; it is never executed.
+	Invalid bool `json:"invalid,omitempty"`
 }
 
 // QueueScope identifies where queues are stored: a collection or the
@@ -338,7 +342,15 @@ func (s *ItemApplicationService) fillQueueCounts(ctx context.Context, userID int
 	for i := range views {
 		resolved, err := s.crud.resolveItemListQLContext(ctx, views[i].QL, 0, "", userID)
 		if err != nil {
-			return err
+			// Only a predicate the QL layer rejects is repairable. Storage or
+			// context failures are real errors, not a reason to tell the user
+			// to repair a valid filter.
+			if !errors.Is(err, ErrQLQuery) {
+				return err
+			}
+			views[i].Invalid = true
+			views[i].Count = 0
+			continue
 		}
 		queries = append(queries, repository.QueueCountQuery{
 			Key:     strconv.Itoa(i),

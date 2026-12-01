@@ -29,7 +29,7 @@
   const systemFields = LIST_COLUMN_FIELDS.map(f => ({
     identifier: f.identifier,
     name: f.name,
-    required: f.listColumn.required
+    required: f.capabilities.listColumn.required
   }));
 
   // Width options

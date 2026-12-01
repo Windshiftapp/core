@@ -1,9 +1,10 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { collections } from '../../api/collections.js';
+  import { queryLanguage } from '../../api/queryLanguage.js';
   import { navigate } from '../../router.js';
   import { t } from '../../stores/i18n.svelte.js';
-  import { errorToast, warningToast } from '../../stores/toasts.svelte.js';
+  import { errorToast, surfaceError, warningToast } from '../../stores/toasts.svelte.js';
   import Filter from '@tabler/icons-svelte-runes/icons/filter';
   import Search from '@tabler/icons-svelte-runes/icons/search';
   import Card from '../../components/Card.svelte';
@@ -13,6 +14,7 @@
   import { applyCollectionPrivacyToggle, buildCollectionAssociationUpdate } from './collectionService.js';
   import QlQueryBar from '../shared/QlQueryBar.svelte';
   import { createWorkItemSearchStore } from '../../stores/searchStore.svelte.js';
+  import { filterRowsBlocking, markFilterRowsPending, resolveQlFilterRow } from '../../utils/qlCompletion.js';
   import { createWorkItemSearchHandlers } from '../../composables/useWorkItemSearch.svelte.js';
   import {
     decorateWorkItems,
@@ -72,6 +74,10 @@
   let sidebarCollapsed = $state(false);
   let boardConfig = $state(null);
   let listColumns = $state([...DEFAULT_LIST_COLUMNS]);
+  // False until the collection's saved filter rows are installed. Metadata
+  // PATCHes must keep the stored predicate until then, so a toggle during
+  // hydration cannot write the empty draft editor.
+  let filtersHydrated = $state(false);
 
   let itemTypes = $derived(workspaceDataStore.itemTypes);
   let customFieldDefinitions = $derived(workspaceDataStore.customFieldDefinitions);
@@ -129,7 +135,8 @@
     } else {
       boardConfig = null;
       listColumns = [...DEFAULT_LIST_COLUMNS];
-      store.restoreFromURL();
+      await store.restoreFromURL();
+      filtersHydrated = true;
       if (storeState.hasFilters) {
         await store.executeSearch({ page: currentPage, limit: itemsPerPage });
       }
@@ -146,10 +153,11 @@
       slugSaved = !!(collection.is_public && collection.public_slug);
       await loadBoardConfiguration(collection.id);
       if (restoreURLQuery) {
-        store.restoreFromURL();
+        await store.restoreFromURL();
       } else {
         await hydrateFromCollection(collection);
       }
+      filtersHydrated = true;
       await store.executeSearch({ page: 1, limit: itemsPerPage });
 
       const url = new URL(window.location.href);
@@ -208,12 +216,15 @@
     const filterState = parseFilterState(collection.filter_state);
 
     if (filterState) {
+      const dynamicFields = await resolveSavedDynamicFilters(
+        Array.isArray(filterState.dynamicFields) ? filterState.dynamicFields : []
+      );
       store.hydrate({
         workspaces: Array.isArray(filterState.workspaces) ? filterState.workspaces : [],
         statuses: Array.isArray(filterState.statuses) ? filterState.statuses : [],
         priorities: Array.isArray(filterState.priorities) ? filterState.priorities : [],
         search: filterState.search || '',
-        dynamicFields: Array.isArray(filterState.dynamicFields) ? filterState.dynamicFields : [],
+        dynamicFields,
       });
     } else if (storedQl.trim()) {
       // Legacy collection with QL but no persisted builder state. Try to
@@ -224,6 +235,22 @@
       await store.tryHydrateFromQl(storedQl);
     } else {
       store.hydrate({});
+    }
+  }
+
+  // Saved filter_state can carry a completion snapshot from an older catalog.
+  // Refresh both the field identity and its operator set before the rows are
+  // used for editing or execution. A catalog that is unavailable leaves the
+  // rows pending so nothing unvalidated can run.
+  async function resolveSavedDynamicFilters(fields) {
+    if (!Array.isArray(fields) || fields.length === 0) return [];
+    try {
+      const catalog = await queryLanguage.getCatalog();
+      if (!catalog) return markFilterRowsPending(fields, 'validation_failed');
+      return fields.map((row) => resolveQlFilterRow(catalog, row));
+    } catch (error) {
+      surfaceError(error, { context: 'refreshSavedFilterMetadata', silent: true });
+      return markFilterRowsPending(fields, 'validation_failed');
     }
   }
 
@@ -291,11 +318,17 @@
   // ===== Public sharing =====
 
   function buildCollectionUpdate(overrides = {}) {
+    // A filter that needs repair (or has not been hydrated yet) must not be
+    // written: metadata-only updates keep the stored predicate until the user
+    // repairs it explicitly.
+    const queryFields =
+      hasBlockingFilters || !filtersHydrated
+        ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
+        : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
     return {
       name: currentCollection.name,
       description: currentCollection.description || null,
-      ql_query: qlQuery,
-      filter_state: rawMode ? null : serializeFilterState(),
+      ...queryFields,
       workspace_id: currentCollection.workspace_id ?? null,
       category_id: currentCollection.category_id ?? null,
       is_private: currentCollection.is_private ?? false,
@@ -323,9 +356,13 @@
 
   async function preparePublicSharing(revision) {
     if (!currentCollection) throw new Error('Collection not found.');
-    if (currentCollection.ql_query === qlQuery) return;
+    const queryFields =
+      hasBlockingFilters || !filtersHydrated
+        ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
+        : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
+    if (currentCollection.ql_query === queryFields.ql_query) return;
     const collectionId = currentCollection.id;
-    const update = { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
+    const update = queryFields;
     const updated = await collections.update(collectionId, update);
     if (currentCollection?.id === collectionId) {
       currentCollection = { ...currentCollection, ...update, sharing_revision: updated.sharing_revision };
@@ -419,8 +456,6 @@
         currentCollection.id,
         buildCollectionAssociationUpdate({
           collection: currentCollection,
-          qlQuery,
-          filterState: rawMode ? null : serializeFilterState(),
           workspaceId,
         })
       );
@@ -443,6 +478,7 @@
 
   let trimmedCollectionName = $derived((currentCollection?.name || '').trim());
   let trimmedQlQuery = $derived(qlQuery.trim());
+  let hasBlockingFilters = $derived(filterRowsBlocking(dynamicFilters));
   let canSubmitCollection = $derived(
     Boolean(currentCollection && canManageCollection && trimmedCollectionName && trimmedQlQuery)
   );

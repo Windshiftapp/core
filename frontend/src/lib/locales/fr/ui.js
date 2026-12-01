@@ -93,6 +93,7 @@ export default {
     fieldTypes: {
       text: 'Texte',
       number: 'Nombre',
+      duration: 'Durée',
       date: 'Date',
       select: 'Sélection',
       multiselect: 'Sélection multiple',
@@ -116,6 +117,30 @@ export default {
       custom: 'Champs personnalisés',
     },
     fields: {
+      key: {
+        name: 'Clé',
+        description: "Clé de l'élément",
+      },
+      team: {
+        name: 'Équipe',
+        description: 'Équipe responsable',
+      },
+      project: {
+        name: 'Projet',
+        description: 'Projet associé',
+      },
+      storyPoints: {
+        name: 'Points de story',
+        description: "Estimation de l'effort en points",
+      },
+      timeInStatus: {
+        name: 'Temps dans le statut',
+        description: 'Temps passé dans le statut actuel',
+      },
+      sla: {
+        name: 'SLA',
+        description: "État de l'accord de niveau de service",
+      },
       title: { name: 'Titre', description: 'Titre de l’élément' },
       description: { name: 'Description', description: 'Description de l’élément' },
       status: { name: 'Statut', description: 'Statut actuel' },

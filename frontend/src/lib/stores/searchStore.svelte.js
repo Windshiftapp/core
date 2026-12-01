@@ -4,24 +4,18 @@ import { items } from '../api/items.js';
 import { queryLanguage } from '../api/queryLanguage.js';
 import { statusCategories as statusCategoriesApi, statuses } from '../api/workflows.js';
 import { confirm } from '../composables/useConfirm.js';
+import { isFilterRowActive } from '../features/shared/filterOperators.js';
 import { QLBuilder } from '../utils/ql.js';
-import { completionFieldToFilterField } from '../utils/qlCompletion.js';
+import {
+  completionFieldToFilterField,
+  filterRowsBlocking,
+  filterRowsPending,
+  markFilterRowsPending,
+  resolveQlFilterRow,
+} from '../utils/qlCompletion.js';
 import { t } from './i18n.svelte.js';
-import { warningToast } from './toasts.svelte.js';
+import { surfaceError, warningToast } from './toasts.svelte.js';
 import { workspacesStore } from './workspaces.svelte.js';
-
-// A dynamic filter carries a condition when it has a field plus a value, an
-// IN list, or a value-free null predicate. Null predicates are meaningful even
-// though their value and values are empty.
-function isMeaningfulDynamicFilter(filter) {
-  return Boolean(
-    filter?.field &&
-      (filter.operator === 'IS NULL' ||
-        filter.operator === 'IS NOT NULL' ||
-        filter.value !== '' ||
-        (filter.values && filter.values.length > 0))
-  );
-}
 
 /**
  * Factory that creates a fresh work-item search/filter store.
@@ -94,7 +88,9 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     ],
     ([$ws, $st, $pr, $q, $df, $raw, $rawQl]) => {
       if ($raw) return $rawQl.trim().length > 0;
-      const hasDyn = $df.some(isMeaningfulDynamicFilter);
+      // A blocking row counts as an active filter so a search attempt surfaces
+      // the repair error instead of silently doing nothing.
+      const hasDyn = $df.some((row) => isFilterRowActive(row) || row.invalid === true);
       return $ws.length > 0 || $st.length > 0 || $pr.length > 0 || $q.trim().length > 0 || hasDyn;
     }
   );
@@ -190,9 +186,28 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
   // Only the most recent request may update results, pagination, error, and
   // loading state; an earlier response that resolves late is discarded.
   let searchGeneration = 0;
+  // A URL restore may still be resolving the catalog when the user navigates
+  // again or edits a filter. Any newer action bumps this so the late response
+  // cannot overwrite the current state.
+  let urlRestoreGeneration = 0;
+
+  function invalidatePendingUrlRestore() {
+    urlRestoreGeneration += 1;
+  }
 
   async function executeSearch({ page = 1, limit = 50 } = {}) {
     const generation = ++searchGeneration;
+    if (filterRowsBlocking(get(dynamicFilters))) {
+      workItems.set([]);
+      pagination.set(null);
+      qlError.set(
+        filterRowsPending(get(dynamicFilters))
+          ? t('collections.savedFilterValidationPending')
+          : t('collections.savedFilterInvalid')
+      );
+      loadingItems.set(false);
+      return;
+    }
     const finalQl = get(qlQuery);
     if (!allowEmptyQuery && !finalQl?.trim()) {
       workItems.set([]);
@@ -227,6 +242,13 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
   // ===== Raw / builder mode transitions =====
   async function enterRawMode() {
     if (get(rawMode)) return;
+    // Raw mode snapshots the derived QL, which for a row that needs repair is
+    // the substituted predicate. Require an explicit repair first so switching
+    // editors cannot run a changed query.
+    if (filterRowsBlocking(get(dynamicFilters))) {
+      warningToast(t('collections.savedFilterInvalid'));
+      return;
+    }
     const confirmed = await confirm({
       title: t('collections.rawModeConfirmTitle'),
       message: t('collections.rawModeConfirmMessage'),
@@ -350,7 +372,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
       if (sp.length > 0) url.searchParams.set('priorities', sp.join(','));
       if (sq.trim()) url.searchParams.set('search', sq);
 
-      const dfSerializable = df.filter(isMeaningfulDynamicFilter);
+      const dfSerializable = df.filter((row) => isFilterRowActive(row) || row.invalid === true);
       if (dfSerializable.length > 0) {
         url.searchParams.set('dynamicFilters', JSON.stringify(dfSerializable));
       }
@@ -364,7 +386,8 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     window.history.pushState({}, '', url);
   }
 
-  function restoreFromURL() {
+  async function restoreFromURL() {
+    const generation = ++urlRestoreGeneration;
     const params = new URLSearchParams(window.location.search);
 
     // A restore can happen more than once while SearchPage stays mounted
@@ -434,10 +457,35 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     const dfParam = params.get('dynamicFilters');
     if (dfParam) {
       try {
-        dynamicFilters.set(JSON.parse(dfParam));
+        const rows = JSON.parse(dfParam);
+        const parsedRows = Array.isArray(rows) ? rows : [];
+        // Mark rows pending until the catalog validates them so a slow or
+        // failed load can never execute an unvalidated saved predicate.
+        dynamicFilters.set(markFilterRowsPending(parsedRows));
+        await resolveUrlDynamicFilters(parsedRows, generation);
       } catch (err) {
-        console.error('Failed to parse dynamic filters from URL:', err);
+        surfaceError(err, { context: 'restoreDynamicFiltersFromURL', silent: true });
       }
+    }
+  }
+
+  // URL state can outlive the catalog that produced it. Refresh field metadata
+  // and mark unsupported rows invalid before they are displayed or executed.
+  // A newer navigation or edit discards the response.
+  async function resolveUrlDynamicFilters(rows, generation) {
+    if (rows.length === 0) return;
+    try {
+      const catalog = await queryLanguage.getCatalog();
+      if (generation !== urlRestoreGeneration) return;
+      if (!catalog) {
+        dynamicFilters.set(markFilterRowsPending(rows, 'validation_failed'));
+        return;
+      }
+      dynamicFilters.set(rows.map((row) => resolveQlFilterRow(catalog, row)));
+    } catch (err) {
+      if (generation !== urlRestoreGeneration) return;
+      surfaceError(err, { context: 'refreshUrlDynamicFilters', silent: true });
+      dynamicFilters.set(markFilterRowsPending(rows, 'validation_failed'));
     }
   }
 
@@ -445,19 +493,36 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     subscribe: combined.subscribe,
 
     // ===== Filter setters =====
-    setSearchQuery: (q) => searchQuery.set(q),
-    setSelectedWorkspaces: (ids) => selectedWorkspaces.set(ids),
-    setSelectedStatuses: (ids) => selectedStatuses.set(ids),
-    setSelectedPriorities: (ids) => selectedPriorities.set(ids),
-    setDynamicFilters: (filters) => dynamicFilters.set(filters),
+    setSearchQuery: (q) => {
+      invalidatePendingUrlRestore();
+      searchQuery.set(q);
+    },
+    setSelectedWorkspaces: (ids) => {
+      invalidatePendingUrlRestore();
+      selectedWorkspaces.set(ids);
+    },
+    setSelectedStatuses: (ids) => {
+      invalidatePendingUrlRestore();
+      selectedStatuses.set(ids);
+    },
+    setSelectedPriorities: (ids) => {
+      invalidatePendingUrlRestore();
+      selectedPriorities.set(ids);
+    },
+    setDynamicFilters: (filters) => {
+      invalidatePendingUrlRestore();
+      dynamicFilters.set(filters);
+    },
 
     addDynamicFilter() {
+      invalidatePendingUrlRestore();
       dynamicFilters.update((current) => [
         ...current,
         { field: null, operator: '=', value: '', values: [] },
       ]);
     },
     updateDynamicFilter(index, filter) {
+      invalidatePendingUrlRestore();
       dynamicFilters.update((current) => {
         const next = [...current];
         next[index] = filter;
@@ -465,6 +530,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
       });
     },
     removeDynamicFilter(index) {
+      invalidatePendingUrlRestore();
       dynamicFilters.update((current) => current.filter((_, i) => i !== index));
     },
 
@@ -485,6 +551,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
       rawQl = null,
     } = {}) {
       // Reset everything first so a hydrate is idempotent.
+      invalidatePendingUrlRestore();
       selectedWorkspaces.set([]);
       selectedStatuses.set([]);
       selectedPriorities.set([]);
@@ -518,6 +585,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
 
     // ===== Clear =====
     clearFilters() {
+      invalidatePendingUrlRestore();
       searchQuery.set('');
       selectedWorkspaces.set([]);
       selectedStatuses.set([]);

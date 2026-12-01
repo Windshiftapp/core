@@ -160,8 +160,23 @@ func (g *SQLGenerator) generateNode(node *ASTNode) (sql string, args []any, err 
 
 // generateNullCheck rewrites non-scalar custom fields as (NOT) EXISTS.
 func (g *SQLGenerator) generateNullCheck(node *ASTNode) (sql string, args []any, err error) {
+	if node.Left.Type == NodeIdentifier {
+		if err := g.validateFieldOperator(node.Left.Value, node.Operator); err != nil {
+			return "", nil, err
+		}
+	}
 	negated := strings.EqualFold(node.Operator, "IS NOT NULL")
 	if node.Left.Type == NodeIdentifier {
+		// Labels are an item join table, not a scalar column, so "has any
+		// label" is an EXISTS check rather than an IS NULL over a mapped
+		// column. Asset queries must fall through to asset custom fields.
+		if g.entityType == EntityTypeItem && isLabelField(node.Left.Value) {
+			expr := fmt.Sprintf("EXISTS (SELECT 1 FROM item_labels lbl_null WHERE lbl_null.item_id = %si.id)", g.aliasPrefix)
+			if negated {
+				return expr, nil, nil
+			}
+			return "NOT " + expr, nil, nil
+		}
 		if info, ok := g.lookupCustomFieldInfo(node.Left.Value); ok {
 			switch info.Kind {
 			case CFKindMultiselect:
@@ -383,6 +398,300 @@ func (g *SQLGenerator) generateWorkspaceInExpression(node *ASTNode) (sql string,
 	return fmt.Sprintf("(%s OR %s)", nameMatch, keyMatch), args, nil
 }
 
+type temporalKind int
+
+const (
+	temporalNone temporalKind = iota
+	temporalDate
+	temporalTimestamp
+)
+
+func temporalFieldKind(entityType EntityType, fieldName string) temporalKind {
+	switch strings.ToLower(fieldName) {
+	case "created", "created_at", "createdat", "updated", "updated_at", "updatedat":
+		return temporalTimestamp
+	case "completed_at", "sladeadline", "sla_deadline":
+		if entityType == EntityTypeItem {
+			return temporalTimestamp
+		}
+	case "due_date", "due-date", "duedate":
+		if entityType == EntityTypeItem {
+			return temporalDate
+		}
+	}
+	return temporalNone
+}
+
+func isCalendarDateOperator(op string) bool {
+	switch op {
+	case "=", "!=", "<>", "<", "<=", ">", ">=":
+		return true
+	}
+	return false
+}
+
+// isUserField identifies user-ID-backed fields whose string/identifier values
+// resolve against users (username, email, full name) and groups (group name).
+func isUserField(entityType EntityType, fieldName string) bool {
+	switch strings.ToLower(fieldName) {
+	case "creator", "creator_id", "creatorid":
+		return true
+	case "assignee", "assignee_id", "assigneeid", "reporter", "reporter_id", "reporterid":
+		return entityType == EntityTypeItem
+	case "createdby", "created_by":
+		return entityType == EntityTypeAsset
+	}
+	return false
+}
+
+func isKeyRangeOperator(op string) bool {
+	switch op {
+	case "<", "<=", ">", ">=":
+		return true
+	}
+	return false
+}
+
+// splitItemKey parses a KEY-NUMBER item key. The split is right-anchored
+// because legacy personal-workspace keys may contain dashes, so the item
+// number is everything after the last dash.
+func splitItemKey(raw string) (workspaceKey string, itemNumber int, ok bool) {
+	raw = strings.TrimSpace(raw)
+	lastDash := strings.LastIndex(raw, "-")
+	if lastDash <= 0 {
+		return "", 0, false
+	}
+	numPart := raw[lastDash+1:]
+	if numPart == "" {
+		return "", 0, false
+	}
+	for i := 0; i < len(numPart); i++ {
+		if numPart[i] < '0' || numPart[i] > '9' {
+			return "", 0, false
+		}
+	}
+	num, err := strconv.Atoi(numPart)
+	if err != nil || num <= 0 {
+		return "", 0, false
+	}
+	return raw[:lastDash], num, true
+}
+
+// generateKeyRangeComparison compares item keys numerically within the
+// referenced workspace rather than lexicographically on "KEY-NUMBER".
+func (g *SQLGenerator) generateKeyRangeComparison(node *ASTNode) (sql string, args []any, err error) {
+	if node.Right == nil ||
+		(node.Right.Type != NodeIdentifier && (node.Right.Type != NodeLiteral || node.Right.DataType != STRING)) {
+		return "", nil, fmt.Errorf("key comparison with %s requires a KEY-NUMBER value", node.Operator)
+	}
+	workspaceKey, itemNumber, ok := splitItemKey(node.Right.Value)
+	if !ok {
+		return "", nil, fmt.Errorf("invalid item key %q for %s comparison: expected KEY-NUMBER format", node.Right.Value, node.Operator)
+	}
+	prefix := g.aliasPrefix
+	return fmt.Sprintf("(LOWER(%sw.key) = LOWER(?) AND %si.workspace_item_number %s ?)", prefix, prefix, node.Operator),
+		[]any{workspaceKey, itemNumber},
+		nil
+}
+
+// parseCalendarDateLiteral recognizes plain YYYY-MM-DD calendar date literals,
+// whether written unquoted (2026-11-27) or quoted ("2026-11-27", as emitted by
+// the visual filter builder). Full timestamps, relative literals (-7d), and
+// functions (startOfDay()) return ok=false so they keep exact-instant semantics.
+func parseCalendarDateLiteral(node *ASTNode) (day time.Time, ok bool) {
+	if node == nil || node.Type != NodeLiteral {
+		return time.Time{}, false
+	}
+	if node.DataType != DATE && node.DataType != STRING {
+		return time.Time{}, false
+	}
+	if len(node.Value) != len("2006-01-02") {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse("2006-01-02", node.Value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed.UTC(), true
+}
+
+// calendarDayBounds returns the [day, day+1) half-open bounds in the type
+// appropriate for the active database driver and column type:
+//   - PostgreSQL TIMESTAMPTZ: UTC time.Time so comparisons never depend on the
+//     session timezone.
+//   - PostgreSQL DATE: YYYY-MM-DD strings so Postgres compares pure dates
+//     without promoting DATE to session-local TIMESTAMPTZ.
+//   - SQLite (both DATE and DATETIME): YYYY-MM-DD strings, which match every
+//     stored UTC ISO-8601 form ("YYYY-MM-DD", "YYYY-MM-DD HH:MM:SS",
+//     "YYYY-MM-DD HH:MM:SS +0000 UTC", "YYYY-MM-DDTHH:MM:SSZ") while keeping
+//     B-tree indexes usable.
+func (g *SQLGenerator) calendarDayBounds(kind temporalKind, day time.Time) (start, nextDay any) {
+	next := day.AddDate(0, 0, 1)
+	if g.dbDriver == "postgres" && kind == temporalTimestamp {
+		return day, next
+	}
+	return day.Format("2006-01-02"), next.Format("2006-01-02")
+}
+
+// generateCalendarDateComparison rewrites comparisons against a plain YYYY-MM-DD
+// calendar date into half-open UTC day bounds so timestamp-backed columns
+// compare by calendar date on both SQLite and PostgreSQL.
+func (g *SQLGenerator) generateCalendarDateComparison(node *ASTNode, kind temporalKind, day time.Time) (sql string, args []any, err error) {
+	leftSQL, leftArgs, err := g.generateNode(node.Left)
+	if err != nil {
+		return "", nil, err
+	}
+	start, nextDay := g.calendarDayBounds(kind, day)
+
+	switch node.Operator {
+	case "=":
+		args = make([]any, 0, 2*len(leftArgs)+2)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("(%s >= ? AND %s < ?)", leftSQL, leftSQL), args, nil
+	case "!=", "<>":
+		args = make([]any, 0, 2*len(leftArgs)+2)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("(%s < ? OR %s >= ?)", leftSQL, leftSQL), args, nil
+	case "<":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		return fmt.Sprintf("%s < ?", leftSQL), args, nil
+	case "<=":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("%s < ?", leftSQL), args, nil
+	case ">":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, nextDay)
+		return fmt.Sprintf("%s >= ?", leftSQL), args, nil
+	case ">=":
+		args = make([]any, 0, len(leftArgs)+1)
+		args = append(args, leftArgs...)
+		args = append(args, start)
+		return fmt.Sprintf("%s >= ?", leftSQL), args, nil
+	default:
+		return "", nil, fmt.Errorf("unsupported comparison operator: %s", node.Operator)
+	}
+}
+
+// generateTemporalInExpression handles IN / NOT IN on date/timestamp columns.
+// Each plain YYYY-MM-DD entry expands to half-open UTC day bounds; every other
+// value (a full timestamp, a function) keeps exact-instant comparison. Mixed
+// lists therefore match each operand on its own terms.
+func (g *SQLGenerator) generateTemporalInExpression(node *ASTNode, kind temporalKind) (sql string, args []any, err error) {
+	leftSQL, leftArgs, err := g.generateNode(node.Field)
+	if err != nil {
+		return "", nil, err
+	}
+	negated := strings.EqualFold(node.Operator, "NOT IN")
+	clauses := make([]string, 0, len(node.Values.Arguments))
+	for _, valueNode := range node.Values.Arguments {
+		if day, ok := parseCalendarDateLiteral(valueNode); ok {
+			start, nextDay := g.calendarDayBounds(kind, day)
+			args = append(args, leftArgs...)
+			args = append(args, start)
+			args = append(args, leftArgs...)
+			args = append(args, nextDay)
+			if negated {
+				clauses = append(clauses, fmt.Sprintf("(%s < ? OR %s >= ?)", leftSQL, leftSQL))
+			} else {
+				clauses = append(clauses, fmt.Sprintf("(%s >= ? AND %s < ?)", leftSQL, leftSQL))
+			}
+			continue
+		}
+		valueSQL, valueArgs, err := g.generateNode(valueNode)
+		if err != nil {
+			return "", nil, err
+		}
+		args = append(args, leftArgs...)
+		args = append(args, valueArgs...)
+		operator := "="
+		if negated {
+			operator = "!="
+		}
+		clauses = append(clauses, fmt.Sprintf("%s %s %s", leftSQL, operator, valueSQL))
+	}
+	if len(clauses) == 1 {
+		return clauses[0], args, nil
+	}
+	joiner := " OR "
+	if negated {
+		joiner = " AND "
+	}
+	return "(" + strings.Join(clauses, joiner) + ")", args, nil
+}
+
+// isFieldReferenceNode reports whether a bare identifier on the right side of a
+// comparison names another field, which must stay a column reference rather
+// than becoming a literal value.
+func (g *SQLGenerator) isFieldReferenceNode(node *ASTNode) bool {
+	if node == nil || node.Type != NodeIdentifier {
+		return false
+	}
+	if g.isSystemField(node.Value) {
+		return true
+	}
+	_, ok := g.lookupCustomFieldInfo(node.Value)
+	return ok
+}
+
+// isUserNameNode returns true for the value shapes a user field resolves by
+// name: a quoted string or a bare identifier.
+func isUserNameNode(node *ASTNode) bool {
+	if node == nil {
+		return false
+	}
+	return node.Type == NodeIdentifier || (node.Type == NodeLiteral && node.DataType == STRING)
+}
+
+// generateUserComparison resolves string/identifier user values on =, !=, and ~
+// against users (username, email, full name) and — for equality — group names,
+// keeping numeric ID and function comparisons on the direct integer path.
+func (g *SQLGenerator) generateUserComparison(node *ASTNode) (sql string, args []any, err error) {
+	leftSQL, leftArgs, err := g.generateNode(node.Left)
+	if err != nil {
+		return "", nil, err
+	}
+	value := node.Right.Value
+
+	switch node.Operator {
+	case "=", "!=", "<>":
+		groupSubquery := "SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.name) = LOWER(?)"
+		userSubquery := "SELECT u.id FROM users u WHERE LOWER(u.username) = LOWER(?) OR LOWER(u.email) = LOWER(?) OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) = LOWER(?)"
+		subquery := groupSubquery + " UNION " + userSubquery
+
+		args = make([]any, 0, 2*len(leftArgs)+4)
+		args = append(args, leftArgs...)
+		args = append(args, leftArgs...)
+		args = append(args, value, value, value, value)
+		if node.Operator == "=" {
+			return fmt.Sprintf("(%s IS NOT NULL AND %s IN (%s))", leftSQL, leftSQL, subquery), args, nil
+		}
+		return fmt.Sprintf("(%s IS NOT NULL AND %s NOT IN (%s))", leftSQL, leftSQL, subquery), args, nil
+
+	case "~":
+		escaped := escapeLikePattern(value)
+		subquery := `SELECT u.id FROM users u WHERE LOWER(u.username) LIKE '%' || LOWER(?) || '%' ESCAPE '\' OR LOWER(u.email) LIKE '%' || LOWER(?) || '%' ESCAPE '\' OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) LIKE '%' || LOWER(?) || '%' ESCAPE '\'`
+		args = make([]any, 0, 2*len(leftArgs)+3)
+		args = append(args, leftArgs...)
+		args = append(args, leftArgs...)
+		args = append(args, escaped, escaped, escaped)
+		return fmt.Sprintf("(%s IS NOT NULL AND %s IN (%s))", leftSQL, leftSQL, subquery), args, nil
+
+	default:
+		return "", nil, fmt.Errorf("operator %q is not supported for user name comparisons", node.Operator)
+	}
+}
+
 // generateLabelComparison matches global labels attached through item_labels.
 func (g *SQLGenerator) generateLabelComparison(node *ASTNode) (sql string, args []any, err error) {
 	prefix := g.aliasPrefix
@@ -579,10 +888,59 @@ func (g *SQLGenerator) generateMilestoneInExpression(node *ASTNode) (sql string,
 	), args, nil
 }
 
+// fieldOperatorSupport returns the operators the QL catalog advertises for a
+// field, and whether the field is catalog-described at all. Work-item fields
+// come from the shared completion catalog; custom fields derive their set from
+// their declared type. Generator-only compatibility aliases and unknown fields
+// return ok=false so their existing behavior is preserved.
+func (g *SQLGenerator) fieldOperatorSupport(fieldName string) ([]string, bool) {
+	if g.entityType == EntityTypeItem {
+		if operators, ok := itemCompletionOperators(fieldName); ok {
+			return operators, true
+		}
+	}
+	if info, ok := g.lookupCustomFieldInfo(fieldName); ok && info.FieldType != "" {
+		_, operators := CustomFieldCompletion(info.FieldType)
+		return operators, true
+	}
+	return nil, false
+}
+
+// validateFieldOperator keeps the generator in step with the operator set the
+// QL picker offers. An operator the catalog does not advertise for a known
+// field is rejected instead of compiling to SQL the UI never produces.
+func (g *SQLGenerator) validateFieldOperator(fieldName, operator string) error {
+	operators, ok := g.fieldOperatorSupport(fieldName)
+	if !ok {
+		return nil
+	}
+	normalized := normalizeCatalogOperator(operator)
+	for _, candidate := range operators {
+		if normalizeCatalogOperator(candidate) == normalized {
+			return nil
+		}
+	}
+	return fmt.Errorf("operator %q is not supported for field %q", operator, fieldName)
+}
+
+// normalizeCatalogOperator folds the tokenizer's `<>` spelling into the
+// catalog's `!=` and normalizes word-operator case.
+func normalizeCatalogOperator(operator string) string {
+	if operator == "<>" {
+		return "!="
+	}
+	return strings.ToUpper(strings.TrimSpace(operator))
+}
+
 // generateComparison generates SQL for comparison operations
 func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any, err error) {
 	if err := validateRelativeComparison(node); err != nil {
 		return "", nil, err
+	}
+	if node.Left.Type == NodeIdentifier {
+		if err := g.validateFieldOperator(node.Left.Value, node.Operator); err != nil {
+			return "", nil, err
+		}
 	}
 	semantics := fieldSemantics{}
 	if node.Left.Type == NodeIdentifier {
@@ -600,6 +958,35 @@ func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any
 	// Milestones use the item_milestones junction.
 	if node.Left.Type == NodeIdentifier && isMilestoneField(node.Left.Value) {
 		return g.generateMilestoneComparison(node)
+	}
+
+	// Item key range comparisons compare the numeric item number within the
+	// referenced workspace instead of doing lexicographical string comparison.
+	if g.entityType == EntityTypeItem &&
+		node.Left.Type == NodeIdentifier &&
+		strings.EqualFold(node.Left.Value, "key") &&
+		isKeyRangeOperator(node.Operator) {
+		return g.generateKeyRangeComparison(node)
+	}
+
+	// Plain YYYY-MM-DD literals on date/timestamp columns compare by calendar
+	// day using half-open UTC bounds rather than raw string/midnight equality.
+	if node.Left.Type == NodeIdentifier && isCalendarDateOperator(node.Operator) {
+		if kind := temporalFieldKind(g.entityType, node.Left.Value); kind != temporalNone {
+			if day, ok := parseCalendarDateLiteral(node.Right); ok {
+				return g.generateCalendarDateComparison(node, kind, day)
+			}
+		}
+	}
+
+	// User fields with string/identifier values resolve against users and groups
+	// instead of comparing an integer FK column against text. A bare identifier
+	// that names another field stays a column reference (assignee = reporter);
+	// quote it to select the literal username.
+	if node.Left.Type == NodeIdentifier && isUserField(g.entityType, node.Left.Value) && isUserNameNode(node.Right) {
+		if node.Right.Type != NodeIdentifier || !g.isFieldReferenceNode(node.Right) {
+			return g.generateUserComparison(node)
+		}
 	}
 
 	// Non-scalar custom fields need storage-shape-specific SQL.
@@ -778,6 +1165,11 @@ func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any
 
 // generateInExpression generates SQL for IN expressions
 func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []any, err error) {
+	if node.Field.Type == NodeIdentifier {
+		if err := g.validateFieldOperator(node.Field.Value, node.Operator); err != nil {
+			return "", nil, err
+		}
+	}
 	semantics := fieldSemantics{}
 	if node.Field.Type == NodeIdentifier {
 		semantics = fieldSemanticsFor(g.entityType, node.Field.Value)
@@ -795,6 +1187,18 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 	// Milestones moved to a junction table — see comment in generateComparison.
 	if node.Field.Type == NodeIdentifier && isMilestoneField(node.Field.Value) {
 		return g.generateMilestoneInExpression(node)
+	}
+
+	// Temporal IN / NOT IN expands each plain YYYY-MM-DD entry into half-open
+	// UTC day bounds while full timestamps keep exact-instant semantics.
+	if node.Field.Type == NodeIdentifier && node.Values != nil && node.Values.Type == NodeList {
+		if kind := temporalFieldKind(g.entityType, node.Field.Value); kind != temporalNone {
+			for _, valueNode := range node.Values.Arguments {
+				if _, ok := parseCalendarDateLiteral(valueNode); ok {
+					return g.generateTemporalInExpression(node, kind)
+				}
+			}
+		}
 	}
 
 	// Per-kind dispatch for non-scalar custom fields. Same rationale as in
@@ -822,14 +1226,9 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 	}
 
 	// Smart reference field handling: use the name field when any value is a name.
-	hasStringValue := false
 	hasReferenceNameValue := false
 	for _, valueNode := range node.Values.Arguments {
-		if valueNode.DataType == STRING {
-			hasStringValue = true
-			hasReferenceNameValue = true
-		}
-		if valueNode.DataType == IDENTIFIER && semantics.referenceNameField != "" {
+		if valueNode.DataType == STRING || (valueNode.DataType == IDENTIFIER && semantics.referenceNameField != "") {
 			hasReferenceNameValue = true
 			break
 		}
@@ -845,46 +1244,78 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 		}
 	}
 
-	// User field IN with string values: resolve group names to member user IDs via subquery
+	// User field IN with string/identifier values: resolve group names and user
+	// usernames, emails, and full names to user IDs via subquery.
 	isUserFieldIn := false
-	if node.Field.Type == NodeIdentifier && hasStringValue {
-		fn := strings.ToLower(node.Field.Value)
-		if fn == "assignee" || fn == "assignee_id" || fn == "assigneeid" ||
-			fn == "creator" || fn == "creator_id" || fn == "creatorid" ||
-			fn == "reporter" || fn == "reporter_id" || fn == "reporterid" {
-			isUserFieldIn = true
+	if node.Field.Type == NodeIdentifier && isUserField(g.entityType, node.Field.Value) {
+		for _, valueNode := range node.Values.Arguments {
+			if valueNode.DataType == STRING || valueNode.DataType == IDENTIFIER {
+				isUserFieldIn = true
+				break
+			}
 		}
 	}
 
 	if isUserFieldIn {
-		var placeholders []string
-		var valueArgs []any
-		args = append(args, fieldArgs...)
+		// Partition the list: numeric literals compare to the FK directly, while
+		// strings and bare identifiers resolve through the name lookup. A mixed
+		// list must match either, so the clauses combine with OR (AND when
+		// negated).
+		var directValues []any
+		var nameValues []any
 		for _, valueNode := range node.Values.Arguments {
-			placeholders = append(placeholders, "LOWER(?)")
-			valueArgs = append(valueArgs, g.convertLiteral(valueNode))
+			if valueNode.DataType == NUMBER {
+				directValues = append(directValues, g.convertLiteral(valueNode))
+			} else {
+				nameValues = append(nameValues, g.convertLiteral(valueNode))
+			}
 		}
-		placeholderList := strings.Join(placeholders, ", ")
 
-		// Append value args 3x: group name match, username match, email match
-		args = append(args, valueArgs...)
-		args = append(args, valueArgs...)
-		args = append(args, valueArgs...)
-
-		groupSubquery := fmt.Sprintf(
-			"SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.name) IN (%s)",
-			placeholderList,
-		)
-		userSubquery := fmt.Sprintf(
-			"SELECT u.id FROM users u WHERE LOWER(u.username) IN (%s) OR LOWER(u.email) IN (%s)",
-			placeholderList, placeholderList,
-		)
-		subquery := groupSubquery + " UNION " + userSubquery
-
-		if strings.EqualFold(node.Operator, "NOT IN") {
-			return fmt.Sprintf("(%s IS NOT NULL AND %s NOT IN (%s))", fieldSQL, fieldSQL, subquery), args, nil
+		negated := strings.EqualFold(node.Operator, "NOT IN")
+		comparison := "IN"
+		if negated {
+			comparison = "NOT IN"
 		}
-		return fmt.Sprintf("(%s IS NOT NULL AND %s IN (%s))", fieldSQL, fieldSQL, subquery), args, nil
+
+		clauses := make([]string, 0, 2)
+		args = append(args, fieldArgs...) // fieldSQL in the IS NOT NULL guard
+		if len(directValues) > 0 {
+			placeholders := make([]string, len(directValues))
+			for i := range placeholders {
+				placeholders[i] = "?"
+			}
+			args = append(args, fieldArgs...)
+			args = append(args, directValues...)
+			clauses = append(clauses, fmt.Sprintf("%s %s (%s)", fieldSQL, comparison, strings.Join(placeholders, ", ")))
+		}
+		if len(nameValues) > 0 {
+			placeholders := make([]string, len(nameValues))
+			for i := range placeholders {
+				placeholders[i] = "LOWER(?)"
+			}
+			placeholderList := strings.Join(placeholders, ", ")
+			args = append(args, fieldArgs...)
+			// Group name, username, email, and full name each repeat the values.
+			for i := 0; i < 4; i++ {
+				args = append(args, nameValues...)
+			}
+			groupSubquery := fmt.Sprintf(
+				"SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.name) IN (%s)",
+				placeholderList,
+			)
+			userSubquery := fmt.Sprintf(
+				"SELECT u.id FROM users u WHERE LOWER(u.username) IN (%s) OR LOWER(u.email) IN (%s) OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) IN (%s)",
+				placeholderList, placeholderList, placeholderList,
+			)
+			subquery := groupSubquery + " UNION " + userSubquery
+			clauses = append(clauses, fmt.Sprintf("%s %s (%s)", fieldSQL, comparison, subquery))
+		}
+
+		joiner := " OR "
+		if negated {
+			joiner = " AND "
+		}
+		return fmt.Sprintf("(%s IS NOT NULL AND (%s))", fieldSQL, strings.Join(clauses, joiner)), args, nil
 	}
 
 	// Custom field NUMERIC cast for IN expressions with number values.
@@ -1384,6 +1815,22 @@ func customFieldIDFromIdentifier(identifier string) (int, bool) {
 // lookupCustomFieldByID returns the field kind for a numeric id, reading from
 // the custom-field map when one is supplied. When no map is available, falls
 // back to CFKindScalar — safe default that preserves legacy behavior.
+// customFieldIDDefined reports whether the active custom-field catalog contains
+// the id. A nil catalog means the caller supplied no definitions, so id-keyed
+// rows still compile (legacy path). A non-nil catalog that lacks the id means
+// the field was removed: it must not silently resolve to an always-NULL extract.
+func (g *SQLGenerator) customFieldIDDefined(id int) bool {
+	if g.customFieldMap == nil {
+		return true
+	}
+	for _, info := range g.customFieldMap {
+		if info.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *SQLGenerator) lookupCustomFieldByID(id int) CustomFieldInfo {
 	if g.customFieldMap != nil {
 		for _, info := range g.customFieldMap {
@@ -1847,6 +2294,9 @@ func (g *SQLGenerator) mapAssetFieldName(fieldName string) (expr string, args []
 
 	// cfid_<id>: stable numeric form, resolves directly to the JSON key.
 	if id, ok := customFieldIDFromIdentifier(fieldName); ok {
+		if !g.customFieldIDDefined(id) {
+			return "", nil, fmt.Errorf("custom field %d is not defined", id)
+		}
 		return g.jsonExtractLiteralKey(prefix+"a.custom_field_values", id), nil, nil
 	}
 
@@ -1936,6 +2386,9 @@ func (g *SQLGenerator) mapItemFieldName(fieldName string) (expr string, args []a
 
 	// cfid_<id>: stable numeric form, resolves directly to the JSON key.
 	if id, ok := customFieldIDFromIdentifier(fieldName); ok {
+		if !g.customFieldIDDefined(id) {
+			return "", nil, fmt.Errorf("custom field %d is not defined", id)
+		}
 		return g.jsonExtractLiteralKey(prefix+"i.custom_field_values", id), nil, nil
 	}
 

@@ -600,6 +600,13 @@ export default {
     selectPriorities: 'Sélectionner les priorités...',
     searchItems: 'Rechercher des éléments...',
     addFieldFilter: 'Ajouter un filtre de champ',
+    unavailable: 'indisponible',
+    unsupported: 'non pris en charge',
+    savedFilterFieldUnavailable: "Ce champ n'est plus disponible. Remplacez-le ou supprimez la ligne.",
+    savedFilterOperatorUnsupported: 'La comparaison « {operator} » n’est plus prise en charge pour ce champ. Choisissez une comparaison prise en charge ou supprimez la ligne.',
+    savedFilterInvalid: "Ce filtre enregistré utilise une option que le champ actuel ne prend plus en charge. Réparez ou supprimez la ligne concernée avant de l'appliquer.",
+    savedFilterMeaningChanged: "La restauration de cette ligne changerait ce qu'elle filtre. Resélectionnez la valeur ou supprimez la ligne.",
+    savedFilterValidationPending: "Vérification de ce filtre enregistré. Appliquer et Enregistrer restent désactivés jusqu'à la fin.",
     clearSearch: 'Effacer la recherche',
 
     // Query editor

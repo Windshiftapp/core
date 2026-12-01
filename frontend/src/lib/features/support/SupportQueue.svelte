@@ -93,6 +93,7 @@
   let editorName = $state('');
   let editorQl = $state('');
   let editorFilterState = $state(null);
+  let editorInvalid = $state(false);
   let editorSaving = $state(false);
 
   // Collection metadata gates management in a collection context; workspace
@@ -286,7 +287,9 @@
 
   async function loadItems({ page = currentPage, limit = itemsPerPage, search = searchQuery.trim() } = {}) {
     if (readController.signal.aborted) return;
-    if (!activeQueue?.ql) {
+    if (!activeQueue?.ql || activeQueue.invalid) {
+      // A stored predicate the backend rejects is not executed; the queue
+      // stays selectable so its editor can repair it.
       items = [];
       itemsPagination = null;
       return;
@@ -509,6 +512,7 @@
     editorName = '';
     editorQl = '';
     editorFilterState = null;
+    editorInvalid = false;
     editorOpen = true;
   }
 
@@ -517,7 +521,21 @@
     editorName = entry.name;
     editorQl = entry.ql;
     editorFilterState = entry.filter_state ?? null;
+    // Block Save until the builder validates saved rows; an unvalidated saved
+    // filter must not be re-saved unchanged. A raw-QL-only queue has no rows
+    // for the builder to validate.
+    editorInvalid = hasSavedFilterRows(entry.filter_state);
     editorOpen = true;
+  }
+
+  function hasSavedFilterRows(filterState) {
+    if (!filterState) return false;
+    try {
+      const parsed = typeof filterState === 'string' ? JSON.parse(filterState) : filterState;
+      return Array.isArray(parsed?.dynamicFields) && parsed.dynamicFields.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   function closeEditor() {
@@ -525,13 +543,14 @@
     editorOpen = false;
   }
 
-  function handleEditorChange({ ql_query, filter_state }) {
-    editorQl = ql_query;
+  function handleEditorChange({ ql_query, filter_state, invalid, validationPending }) {
+    if (typeof ql_query === 'string') editorQl = ql_query;
     editorFilterState = filter_state;
+    editorInvalid = invalid === true || validationPending === true;
   }
 
   async function saveEditor() {
-    if (!editorName.trim() || !editorQl.trim() || editorSaving) return;
+    if (!editorName.trim() || !editorQl.trim() || editorInvalid || editorSaving) return;
     editorSaving = true;
     const body = JSON.stringify({
       name: editorName.trim(),
@@ -872,6 +891,20 @@
         <div class="flex items-center gap-2 py-8">
           <Spinner class="w-4 h-4" />
         </div>
+      {:else if activeQueue?.invalid}
+        <div class="flex flex-col items-center gap-3 py-8" data-testid="support-queue-invalid">
+          <EmptyState title={t('supportQueue.invalidFilter')} description={t('supportQueue.invalidFilterDescription')} />
+          {#if canManage}
+            <Button
+              variant="secondary"
+              size="small"
+              dataTestid="support-queue-invalid-repair"
+              onclick={() => openEdit(activeQueue)}
+            >
+              {t('supportQueue.repairFilter')}
+            </Button>
+          {/if}
+        </div>
       {:else if items.length === 0}
         <div data-testid="support-queue-empty">
           <EmptyState title={t('supportQueue.empty')} description={t('supportQueue.emptyDescription')} />
@@ -951,7 +984,7 @@
   bind:isOpen={editorOpen}
   onclose={closeEditor}
   onSubmit={saveEditor}
-  submitDisabled={!editorName.trim() || !editorQl.trim() || editorSaving}
+  submitDisabled={!editorName.trim() || !editorQl.trim() || editorInvalid || editorSaving}
   maxWidth="max-w-2xl"
 >
   <div class="p-6" data-testid="support-queue-editor">
@@ -983,7 +1016,7 @@
       confirmLabel={t('common.save')}
       cancelTestid="queue-editor-cancel"
       confirmTestid="queue-editor-save"
-      disabled={!editorName.trim() || !editorQl.trim()}
+      disabled={!editorName.trim() || !editorQl.trim() || editorInvalid}
       loading={editorSaving}
       showKeyboardHint={true}
     />
