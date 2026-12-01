@@ -48,7 +48,7 @@
       const rows =
         (await tests.testCases.getAll(
           workspaceId,
-          { limit: PICKER_PAGE_SIZE, ...(trimmed ? { q: trimmed } : {}) }
+          { all: true, limit: PICKER_PAGE_SIZE, ...(trimmed ? { q: trimmed } : {}) }
         )) || [];
       if (token !== searchToken) return;
       testCases = rows;
