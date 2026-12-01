@@ -1815,6 +1815,22 @@ func customFieldIDFromIdentifier(identifier string) (int, bool) {
 // lookupCustomFieldByID returns the field kind for a numeric id, reading from
 // the custom-field map when one is supplied. When no map is available, falls
 // back to CFKindScalar — safe default that preserves legacy behavior.
+// customFieldIDDefined reports whether the active custom-field catalog contains
+// the id. A nil catalog means the caller supplied no definitions, so id-keyed
+// rows still compile (legacy path). A non-nil catalog that lacks the id means
+// the field was removed: it must not silently resolve to an always-NULL extract.
+func (g *SQLGenerator) customFieldIDDefined(id int) bool {
+	if g.customFieldMap == nil {
+		return true
+	}
+	for _, info := range g.customFieldMap {
+		if info.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *SQLGenerator) lookupCustomFieldByID(id int) CustomFieldInfo {
 	if g.customFieldMap != nil {
 		for _, info := range g.customFieldMap {
@@ -2278,6 +2294,9 @@ func (g *SQLGenerator) mapAssetFieldName(fieldName string) (expr string, args []
 
 	// cfid_<id>: stable numeric form, resolves directly to the JSON key.
 	if id, ok := customFieldIDFromIdentifier(fieldName); ok {
+		if !g.customFieldIDDefined(id) {
+			return "", nil, fmt.Errorf("custom field %d is not defined", id)
+		}
 		return g.jsonExtractLiteralKey(prefix+"a.custom_field_values", id), nil, nil
 	}
 
@@ -2367,6 +2386,9 @@ func (g *SQLGenerator) mapItemFieldName(fieldName string) (expr string, args []a
 
 	// cfid_<id>: stable numeric form, resolves directly to the JSON key.
 	if id, ok := customFieldIDFromIdentifier(fieldName); ok {
+		if !g.customFieldIDDefined(id) {
+			return "", nil, fmt.Errorf("custom field %d is not defined", id)
+		}
 		return g.jsonExtractLiteralKey(prefix+"i.custom_field_values", id), nil, nil
 	}
 

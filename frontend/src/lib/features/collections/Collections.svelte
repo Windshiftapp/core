@@ -74,6 +74,10 @@
   let sidebarCollapsed = $state(false);
   let boardConfig = $state(null);
   let listColumns = $state([...DEFAULT_LIST_COLUMNS]);
+  // False until the collection's saved filter rows are installed. Metadata
+  // PATCHes must keep the stored predicate until then, so a toggle during
+  // hydration cannot write the empty draft editor.
+  let filtersHydrated = $state(false);
 
   let itemTypes = $derived(workspaceDataStore.itemTypes);
   let customFieldDefinitions = $derived(workspaceDataStore.customFieldDefinitions);
@@ -132,6 +136,7 @@
       boardConfig = null;
       listColumns = [...DEFAULT_LIST_COLUMNS];
       await store.restoreFromURL();
+      filtersHydrated = true;
       if (storeState.hasFilters) {
         await store.executeSearch({ page: currentPage, limit: itemsPerPage });
       }
@@ -152,6 +157,7 @@
       } else {
         await hydrateFromCollection(collection);
       }
+      filtersHydrated = true;
       await store.executeSearch({ page: 1, limit: itemsPerPage });
 
       const url = new URL(window.location.href);
@@ -312,11 +318,13 @@
   // ===== Public sharing =====
 
   function buildCollectionUpdate(overrides = {}) {
-    // A filter that needs repair must not be written: metadata-only updates
-    // keep the stored predicate until the user repairs it explicitly.
-    const queryFields = hasBlockingFilters
-      ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
-      : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
+    // A filter that needs repair (or has not been hydrated yet) must not be
+    // written: metadata-only updates keep the stored predicate until the user
+    // repairs it explicitly.
+    const queryFields =
+      hasBlockingFilters || !filtersHydrated
+        ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
+        : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
     return {
       name: currentCollection.name,
       description: currentCollection.description || null,
@@ -348,9 +356,10 @@
 
   async function preparePublicSharing(revision) {
     if (!currentCollection) throw new Error('Collection not found.');
-    const queryFields = hasBlockingFilters
-      ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
-      : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
+    const queryFields =
+      hasBlockingFilters || !filtersHydrated
+        ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
+        : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
     if (currentCollection.ql_query === queryFields.ql_query) return;
     const collectionId = currentCollection.id;
     const update = queryFields;
@@ -447,8 +456,6 @@
         currentCollection.id,
         buildCollectionAssociationUpdate({
           collection: currentCollection,
-          qlQuery,
-          filterState: rawMode ? null : serializeFilterState(),
           workspaceId,
         })
       );

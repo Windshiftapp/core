@@ -123,7 +123,7 @@ export function validateFilterRow(row) {
   if (Array.isArray(operators) && operators.length > 0 && !operators.includes(row.operator)) {
     return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'operator_unsupported');
   }
-  if (row.invalidReason === 'value_type_changed') {
+  if (row.needsValueRepair === true || row.invalidReason === 'value_type_changed') {
     return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'value_type_changed');
   }
   if (!filterRowHasOperand(row)) {
@@ -173,8 +173,10 @@ export function resolveQlFilterRow(catalog, row) {
   }
   // Keep an outstanding meaning change across resolves: the first resolve
   // rewrites the descriptor, so comparing it with itself would clear the flag
-  // before the user has replaced the operand.
-  const alreadyNeedsValueRepair = row.invalidReason === 'value_type_changed';
+  // before the user has replaced the operand. The dedicated flag also survives
+  // a pending (catalog unavailable) pass, which rewrites invalidReason.
+  const alreadyNeedsValueRepair =
+    row.needsValueRepair === true || row.invalidReason === 'value_type_changed';
   const meaningChanged =
     alreadyNeedsValueRepair ||
     (row.field != null &&
@@ -185,6 +187,7 @@ export function resolveQlFilterRow(catalog, row) {
     field,
     fieldStale: false,
     fieldUnavailable: false,
+    needsValueRepair: meaningChanged,
     invalidReason: meaningChanged ? 'value_type_changed' : null,
   });
 }

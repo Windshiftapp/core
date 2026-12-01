@@ -299,7 +299,13 @@
   // Saved views can carry a completion snapshot from an older catalog. Refresh
   // the field and operator set before applying them, and rebuild the query when
   // anything changed so an operator the backend dropped never runs.
-  async function applySavedRows(rows, storedQl, savedFilterId) {
+  async function applySavedRows(rows, storedQl, savedFilterId, serverInvalid = false) {
+    if (serverInvalid) {
+      // The server could not compile this stored predicate. Applying it would
+      // run a query the backend rejects, so require a repair instead.
+      warningToast(t('collections.savedFilterInvalid'));
+      return;
+    }
     if (!Array.isArray(rows) || rows.length === 0) {
       applyRows(rows, storedQl, savedFilterId);
       return;
@@ -334,7 +340,7 @@
   }
 
   async function applyShared(view) {
-    await applySavedRows(parseRows(view.filter_state), view.ql, view.id);
+    await applySavedRows(parseRows(view.filter_state), view.ql, view.id, view.invalid === true);
   }
 
   async function applyPersonal(entry) {

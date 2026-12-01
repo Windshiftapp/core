@@ -342,9 +342,12 @@ func (s *ItemApplicationService) fillQueueCounts(ctx context.Context, userID int
 	for i := range views {
 		resolved, err := s.crud.resolveItemListQLContext(ctx, views[i].QL, 0, "", userID)
 		if err != nil {
-			// A predicate the generator rejects must not take down the whole
-			// list: keep the queue visible (count 0) so its editor can repair
-			// it, and count the rest normally.
+			// Only a predicate the QL layer rejects is repairable. Storage or
+			// context failures are real errors, not a reason to tell the user
+			// to repair a valid filter.
+			if !errors.Is(err, ErrQLQuery) {
+				return err
+			}
 			views[i].Invalid = true
 			views[i].Count = 0
 			continue

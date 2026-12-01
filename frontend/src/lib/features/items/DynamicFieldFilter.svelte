@@ -189,7 +189,7 @@
       values: [],
       fieldStale: false,
       fieldUnavailable: false,
-      invalidReason: null,
+      needsValueRepair: false, invalidReason: null,
     }));
   }
 
@@ -201,7 +201,7 @@
       values: [],
       fieldStale: false,
       fieldUnavailable: false,
-      invalidReason: null,
+      needsValueRepair: false, invalidReason: null,
     }));
   }
 
@@ -209,7 +209,7 @@
     onchange?.(validateFilterRow({
       ...filter,
       value: event.target.value,
-      invalidReason: null,
+      needsValueRepair: false, invalidReason: null,
     }));
   }
 
@@ -237,7 +237,7 @@
     onchange?.(validateFilterRow({
       ...filter,
       value: tempTextValue,
-      invalidReason: null,
+      needsValueRepair: false, invalidReason: null,
     }));
     onexecute?.();
     showTextModal = false;
@@ -248,7 +248,7 @@
     onchange?.(validateFilterRow({
       ...filter,
       value: '',
-      invalidReason: null,
+      needsValueRepair: false, invalidReason: null,
     }));
     onexecute?.();
     showTextModal = false;
@@ -313,11 +313,11 @@
             if (item) {
               const newOperator = item.value;
               if (isMultiValueOperator(newOperator)) {
-                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], value: '', invalidReason: null }));
+                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], value: '', needsValueRepair: false, invalidReason: null }));
               } else if (isNullOperator(newOperator)) {
-                onchange?.(validateFilterRow({ ...filter, operator: newOperator, value: '', values: [], invalidReason: null }));
+                onchange?.(validateFilterRow({ ...filter, operator: newOperator, value: '', values: [], needsValueRepair: false, invalidReason: null }));
               } else {
-                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], invalidReason: null }));
+                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], needsValueRepair: false, invalidReason: null }));
               }
             }
           }}
@@ -346,7 +346,7 @@
             getLabel={(item) => item.label}
             itemSnippet={valueOptionSnippet}
             optionTestid={(option) => testIdPrefix ? `${testIdPrefix}-value-option-${option.value}` : undefined}
-            onChange={(values) => onchange?.(validateFilterRow({ ...filter, values, value: '', invalidReason: null }))}
+            onChange={(values) => onchange?.(validateFilterRow({ ...filter, values, value: '', needsValueRepair: false, invalidReason: null }))}
           />
         {:else}
           <!-- Multi-value text input via modal -->
@@ -392,7 +392,7 @@
           getLabel={(item) => item.label}
           itemSnippet={valueOptionSnippet}
           optionTestid={(option) => testIdPrefix ? `${testIdPrefix}-value-option-${option.value}` : undefined}
-          onSelect={(item) => onchange?.(validateFilterRow({ ...filter, value: item ? item.value : '', invalidReason: null }))}
+          onSelect={(item) => onchange?.(validateFilterRow({ ...filter, value: item ? item.value : '', needsValueRepair: false, invalidReason: null }))}
         />
       {:else if filter.field.type === 'date'}
         <!-- Date input -->
@@ -428,7 +428,7 @@
           getValue={(item) => item.value}
           getLabel={(item) => item.label}
           onSelect={(item) => {
-            onchange?.(validateFilterRow({ ...filter, value: item ? item.value : '', invalidReason: null }));
+            onchange?.(validateFilterRow({ ...filter, value: item ? item.value : '', needsValueRepair: false, invalidReason: null }));
           }}
         />
       {:else}

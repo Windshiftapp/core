@@ -240,6 +240,13 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
   // ===== Raw / builder mode transitions =====
   async function enterRawMode() {
     if (get(rawMode)) return;
+    // Raw mode snapshots the derived QL, which for a row that needs repair is
+    // the substituted predicate. Require an explicit repair first so switching
+    // editors cannot run a changed query.
+    if (filterRowsBlocking(get(dynamicFilters))) {
+      warningToast(t('collections.savedFilterInvalid'));
+      return;
+    }
     const confirmed = await confirm({
       title: t('collections.rawModeConfirmTitle'),
       message: t('collections.rawModeConfirmMessage'),
@@ -363,7 +370,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
       if (sp.length > 0) url.searchParams.set('priorities', sp.join(','));
       if (sq.trim()) url.searchParams.set('search', sq);
 
-      const dfSerializable = df.filter(isFilterRowActive);
+      const dfSerializable = df.filter((row) => isFilterRowActive(row) || row.invalid === true);
       if (dfSerializable.length > 0) {
         url.searchParams.set('dynamicFilters', JSON.stringify(dfSerializable));
       }

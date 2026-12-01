@@ -7,18 +7,14 @@ import { items as itemsApi } from '../../api/items.js';
  * omitted: an owner without public_board.manage must still be able to move the
  * collection. A workspace association also clears any category, which is only
  * valid for global collections.
+ *
+ * The query is deliberately omitted: a merge-patch leaves the stored predicate
+ * untouched, so moving a collection can never persist a draft or repaired query.
  */
-export function buildCollectionAssociationUpdate({
-  collection,
-  qlQuery,
-  filterState,
-  workspaceId,
-}) {
+export function buildCollectionAssociationUpdate({ collection, workspaceId }) {
   return {
     name: collection.name,
     description: collection.description || null,
-    ql_query: qlQuery,
-    filter_state: filterState,
     workspace_id: workspaceId ?? null,
     category_id: workspaceId ? null : (collection.category_id ?? null),
     is_private: collection.is_private ?? false,

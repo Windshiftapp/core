@@ -8013,6 +8013,10 @@
                   "description": "The id value.",
                   "type": "integer"
                 },
+                "invalid": {
+                  "description": "The invalid value.",
+                  "type": "boolean"
+                },
                 "key": {
                   "description": "The key value.",
                   "type": "string"
@@ -53243,6 +53247,10 @@
                   "description": "The id value.",
                   "type": "integer"
                 },
+                "invalid": {
+                  "description": "The invalid value.",
+                  "type": "boolean"
+                },
                 "key": {
                   "description": "The key value.",
                   "type": "string"
@@ -61518,6 +61526,10 @@
               "id": {
                 "description": "The id value.",
                 "type": "integer"
+              },
+              "invalid": {
+                "description": "The invalid value.",
+                "type": "boolean"
               },
               "key": {
                 "description": "The key value.",
@@ -70786,6 +70798,10 @@
               "id": {
                 "description": "The id value.",
                 "type": "integer"
+              },
+              "invalid": {
+                "description": "The invalid value.",
+                "type": "boolean"
               },
               "key": {
                 "description": "The key value.",
@@ -101793,6 +101809,10 @@
                 "description": "The id value.",
                 "type": "integer"
               },
+              "invalid": {
+                "description": "The invalid value.",
+                "type": "boolean"
+              },
               "key": {
                 "description": "The key value.",
                 "type": "string"
@@ -103041,6 +103061,10 @@
                   "description": "The id value.",
                   "type": "integer"
                 },
+                "invalid": {
+                  "description": "The invalid value.",
+                  "type": "boolean"
+                },
                 "key": {
                   "description": "The key value.",
                   "type": "string"
@@ -103119,6 +103143,10 @@
                 "id": {
                   "description": "The id value.",
                   "type": "integer"
+                },
+                "invalid": {
+                  "description": "The invalid value.",
+                  "type": "boolean"
                 },
                 "key": {
                   "description": "The key value.",
@@ -105476,6 +105504,10 @@
                   "description": "The id value.",
                   "type": "integer"
                 },
+                "invalid": {
+                  "description": "The invalid value.",
+                  "type": "boolean"
+                },
                 "key": {
                   "description": "The key value.",
                   "type": "string"
@@ -105554,6 +105586,10 @@
                 "id": {
                   "description": "The id value.",
                   "type": "integer"
+                },
+                "invalid": {
+                  "description": "The invalid value.",
+                  "type": "boolean"
                 },
                 "key": {
                   "description": "The key value.",
