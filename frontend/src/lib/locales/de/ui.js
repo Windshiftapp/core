@@ -130,6 +130,10 @@ export default {
         name: 'Startdatum',
         description: 'Wann die Arbeit beginnt',
       },
+      endDate: {
+        name: 'Enddatum',
+        description: 'Wann die Arbeit endet',
+      },
       estimate: {
         name: 'Schätzung',
         description: 'Geschätzter Aufwand',

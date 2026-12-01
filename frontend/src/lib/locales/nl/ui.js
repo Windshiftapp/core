@@ -129,6 +129,7 @@ export default {
       updatedAt: { name: 'Bijgewerkt op', description: 'Wanneer het item voor het laatst is bijgewerkt' },
       dueDate: { name: 'Einddatum', description: 'Wanneer het item moet worden afgerond' },
       startDate: { name: 'Startdatum', description: 'Wanneer het werk begint' },
+      endDate: { name: 'Einddatum', description: 'Wanneer het werk eindigt' },
       estimate: { name: 'Schatting', description: 'Geschatte inspanning' },
       openChildCount: { name: 'Aantal open kinderen', description: 'Directe kinderen die niet in een voltooide status staan' },
       openDescendantCount: { name: 'Aantal open afstammelingen', description: 'Afstammelingen op elke diepte die niet in een voltooide status staan' },

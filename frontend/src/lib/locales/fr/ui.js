@@ -127,6 +127,7 @@ export default {
       updatedAt: { name: 'Mis à jour le', description: 'Dernière mise à jour de l’élément' },
       dueDate: { name: 'Date d’échéance', description: 'Date d’échéance de l’élément' },
       startDate: { name: 'Date de début', description: 'Début de l’élément' },
+      endDate: { name: 'Date de fin', description: 'Fin de l’élément' },
       estimate: { name: 'Estimation', description: 'Effort estimé' },
       labels: { name: 'Étiquettes', description: 'Étiquettes de l’élément' },
       sprint: { name: 'Sprint', description: 'Sprint associé' },

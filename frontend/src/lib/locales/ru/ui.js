@@ -107,6 +107,7 @@ export default {
       updatedAt: { name: 'Дата обновления', description: 'Когда элемент был обновлён последний раз' },
       dueDate: { name: 'Срок', description: 'Когда элемент должен быть завершён' },
       startDate: { name: 'Дата начала', description: 'Когда начинается работа' },
+      endDate: { name: 'Дата окончания', description: 'Когда заканчивается работа' },
       estimate: { name: 'Оценка', description: 'Оценка трудозатрат' },
       openChildCount: { name: 'Открытых дочерних', description: 'Прямые дочерние элементы вне завершённых статусов' },
       openDescendantCount: { name: 'Открытых потомков', description: 'Потомки на любой глубине вне завершённых статусов' },

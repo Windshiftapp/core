@@ -129,6 +129,7 @@ export default {
       updatedAt: { name: 'Aggiornato il', description: 'Quando è stato aggiornato l’ultima volta l’elemento' },
       dueDate: { name: 'Scadenza', description: 'Quando scade l’elemento' },
       startDate: { name: 'Data di inizio', description: 'Quando inizia il lavoro' },
+      endDate: { name: 'Data di fine', description: 'Quando termina il lavoro' },
       estimate: { name: 'Stima', description: 'Impegno stimato' },
       openChildCount: { name: 'Figli aperti', description: 'Figli diretti non in uno stato completato' },
       openDescendantCount: { name: 'Discendenti aperti', description: 'Discendenti a qualsiasi livello non in uno stato completato' },

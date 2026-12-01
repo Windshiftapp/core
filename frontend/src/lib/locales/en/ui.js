@@ -129,6 +129,7 @@ export default {
       updatedAt: { name: 'Updated At', description: 'When the item was last updated' },
       dueDate: { name: 'Due Date', description: 'When the item is due' },
       startDate: { name: 'Start Date', description: 'When work begins' },
+      endDate: { name: 'End Date', description: 'When work ends' },
       estimate: { name: 'Estimate', description: 'Estimated effort' },
       openChildCount: { name: 'Open child count', description: 'Direct children not in a completed status' },
       openDescendantCount: { name: 'Open descendant count', description: 'Descendants at any depth not in a completed status' },

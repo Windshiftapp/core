@@ -133,6 +133,10 @@ export default {
         name: 'تاريخ البدء',
         description: 'متى يبدأ العمل',
       },
+      endDate: {
+        name: 'تاريخ الانتهاء',
+        description: 'متى ينتهي العمل',
+      },
       estimate: {
         name: 'التقدير',
         description: 'الجهد المقدّر',
