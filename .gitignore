@@ -119,8 +119,10 @@ e2e/test-results.xml
 e2e/*.png
 e2e/node_modules/
 .e2e-windshift
+.e2e-windshift-*
 .e2e-test.db*
 .e2e-server.log
+.e2e-build-cache/
 
 # Svelte
 .svelte-kit
