@@ -79,7 +79,7 @@ export const BUILTIN_FIELDS = [
       listColumn: { required: false },
       write: { fieldName: 'status_id' },
       condition: { fieldName: 'status_id' },
-      updateTrigger: { fieldName: 'status_id' },
+      // Status changes dispatch as status_transition, not item_updated.
       itemSource: { fieldName: 'status_id' },
     },
   },
@@ -265,6 +265,8 @@ export const BUILTIN_FIELDS = [
     capabilities: {
       screen: { available: true, createRenderable: true },
       card: { selectable: true },
+      // Label changes are recorded as an item_updated fact with key "labels".
+      updateTrigger: { fieldName: 'labels' },
     },
   },
   {

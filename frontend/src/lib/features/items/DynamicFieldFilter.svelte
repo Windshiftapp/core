@@ -33,9 +33,27 @@
   let showTextModal = $state(false);
   let tempTextValue = $state('');
 
-  let operatorOptions = $derived(
-    operatorsByType[filter.field?.type] || operatorsByType.text
-  );
+  // Reuse the shared operator labels without letting a field's display type
+  // widen the operator set the backend catalog actually supports.
+  const operatorLabels = new Map();
+  for (const options of Object.values(operatorsByType)) {
+    for (const option of options) {
+      if (!operatorLabels.has(option.value)) operatorLabels.set(option.value, option.label);
+    }
+  }
+
+  function operatorOptionsFor(field) {
+    const catalogOperators = field?.completion?.operators;
+    if (Array.isArray(catalogOperators) && catalogOperators.length > 0) {
+      return catalogOperators.map((value) => ({
+        value,
+        label: operatorLabels.get(value) || value,
+      }));
+    }
+    return operatorsByType[field?.type] || operatorsByType.text;
+  }
+
+  let operatorOptions = $derived(operatorOptionsFor(filter.field));
   let valueOptions = $state([]); // For enum/select fields
   let loadingOptions = $state(false);
   let hasValuePicker = $state(false);
@@ -143,8 +161,7 @@
   }
 
   function handleFieldSelect(field) {
-    const ops = operatorsByType[field.type] || operatorsByType.text;
-    operatorOptions = ops;
+    const ops = operatorOptionsFor(field);
     const validOps = ops.map(op => op.value);
     const newOperator = validOps.includes(filter.operator) ? filter.operator : (ops[0]?.value || '=');
     onchange?.({

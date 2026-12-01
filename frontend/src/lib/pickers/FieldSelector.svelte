@@ -106,16 +106,22 @@
     )
   );
 
-  // Catalog fields have no `pickers.fields` entry, so map the few identity
-  // fields users look for by name and fall back to the raw catalog label.
-  const CATALOG_FIELD_LABELS = {
-    key: () => t('common.key'),
-    id: () => t('common.id'),
-    parent: () => getFieldTranslation('parent').name,
-  };
+  // Catalog-only fields (and operation-specific aliases such as statusId or
+  // creator) have no shared picker translation. Keep their distinct catalog
+  // identity visible instead of collapsing them onto one built-in label.
+  const LABEL_ACRONYMS = new Set(['id', 'url', 'sla', 'api', 'ql', 'scm']);
 
-  function catalogFieldName(field) {
-    return CATALOG_FIELD_LABELS[field.name]?.() || field.label || field.name;
+  function humanizeFieldName(name) {
+    return String(name)
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .split(/[\s_]+/)
+      .filter(Boolean)
+      .map((word) => {
+        const lower = word.toLowerCase();
+        if (LABEL_ACRONYMS.has(lower)) return lower.toUpperCase();
+        return word.charAt(0).toUpperCase() + word.slice(1);
+      })
+      .join(' ');
   }
 
   // Normalize the QL value type to the vocabulary the filter rows render.
@@ -135,6 +141,13 @@
     return null;
   }
 
+  function qlFieldName(field, builtin) {
+    const canonical =
+      builtin && (field.name === builtin.identifier || field.name === builtin.i18nKey);
+    if (canonical) return translatedName(builtin.i18nKey || builtin.identifier, builtin.name);
+    return humanizeFieldName(field.label || field.name);
+  }
+
   // QL filter choices come from the backend catalog, so the picker can never
   // offer a field the generator cannot resolve. Built-in metadata only supplies
   // friendly labels and grouping.
@@ -146,9 +159,7 @@
       const builtin = builtinForCatalogField(field);
       descriptors.push({
         ...completionFieldToFilterField(field),
-        name: builtin
-          ? translatedName(builtin.i18nKey || builtin.identifier, builtin.name)
-          : catalogFieldName(field),
+        name: qlFieldName(field, builtin),
         type: catalogFilterType(field),
         category: builtin?.category || 'other',
       });

@@ -162,9 +162,10 @@ func (g *SQLGenerator) generateNode(node *ASTNode) (sql string, args []any, err 
 func (g *SQLGenerator) generateNullCheck(node *ASTNode) (sql string, args []any, err error) {
 	negated := strings.EqualFold(node.Operator, "IS NOT NULL")
 	if node.Left.Type == NodeIdentifier {
-		// Labels are a join table, not a scalar column, so "has any label"
-		// is an EXISTS check rather than an IS NULL over a mapped column.
-		if isLabelField(node.Left.Value) {
+		// Labels are an item join table, not a scalar column, so "has any
+		// label" is an EXISTS check rather than an IS NULL over a mapped
+		// column. Asset queries must fall through to asset custom fields.
+		if g.entityType == EntityTypeItem && isLabelField(node.Left.Value) {
 			expr := fmt.Sprintf("EXISTS (SELECT 1 FROM item_labels lbl_null WHERE lbl_null.item_id = %si.id)", g.aliasPrefix)
 			if negated {
 				return expr, nil, nil
