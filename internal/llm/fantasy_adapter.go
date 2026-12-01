@@ -249,8 +249,7 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	if maxTokens <= 0 && thinkingEnabled {
 		maxTokens = int64(ProviderConfigMaxOutputTokens(c.providerConfig))
 		if maxTokens <= 0 {
-			// Thinking and the visible answer share the same output budget.
-			maxTokens = 16_384
+			maxTokens = FallbackMaxOutputTokens
 		}
 	}
 	call := fantasy.Call{
