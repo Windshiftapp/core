@@ -259,15 +259,9 @@
   }
 
   function handleSave() {
-    const timeChanged =
-      formData.date !== initialTimeFields.date ||
-      formData.start_time !== initialTimeFields.start_time ||
-      formData.end_time !== initialTimeFields.end_time ||
-      formData.duration !== initialTimeFields.duration;
-    // A create, or an edit that touched any time field, submits the full civil
-    // date/interval in the explicit form timezone. A metadata-only edit sends no
-    // time fields so the stored interval is preserved exactly.
-    const timeFields = (!editingWorklog || timeChanged)
+    // A metadata-only edit sends no time fields so the stored interval is
+    // preserved exactly; anything else submits the resolved one.
+    const timeFields = editsInterval
       ? { date: formData.date, timezone: formTimezone, ...serializeInterval(resolution) }
       : {};
     const data = {
@@ -285,21 +279,36 @@
     oncancel();
   }
 
+  // A create, or an edit that touched a time field, writes a new interval and
+  // has to validate it. A metadata-only edit resubmits no time fields, so the
+  // stored instants stand and an interval the form cannot express (an ambiguous
+  // stored clock, for example) must not block it.
+  const timeChanged = $derived(
+    formData.date !== initialTimeFields.date ||
+      formData.start_time !== initialTimeFields.start_time ||
+      formData.end_time !== initialTimeFields.end_time ||
+      formData.duration !== initialTimeFields.duration
+  );
+  const editsInterval = $derived(!editingWorklog || timeChanged);
+
   const durationError = $derived(
-    durationTouched && resolution.error === 'invalid-duration' ? t('time.invalidDuration') : ''
+    durationTouched && editsInterval && resolution.error === 'invalid-duration'
+      ? t('time.invalidDuration')
+      : ''
   );
   const intervalNotice = $derived(
-    resolution.error === 'unrepresentable' || resolution.error === 'out-of-range'
-      ? t('time.splitDuration')
-      : resolution.error === 'invalid-clock'
-        ? t('time.invalidClock')
-        : ''
+    !editsInterval
+      ? ''
+      : resolution.error === 'unrepresentable' || resolution.error === 'out-of-range'
+        ? t('time.splitDuration')
+        : resolution.error === 'invalid-clock'
+          ? t('time.invalidClock')
+          : ''
   );
   const isFormValid = $derived(
     !!formData.project_id &&
       !!formData.description.trim() &&
-      resolution.error == null &&
-      resolution.minutes != null
+      (!editsInterval || (resolution.error == null && resolution.minutes != null))
   );
 </script>
 

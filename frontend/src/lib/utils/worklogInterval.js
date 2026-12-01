@@ -29,7 +29,6 @@ export const MAX_WORKLOG_MINUTES = 24 * 60;
  *   end: string,
  *   duration: string,
  *   minutes: number|null,
- *   derived: WorklogValue|null,
  *   error: WorklogIntervalError
  * }} WorklogInterval
  */
@@ -70,24 +69,17 @@ export function resolveWorklogInterval({
     end: provided.end ? end : '',
     duration: provided.duration ? text : '',
     minutes: null,
-    derived: null,
     error: null,
     ...extra,
   });
 
+  let minutes = null;
   if (provided.duration) {
-    const minutes = parseWholeMinutes(text);
+    minutes = parseWholeMinutes(text);
     if (minutes == null || minutes <= 0 || minutes > MAX_WORKLOG_MINUTES) {
       // An unusable duration only invalidates the edit; the clocks the user can
       // see stay where they are.
-      return {
-        start,
-        end,
-        duration: text,
-        minutes: null,
-        derived: null,
-        error: 'invalid-duration',
-      };
+      return { start, end, duration: text, minutes: null, error: 'invalid-duration' };
     }
   }
 
@@ -95,14 +87,13 @@ export function resolveWorklogInterval({
     // Two equal clocks read as a full day, which is the stored shape of a 24h
     // entry; without a duration they are the sub-minute draft shape instead.
     if (start === end && !text) return result({ error: 'empty-interval' });
-    const minutes = minutesBetweenCivilClocks(date, start, end, timezone);
-    if (minutes <= 0) return result({ error: 'invalid-clock' });
-    if (minutes > MAX_WORKLOG_MINUTES) return result({ error: 'out-of-range' });
-    return result({ duration: durationToString(minutes), minutes, derived: 'duration' });
+    const elapsed = minutesBetweenCivilClocks(date, start, end, timezone);
+    if (elapsed <= 0) return result({ error: 'invalid-clock' });
+    if (elapsed > MAX_WORKLOG_MINUTES) return result({ error: 'out-of-range' });
+    return result({ duration: durationToString(elapsed), minutes: elapsed });
   }
 
   if (provided.start && provided.duration) {
-    const minutes = parseWholeMinutes(text);
     const startInstant = instantForCivilClock(date, start, timezone);
     if (startInstant == null) return result({ error: 'invalid-clock' });
     const endClock = formatClockInZone(startInstant + minutes * 60, timezone);
@@ -112,12 +103,11 @@ export function resolveWorklogInterval({
     const readBack = minutesBetweenCivilClocks(date, start, endClock, timezone);
     if (readBack <= 0) return result({ error: 'invalid-clock' });
     return readBack === minutes
-      ? result({ end: endClock, minutes, derived: 'end' })
+      ? result({ end: endClock, minutes })
       : result({ minutes, error: 'unrepresentable' });
   }
 
   if (provided.end && provided.duration) {
-    const minutes = parseWholeMinutes(text);
     // The supplied end may be today's occurrence or tomorrow's (an overnight
     // entry); keep the pair that reads back as the requested span.
     let resolvable = false;
@@ -127,14 +117,14 @@ export function resolveWorklogInterval({
       resolvable = true;
       const startClock = formatClockInZone(endInstant - minutes * 60, timezone);
       if (minutesBetweenCivilClocks(date, startClock, end, timezone) === minutes) {
-        return result({ start: startClock, end, minutes, derived: 'start' });
+        return result({ start: startClock, end, minutes });
       }
     }
     return result({ minutes, error: resolvable ? 'unrepresentable' : 'invalid-clock' });
   }
 
   if (provided.duration) {
-    return result({ minutes: parseWholeMinutes(text) });
+    return result({ minutes });
   }
 
   return result({ error: 'incomplete' });

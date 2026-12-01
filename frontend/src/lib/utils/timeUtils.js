@@ -59,30 +59,37 @@ export function parseDuration(durationStr, hoursPerDay = 8) {
 /**
  * Strict duration parse for values that become stored worklog minutes: the
  * whole trimmed string has to be a sequence of `number unit` tokens (d = 8h by
- * default, h, m) resolving to a whole number of minutes. Returns null for the
- * partial and sub-minute shapes the lenient parser would round away — "90ms"
- * (a stray "s") and "0.5m" (thirty seconds) are rejected, "0.5h" is 30 minutes.
+ * default, h, m), separated by whitespace only, resolving to a whole number of
+ * minutes. Returns null for the shapes the lenient parser would round away or
+ * misread — "90ms" (a stray "s") and "1 30m" (a number split in two) are
+ * rejected, "0.5m" (thirty seconds) is not a whole minute, while "0.5h" is 30
+ * minutes and "4.1h" is 246.
  */
 export function parseWholeMinutes(durationStr, hoursPerDay = 8) {
-  const compact = String(durationStr ?? '')
-    .toLowerCase()
-    .replace(/\s+/g, '');
-  if (!compact) return null;
+  const text = String(durationStr ?? '')
+    .trim()
+    .toLowerCase();
+  if (!text) return null;
 
   const token = /(\d+(?:\.\d+)?)([dhm])/g;
   let totalMinutes = 0;
   let offset = 0;
-  for (const match of compact.matchAll(token)) {
-    // A gap between tokens ("2h!30m") is a partial match, not a duration.
-    if (match.index !== offset) return null;
-    offset += match[0].length;
+  let matched = false;
+  for (const match of text.matchAll(token)) {
+    // Only whitespace may separate tokens; "1 30m" is not "130m".
+    if (text.slice(offset, match.index).trim() !== '') return null;
+    offset = match.index + match[0].length;
+    matched = true;
     const value = Number(match[1]);
     const unitMinutes = match[2] === 'd' ? hoursPerDay * 60 : match[2] === 'h' ? 60 : 1;
     totalMinutes += value * unitMinutes;
   }
-  // Anything left over ("90ms", "2h!") means the string only partly matched.
-  if (offset !== compact.length) return null;
-  return Number.isInteger(totalMinutes) ? totalMinutes : null;
+  // Anything left over ("90ms", "2h!30m") means the string only partly matched.
+  if (!matched || text.slice(offset).trim() !== '') return null;
+  // Fractional units are fine when the sum lands on a minute; compare with a
+  // tolerance rather than exact binary floating-point equality (4.1h = 246).
+  const rounded = Math.round(totalMinutes);
+  return Math.abs(totalMinutes - rounded) < 1e-6 ? rounded : null;
 }
 
 /**
