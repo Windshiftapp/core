@@ -1,4 +1,4 @@
-import { isMultiValueOperator, isNullOperator } from '../features/shared/filterOperators.js';
+import { filterRowHasOperand } from '../features/shared/filterOperators.js';
 
 function normalize(value) {
   return String(value ?? '').toLowerCase();
@@ -96,17 +96,6 @@ function withFilterRowState(row, state, reason = null) {
   };
 }
 
-// Whether a row carries the operand its operator needs. Null operators take
-// none; IN/NOT IN take a list (or a comma-separated draft).
-export function filterRowHasOperand(row) {
-  if (!row) return false;
-  if (isNullOperator(row.operator)) return true;
-  if (isMultiValueOperator(row.operator)) {
-    return Boolean(row.values?.length) || String(row.value ?? '').trim() !== '';
-  }
-  return row.value !== '' && row.value !== null && row.value !== undefined;
-}
-
 // Mirrors the QL serializer's quoting decision: numbers and booleans emit bare,
 // everything else is quoted. A stored row whose field type would now serialize
 // the same operand differently has changed meaning (e.g. projectId "7" -> 7).
@@ -122,6 +111,11 @@ function valueSerializedUnquoted(field) {
 // This is the single source of truth for Apply/Save gating.
 export function validateFilterRow(row) {
   if (!row?.field) return withFilterRowState(row, FILTER_ROW_STATE.EMPTY);
+  // Metadata that has not been checked against a current catalog cannot be
+  // certified by an operand edit; keep the row pending until it is resolved.
+  if (row.fieldStale === true) {
+    return withFilterRowState(row, FILTER_ROW_STATE.PENDING, 'validation_pending');
+  }
   if (row.fieldUnavailable) {
     return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'field_unavailable');
   }
@@ -143,7 +137,7 @@ export function validateFilterRow(row) {
 export function markFilterRowsPending(rows, reason = 'validation_pending') {
   return (rows || []).map((row) =>
     row?.field
-      ? withFilterRowState(row, FILTER_ROW_STATE.PENDING, reason)
+      ? withFilterRowState({ ...row, fieldStale: true }, FILTER_ROW_STATE.PENDING, reason)
       : withFilterRowState(row, FILTER_ROW_STATE.EMPTY)
   );
 }
@@ -163,21 +157,33 @@ export function filterRowsPending(rows) {
 export function resolveQlFilterRow(catalog, row) {
   if (!row) return row;
   if (!catalog) {
-    return row.field
-      ? withFilterRowState(row, FILTER_ROW_STATE.PENDING, 'validation_pending')
-      : withFilterRowState(row, FILTER_ROW_STATE.EMPTY);
+    const stale = { ...row, fieldStale: true };
+    return stale.field
+      ? withFilterRowState(stale, FILTER_ROW_STATE.PENDING, 'validation_pending')
+      : withFilterRowState(stale, FILTER_ROW_STATE.EMPTY);
   }
   const field = resolveQlCompletionField(catalog, row.field);
   if (!field) {
-    return validateFilterRow({ ...row, fieldUnavailable: true, invalidReason: null });
+    return validateFilterRow({
+      ...row,
+      fieldStale: false,
+      fieldUnavailable: true,
+      invalidReason: null,
+    });
   }
+  // Keep an outstanding meaning change across resolves: the first resolve
+  // rewrites the descriptor, so comparing it with itself would clear the flag
+  // before the user has replaced the operand.
+  const alreadyNeedsValueRepair = row.invalidReason === 'value_type_changed';
   const meaningChanged =
-    row.field != null &&
-    valueSerializedUnquoted(row.field) !== valueSerializedUnquoted(field) &&
-    filterRowHasOperand(row);
+    alreadyNeedsValueRepair ||
+    (row.field != null &&
+      valueSerializedUnquoted(row.field) !== valueSerializedUnquoted(field) &&
+      filterRowHasOperand(row));
   return validateFilterRow({
     ...row,
     field,
+    fieldStale: false,
     fieldUnavailable: false,
     invalidReason: meaningChanged ? 'value_type_changed' : null,
   });

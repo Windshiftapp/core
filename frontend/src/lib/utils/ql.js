@@ -1,3 +1,4 @@
+import { filterRowHasOperand } from '../features/shared/filterOperators.js';
 import { authStore } from '../stores/auth.svelte.js';
 
 // QL is a JQL-like filter language. It supports comparisons, boolean
@@ -858,13 +859,9 @@ export class QLBuilder {
 
     if (filters.dynamicFields && filters.dynamicFields.length > 0) {
       filters.dynamicFields.forEach((filter) => {
-        if (
-          filter.field &&
-          (filter.operator === 'IS NULL' ||
-            filter.operator === 'IS NOT NULL' ||
-            filter.value ||
-            (filter.values && filter.values.length > 0))
-        ) {
+        // Share the operand check with the builder and Apply button so `false`
+        // and `0` are treated as values, not as an empty row.
+        if (filter.field && filterRowHasOperand(filter)) {
           const condition = QLBuilder.buildFieldCondition(filter);
           if (condition) {
             conditions.push(condition);
@@ -917,15 +914,14 @@ export class QLBuilder {
       return null; // Empty value list
     }
 
-    if (!value && value !== 0 && value !== false) return null;
-
-    const formattedValue = QLBuilder.formatValue(value, valueType);
+    if (!filterRowHasOperand(filter)) return null;
 
     if (operator === '~') {
-      return `${fieldId} ~ ${formattedValue}`;
+      // Contains always matches text, so a numeric-looking ID is quoted.
+      return `${fieldId} ~ ${QLBuilder.formatValue(value, 'text')}`;
     }
 
-    return `${fieldId} ${operator} ${formattedValue}`;
+    return `${fieldId} ${operator} ${QLBuilder.formatValue(value, valueType)}`;
   }
 
   /**

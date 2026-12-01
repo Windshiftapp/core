@@ -583,27 +583,42 @@ func (g *SQLGenerator) generateCalendarDateComparison(node *ASTNode, kind tempor
 	}
 }
 
-// generateCalendarDateInExpression handles IN / NOT IN when every list entry is
-// a plain YYYY-MM-DD calendar date literal.
-func (g *SQLGenerator) generateCalendarDateInExpression(node *ASTNode, kind temporalKind, days []time.Time) (sql string, args []any, err error) {
+// generateTemporalInExpression handles IN / NOT IN on date/timestamp columns.
+// Each plain YYYY-MM-DD entry expands to half-open UTC day bounds; every other
+// value (a full timestamp, a function) keeps exact-instant comparison. Mixed
+// lists therefore match each operand on its own terms.
+func (g *SQLGenerator) generateTemporalInExpression(node *ASTNode, kind temporalKind) (sql string, args []any, err error) {
 	leftSQL, leftArgs, err := g.generateNode(node.Field)
 	if err != nil {
 		return "", nil, err
 	}
 	negated := strings.EqualFold(node.Operator, "NOT IN")
-	clauses := make([]string, 0, len(days))
-	args = make([]any, 0, len(days)*(2*len(leftArgs)+2))
-	for _, day := range days {
-		start, nextDay := g.calendarDayBounds(kind, day)
-		args = append(args, leftArgs...)
-		args = append(args, start)
-		args = append(args, leftArgs...)
-		args = append(args, nextDay)
-		if negated {
-			clauses = append(clauses, fmt.Sprintf("(%s < ? OR %s >= ?)", leftSQL, leftSQL))
-		} else {
-			clauses = append(clauses, fmt.Sprintf("(%s >= ? AND %s < ?)", leftSQL, leftSQL))
+	clauses := make([]string, 0, len(node.Values.Arguments))
+	for _, valueNode := range node.Values.Arguments {
+		if day, ok := parseCalendarDateLiteral(valueNode); ok {
+			start, nextDay := g.calendarDayBounds(kind, day)
+			args = append(args, leftArgs...)
+			args = append(args, start)
+			args = append(args, leftArgs...)
+			args = append(args, nextDay)
+			if negated {
+				clauses = append(clauses, fmt.Sprintf("(%s < ? OR %s >= ?)", leftSQL, leftSQL))
+			} else {
+				clauses = append(clauses, fmt.Sprintf("(%s >= ? AND %s < ?)", leftSQL, leftSQL))
+			}
+			continue
 		}
+		valueSQL, valueArgs, err := g.generateNode(valueNode)
+		if err != nil {
+			return "", nil, err
+		}
+		args = append(args, leftArgs...)
+		args = append(args, valueArgs...)
+		operator := "="
+		if negated {
+			operator = "!="
+		}
+		clauses = append(clauses, fmt.Sprintf("%s %s %s", leftSQL, operator, valueSQL))
 	}
 	if len(clauses) == 1 {
 		return clauses[0], args, nil
@@ -615,6 +630,22 @@ func (g *SQLGenerator) generateCalendarDateInExpression(node *ASTNode, kind temp
 	return "(" + strings.Join(clauses, joiner) + ")", args, nil
 }
 
+// isFieldReferenceNode reports whether a bare identifier on the right side of a
+// comparison names another field, which must stay a column reference rather
+// than becoming a literal value.
+func (g *SQLGenerator) isFieldReferenceNode(node *ASTNode) bool {
+	if node == nil || node.Type != NodeIdentifier {
+		return false
+	}
+	if g.isSystemField(node.Value) {
+		return true
+	}
+	_, ok := g.lookupCustomFieldInfo(node.Value)
+	return ok
+}
+
+// isUserNameNode returns true for the value shapes a user field resolves by
+// name: a quoted string or a bare identifier.
 func isUserNameNode(node *ASTNode) bool {
 	if node == nil {
 		return false
@@ -949,9 +980,13 @@ func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any
 	}
 
 	// User fields with string/identifier values resolve against users and groups
-	// instead of comparing an integer FK column against text.
+	// instead of comparing an integer FK column against text. A bare identifier
+	// that names another field stays a column reference (assignee = reporter);
+	// quote it to select the literal username.
 	if node.Left.Type == NodeIdentifier && isUserField(g.entityType, node.Left.Value) && isUserNameNode(node.Right) {
-		return g.generateUserComparison(node)
+		if node.Right.Type != NodeIdentifier || !g.isFieldReferenceNode(node.Right) {
+			return g.generateUserComparison(node)
+		}
 	}
 
 	// Non-scalar custom fields need storage-shape-specific SQL.
@@ -1154,22 +1189,14 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 		return g.generateMilestoneInExpression(node)
 	}
 
-	// Calendar-date IN / NOT IN on date/timestamp columns expands each YYYY-MM-DD
-	// entry into half-open UTC day bounds.
-	if node.Field.Type == NodeIdentifier && node.Values != nil && node.Values.Type == NodeList && len(node.Values.Arguments) > 0 {
+	// Temporal IN / NOT IN expands each plain YYYY-MM-DD entry into half-open
+	// UTC day bounds while full timestamps keep exact-instant semantics.
+	if node.Field.Type == NodeIdentifier && node.Values != nil && node.Values.Type == NodeList {
 		if kind := temporalFieldKind(g.entityType, node.Field.Value); kind != temporalNone {
-			days := make([]time.Time, 0, len(node.Values.Arguments))
-			allCalendarDates := true
 			for _, valueNode := range node.Values.Arguments {
-				day, ok := parseCalendarDateLiteral(valueNode)
-				if !ok {
-					allCalendarDates = false
-					break
+				if _, ok := parseCalendarDateLiteral(valueNode); ok {
+					return g.generateTemporalInExpression(node, kind)
 				}
-				days = append(days, day)
-			}
-			if allCalendarDates {
-				return g.generateCalendarDateInExpression(node, kind, days)
 			}
 		}
 	}
@@ -1230,36 +1257,65 @@ func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []a
 	}
 
 	if isUserFieldIn {
-		placeholders := make([]string, 0, len(node.Values.Arguments))
-		valueArgs := make([]any, 0, len(node.Values.Arguments))
-		args = append(args, fieldArgs...)
-		args = append(args, fieldArgs...)
+		// Partition the list: numeric literals compare to the FK directly, while
+		// strings and bare identifiers resolve through the name lookup. A mixed
+		// list must match either, so the clauses combine with OR (AND when
+		// negated).
+		var directValues []any
+		var nameValues []any
 		for _, valueNode := range node.Values.Arguments {
-			placeholders = append(placeholders, "LOWER(?)")
-			valueArgs = append(valueArgs, g.convertLiteral(valueNode))
+			if valueNode.DataType == NUMBER {
+				directValues = append(directValues, g.convertLiteral(valueNode))
+			} else {
+				nameValues = append(nameValues, g.convertLiteral(valueNode))
+			}
 		}
-		placeholderList := strings.Join(placeholders, ", ")
 
-		// Append value args 4x: group name, username, email, and full name match
-		args = append(args, valueArgs...)
-		args = append(args, valueArgs...)
-		args = append(args, valueArgs...)
-		args = append(args, valueArgs...)
-
-		groupSubquery := fmt.Sprintf(
-			"SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.name) IN (%s)",
-			placeholderList,
-		)
-		userSubquery := fmt.Sprintf(
-			"SELECT u.id FROM users u WHERE LOWER(u.username) IN (%s) OR LOWER(u.email) IN (%s) OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) IN (%s)",
-			placeholderList, placeholderList, placeholderList,
-		)
-		subquery := groupSubquery + " UNION " + userSubquery
-
-		if strings.EqualFold(node.Operator, "NOT IN") {
-			return fmt.Sprintf("(%s IS NOT NULL AND %s NOT IN (%s))", fieldSQL, fieldSQL, subquery), args, nil
+		negated := strings.EqualFold(node.Operator, "NOT IN")
+		comparison := "IN"
+		if negated {
+			comparison = "NOT IN"
 		}
-		return fmt.Sprintf("(%s IS NOT NULL AND %s IN (%s))", fieldSQL, fieldSQL, subquery), args, nil
+
+		clauses := make([]string, 0, 2)
+		args = append(args, fieldArgs...) // fieldSQL in the IS NOT NULL guard
+		if len(directValues) > 0 {
+			placeholders := make([]string, len(directValues))
+			for i := range placeholders {
+				placeholders[i] = "?"
+			}
+			args = append(args, fieldArgs...)
+			args = append(args, directValues...)
+			clauses = append(clauses, fmt.Sprintf("%s %s (%s)", fieldSQL, comparison, strings.Join(placeholders, ", ")))
+		}
+		if len(nameValues) > 0 {
+			placeholders := make([]string, len(nameValues))
+			for i := range placeholders {
+				placeholders[i] = "LOWER(?)"
+			}
+			placeholderList := strings.Join(placeholders, ", ")
+			args = append(args, fieldArgs...)
+			// Group name, username, email, and full name each repeat the values.
+			for i := 0; i < 4; i++ {
+				args = append(args, nameValues...)
+			}
+			groupSubquery := fmt.Sprintf(
+				"SELECT gm.user_id FROM group_members gm JOIN groups g ON gm.group_id = g.id WHERE LOWER(g.name) IN (%s)",
+				placeholderList,
+			)
+			userSubquery := fmt.Sprintf(
+				"SELECT u.id FROM users u WHERE LOWER(u.username) IN (%s) OR LOWER(u.email) IN (%s) OR LOWER(TRIM(u.first_name || ' ' || u.last_name)) IN (%s)",
+				placeholderList, placeholderList, placeholderList,
+			)
+			subquery := groupSubquery + " UNION " + userSubquery
+			clauses = append(clauses, fmt.Sprintf("%s %s (%s)", fieldSQL, comparison, subquery))
+		}
+
+		joiner := " OR "
+		if negated {
+			joiner = " AND "
+		}
+		return fmt.Sprintf("(%s IS NOT NULL AND (%s))", fieldSQL, strings.Join(clauses, joiner)), args, nil
 	}
 
 	// Custom field NUMERIC cast for IN expressions with number values.

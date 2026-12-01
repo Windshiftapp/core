@@ -14,7 +14,7 @@
   import { applyCollectionPrivacyToggle, buildCollectionAssociationUpdate } from './collectionService.js';
   import QlQueryBar from '../shared/QlQueryBar.svelte';
   import { createWorkItemSearchStore } from '../../stores/searchStore.svelte.js';
-  import { markFilterRowsPending, resolveQlFilterRow } from '../../utils/qlCompletion.js';
+  import { filterRowsBlocking, markFilterRowsPending, resolveQlFilterRow } from '../../utils/qlCompletion.js';
   import { createWorkItemSearchHandlers } from '../../composables/useWorkItemSearch.svelte.js';
   import {
     decorateWorkItems,
@@ -312,11 +312,15 @@
   // ===== Public sharing =====
 
   function buildCollectionUpdate(overrides = {}) {
+    // A filter that needs repair must not be written: metadata-only updates
+    // keep the stored predicate until the user repairs it explicitly.
+    const queryFields = hasBlockingFilters
+      ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
+      : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
     return {
       name: currentCollection.name,
       description: currentCollection.description || null,
-      ql_query: qlQuery,
-      filter_state: rawMode ? null : serializeFilterState(),
+      ...queryFields,
       workspace_id: currentCollection.workspace_id ?? null,
       category_id: currentCollection.category_id ?? null,
       is_private: currentCollection.is_private ?? false,
@@ -344,9 +348,12 @@
 
   async function preparePublicSharing(revision) {
     if (!currentCollection) throw new Error('Collection not found.');
-    if (currentCollection.ql_query === qlQuery) return;
+    const queryFields = hasBlockingFilters
+      ? { ql_query: currentCollection.ql_query, filter_state: currentCollection.filter_state }
+      : { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
+    if (currentCollection.ql_query === queryFields.ql_query) return;
     const collectionId = currentCollection.id;
-    const update = { ql_query: qlQuery, filter_state: rawMode ? null : serializeFilterState() };
+    const update = queryFields;
     const updated = await collections.update(collectionId, update);
     if (currentCollection?.id === collectionId) {
       currentCollection = { ...currentCollection, ...update, sharing_revision: updated.sharing_revision };
@@ -464,6 +471,7 @@
 
   let trimmedCollectionName = $derived((currentCollection?.name || '').trim());
   let trimmedQlQuery = $derived(qlQuery.trim());
+  let hasBlockingFilters = $derived(filterRowsBlocking(dynamicFilters));
   let canSubmitCollection = $derived(
     Boolean(currentCollection && canManageCollection && trimmedCollectionName && trimmedQlQuery)
   );

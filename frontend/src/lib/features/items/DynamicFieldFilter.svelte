@@ -187,6 +187,7 @@
       operator: newOperator,
       value: '',
       values: [],
+      fieldStale: false,
       fieldUnavailable: false,
       invalidReason: null,
     }));
@@ -198,6 +199,7 @@
       field: null,
       value: '',
       values: [],
+      fieldStale: false,
       fieldUnavailable: false,
       invalidReason: null,
     }));

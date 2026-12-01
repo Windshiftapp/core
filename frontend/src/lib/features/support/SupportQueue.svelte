@@ -287,7 +287,9 @@
 
   async function loadItems({ page = currentPage, limit = itemsPerPage, search = searchQuery.trim() } = {}) {
     if (readController.signal.aborted) return;
-    if (!activeQueue?.ql) {
+    if (!activeQueue?.ql || activeQueue.invalid) {
+      // A stored predicate the backend rejects is not executed; the queue
+      // stays selectable so its editor can repair it.
       items = [];
       itemsPagination = null;
       return;
@@ -888,6 +890,20 @@
       {:else if loadingItems}
         <div class="flex items-center gap-2 py-8">
           <Spinner class="w-4 h-4" />
+        </div>
+      {:else if activeQueue?.invalid}
+        <div class="flex flex-col items-center gap-3 py-8" data-testid="support-queue-invalid">
+          <EmptyState title={t('supportQueue.invalidFilter')} description={t('supportQueue.invalidFilterDescription')} />
+          {#if canManage}
+            <Button
+              variant="secondary"
+              size="small"
+              dataTestid="support-queue-invalid-repair"
+              onclick={() => openEdit(activeQueue)}
+            >
+              {t('supportQueue.repairFilter')}
+            </Button>
+          {/if}
         </div>
       {:else if items.length === 0}
         <div data-testid="support-queue-empty">
