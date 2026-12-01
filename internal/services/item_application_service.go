@@ -732,26 +732,67 @@ func (s *ItemApplicationService) Get(ctx context.Context, userID, itemID int, tr
 	return s.GetWithOptions(ctx, userID, itemID, ItemReadOptions{TrackView: trackView})
 }
 
+// ItemReference selects an item by numeric id or by workspace key plus item
+// number. Exactly one form is set.
+type ItemReference struct {
+	ID           int
+	WorkspaceKey string
+	ItemNumber   int
+}
+
+// VisibleItemID resolves an item reference and returns the item id after
+// applying the canonical item-read contract: view permission or active
+// approver membership, plus workspace-admin authority when the workspace is
+// inactive. Missing and hidden items both return repository.ErrNotFound so
+// callers do not leak existence.
+func (s *ItemApplicationService) VisibleItemID(ctx context.Context, userID int, reference ItemReference) (int, error) {
+	itemID := reference.ID
+	if itemID == 0 {
+		id, err := s.items.FindIDByKeyAndNumber(reference.WorkspaceKey, reference.ItemNumber)
+		if err != nil {
+			return 0, err
+		}
+		itemID = id
+	}
+	workspaceID, workspaceActive, err := s.items.GetWorkspaceIDAndActive(itemID)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.requireItemVisible(ctx, userID, itemID, workspaceID, workspaceActive); err != nil {
+		return 0, err
+	}
+	return itemID, nil
+}
+
+// requireItemVisible applies the item-read visibility contract to an item
+// whose workspace state is already loaded.
+func (s *ItemApplicationService) requireItemVisible(ctx context.Context, userID, itemID, workspaceID int, workspaceActive bool) error {
+	allowed, err := s.canView(ctx, userID, itemID, workspaceID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return repository.ErrNotFound
+	}
+	if !workspaceActive {
+		allowed, err = s.perm.HasWorkspacePermission(userID, workspaceID, models.PermissionWorkspaceAdmin)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return repository.ErrNotFound
+		}
+	}
+	return nil
+}
+
 func (s *ItemApplicationService) GetWithOptions(ctx context.Context, userID, itemID int, options ItemReadOptions) (*models.Item, error) {
 	result, err := s.crud.GetByIDWithWorkspaceStatus(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
-	allowed, err := s.canView(ctx, userID, result.ID, result.WorkspaceID)
-	if err != nil {
+	if err := s.requireItemVisible(ctx, userID, result.ID, result.WorkspaceID, result.WorkspaceActive); err != nil {
 		return nil, err
-	}
-	if !allowed {
-		return nil, repository.ErrNotFound
-	}
-	if !result.WorkspaceActive {
-		allowed, err = s.perm.HasWorkspacePermission(userID, result.WorkspaceID, models.PermissionWorkspaceAdmin)
-		if err != nil {
-			return nil, err
-		}
-		if !allowed {
-			return nil, repository.ErrNotFound
-		}
 	}
 
 	if options.ExcludePersonal {

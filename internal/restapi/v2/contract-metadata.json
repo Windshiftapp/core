@@ -8168,6 +8168,34 @@
         ]
       }
     },
+    "/items/{item_id}/scm-links": {
+      "get": {
+        "description": "List item SCM links. Results include only resources visible to the authenticated caller; collections use their documented stable order and bounds.",
+        "parameters": [
+          {
+            "Name": "item_id",
+            "In": "path",
+            "Description": "The item identifier: a numeric item ID or a KEY-NUMBER reference such as WI-2539.",
+            "Required": true,
+            "Schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {},
+          "403": {},
+          "404": {},
+          "429": {},
+          "500": {}
+        },
+        "summary": "List item SCM links",
+        "tags": [
+          "Work items"
+        ]
+      }
+    },
     "/items/{item_id}/sla": {
       "get": {
         "description": "Get item SLA state. Results include only resources visible to the authenticated caller; collections use their documented stable order and bounds.",

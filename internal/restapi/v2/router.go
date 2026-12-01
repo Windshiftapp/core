@@ -705,6 +705,7 @@ type Deps struct {
 	MilestonePageLinks milestonePageLinkApplication
 	MilestoneActivity  milestoneActivityApplication
 	Links              linkApplication
+	SCMItemLinks       scmItemLinkApplication
 	AgentRuns          agentRunApplication
 	AgentSkills        agentSkillReader
 	ConditionSets      conditionSetApplication
@@ -882,6 +883,9 @@ func RegisterRoutes(deps Deps) error {
 	if deps.Links == nil {
 		return errors.New("v2: Links is required")
 	}
+	if deps.SCMItemLinks == nil {
+		return errors.New("v2: SCMItemLinks is required")
+	}
 	if deps.AgentRuns == nil {
 		return errors.New("v2: AgentRuns is required")
 	}
@@ -992,6 +996,7 @@ func buildRoutes(deps Deps) []route {
 	registerMilestonePageLinkRoutes(&builder, deps)
 	registerMilestoneActivityRoutes(&builder, deps)
 	registerLinkRoutes(&builder, deps.Links, deps.CatalogMutations, deps.ObjectTranslations)
+	registerSCMLinkRoutes(&builder, deps.SCMItemLinks)
 	registerAgentRunRoutes(&builder, deps.AgentRuns)
 	registerAgentSkillRoutes(&builder, deps.AgentSkills)
 	registerGovernanceRoutes(&builder, deps.ConditionSets, deps.Governance)
