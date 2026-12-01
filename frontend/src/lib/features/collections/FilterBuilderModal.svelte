@@ -29,6 +29,7 @@
   let busy = $state(false);
 
   const hasRows = $derived(draftRows.some(isFilterRowActive));
+  const hasInvalidRows = $derived(draftRows.some((row) => row.invalid === true));
 
   function blankRow() {
     return { field: null, operator: '=', value: '', values: [] };
@@ -67,6 +68,7 @@
   }
 
   function apply() {
+    if (hasInvalidRows) return;
     onApply(cloneRows(draftRows));
     isOpen = false;
   }
@@ -83,6 +85,7 @@
   }
 
   async function save() {
+    if (hasInvalidRows) return;
     if (!saveName.trim()) {
       error = t('collections.filterNameRequired');
       return;
@@ -117,7 +120,7 @@
   dataTestid="filter-builder-modal"
   closeOnBackdropClick={false}
   onSubmit={submit}
-  submitDisabled={!hasRows && !showSave}
+  submitDisabled={(!hasRows && !showSave) || hasInvalidRows}
 >
   <div class="p-4">
     <h3 class="mb-3 text-lg font-semibold" style="color: var(--ds-text);">
@@ -203,7 +206,7 @@
           variant="primary"
           size="sm"
           onclick={save}
-          disabled={busy || !hasRows}
+          disabled={busy || !hasRows || hasInvalidRows}
           dataTestid="filter-builder-save"
         >
           {t('common.save')}
@@ -213,7 +216,7 @@
           variant="secondary"
           size="sm"
           onclick={startSave}
-          disabled={!hasRows}
+          disabled={!hasRows || hasInvalidRows}
           dataTestid="filter-builder-save-toggle"
         >
           {t('collections.saveFilter')}
@@ -222,7 +225,7 @@
           variant="primary"
           size="sm"
           onclick={apply}
-          disabled={!hasRows}
+          disabled={!hasRows || hasInvalidRows}
           dataTestid="dynamic-filter-apply"
         >
           {t('common.apply')}

@@ -131,7 +131,7 @@
     } else {
       boardConfig = null;
       listColumns = [...DEFAULT_LIST_COLUMNS];
-      store.restoreFromURL();
+      await store.restoreFromURL();
       if (storeState.hasFilters) {
         await store.executeSearch({ page: currentPage, limit: itemsPerPage });
       }
@@ -148,7 +148,7 @@
       slugSaved = !!(collection.is_public && collection.public_slug);
       await loadBoardConfiguration(collection.id);
       if (restoreURLQuery) {
-        store.restoreFromURL();
+        await store.restoreFromURL();
       } else {
         await hydrateFromCollection(collection);
       }

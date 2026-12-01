@@ -44,7 +44,10 @@ export function resolveQlCompletionField(catalog, filterField) {
       )
     );
   }
-  if (!match && filterField.name) {
+  // Only rows without a stable id may fall back to a display label. A saved
+  // cfid_<id> must never resolve to a different built-in field with the same
+  // label.
+  if (!match && stableIdentifiers.length === 0 && filterField.name) {
     match = fields.find((field) => matchesField(field, filterField.name));
   }
   if (!match) return null;
@@ -53,17 +56,30 @@ export function resolveQlCompletionField(catalog, filterField) {
   return resolved;
 }
 
-// Refresh one saved filter row. The current catalog wins for both the field
-// identity and its operator set; a removed operator falls back to the field's
-// first supported operator.
+// Refresh one saved filter row without rewriting it. A field that no longer
+// exists or an operator the current field no longer supports leaves the row
+// visibly invalid; callers must require an explicit replacement instead of
+// substituting a different predicate.
 export function resolveQlFilterRow(catalog, row) {
   if (!row) return row;
   const field = resolveQlCompletionField(catalog, row.field);
-  if (!field) return row;
+  if (!field) {
+    return {
+      ...row,
+      fieldUnavailable: true,
+      invalid: true,
+      invalidReason: 'field_unavailable',
+    };
+  }
   const operators = field.completion?.operators || [];
-  const operator =
-    operators.length > 0 && !operators.includes(row.operator) ? operators[0] : row.operator;
-  return { ...row, field, operator };
+  const operatorUnsupported = operators.length > 0 && !operators.includes(row.operator);
+  return {
+    ...row,
+    field,
+    fieldUnavailable: false,
+    invalid: operatorUnsupported,
+    invalidReason: operatorUnsupported ? 'operator_unsupported' : null,
+  };
 }
 
 // A saved filter can carry an old completion snapshot. When a current catalog

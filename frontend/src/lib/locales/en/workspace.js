@@ -770,6 +770,11 @@ export default {
     selectPriorities: 'Select priorities...',
     searchItems: 'Search items...',
     addFieldFilter: 'Add Field Filter',
+    unavailable: 'unavailable',
+    unsupported: 'unsupported',
+    savedFilterFieldUnavailable: 'This field is no longer available. Replace it or remove the row.',
+    savedFilterOperatorUnsupported: 'The "{operator}" comparison is no longer supported for this field. Choose a supported comparison or remove the row.',
+    savedFilterInvalid: 'This saved filter uses an option the current field no longer supports. Repair or remove the affected row before applying.',
     clearSearch: 'Clear search',
 
     // Query editor

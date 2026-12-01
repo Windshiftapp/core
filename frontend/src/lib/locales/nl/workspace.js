@@ -770,6 +770,11 @@ export default {
     selectPriorities: 'Prioriteiten selecteren...',
     searchItems: 'Items zoeken...',
     addFieldFilter: 'VeldFilter toevoegen',
+    unavailable: 'niet beschikbaar',
+    unsupported: 'niet ondersteund',
+    savedFilterFieldUnavailable: 'Dit veld is niet meer beschikbaar. Vervang het of verwijder de rij.',
+    savedFilterOperatorUnsupported: 'De vergelijking "{operator}" wordt niet meer ondersteund voor dit veld. Kies een ondersteunde vergelijking of verwijder de rij.',
+    savedFilterInvalid: 'Dit opgeslagen filter gebruikt een optie die het huidige veld niet meer ondersteunt. Herstel of verwijder de betreffende rij voordat je het toepast.',
     clearSearch: 'Zoekopdracht wissen',
 
     // Query editor

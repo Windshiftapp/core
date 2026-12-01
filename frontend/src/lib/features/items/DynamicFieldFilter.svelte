@@ -11,6 +11,7 @@
   import { findQlCompletionField } from '../../utils/qlCompletion.js';
   import { parseFieldOptions } from '../../utils/optionUtils.js';
   import { booleanOptions, operatorsByType, isMultiValueOperator, isNullOperator } from '../shared/filterOperators.js';
+  import { t } from '../../stores/i18n.svelte.js';
 
   let {
     filter = {
@@ -42,7 +43,8 @@
     }
   }
 
-  function operatorOptionsFor(field) {
+  function operatorOptionsFor(field, fieldUnavailable = false) {
+    if (fieldUnavailable) return [];
     const catalogOperators = field?.completion?.operators;
     if (Array.isArray(catalogOperators) && catalogOperators.length > 0) {
       return catalogOperators.map((value) => ({
@@ -53,7 +55,21 @@
     return operatorsByType[field?.type] || operatorsByType.text;
   }
 
-  let operatorOptions = $derived(operatorOptionsFor(filter.field));
+  const fieldUnavailable = $derived(filter.fieldUnavailable === true);
+  let operatorOptions = $derived(operatorOptionsFor(filter.field, fieldUnavailable));
+  const operatorSupported = $derived(
+    Boolean(filter.field) &&
+      !fieldUnavailable &&
+      operatorOptions.some((operator) => operator.value === filter.operator)
+  );
+  const needsRepair = $derived(
+    Boolean(filter.field) && (fieldUnavailable || !operatorSupported)
+  );
+  const pickerField = $derived(
+    fieldUnavailable && filter.field
+      ? { ...filter.field, name: `${filter.field.name} (${t('collections.unavailable')})` }
+      : filter.field
+  );
   let valueOptions = $state([]); // For enum/select fields
   let loadingOptions = $state(false);
   let hasValuePicker = $state(false);
@@ -77,12 +93,9 @@
 
   $effect(() => {
     const field = filter.field;
-    if (!field) {
+    if (!field || fieldUnavailable) {
       loadedFieldKey = null;
       return;
-    }
-    if (!operatorOptions.some((operator) => operator.value === filter.operator)) {
-      onchange?.({ ...filter, operator: operatorOptions[0]?.value || '=' });
     }
     const fieldKey = `${field.id ?? ''}:${field.customFieldId ?? ''}`;
     if (fieldKey !== loadedFieldKey) {
@@ -169,7 +182,10 @@
       field: field,
       operator: newOperator,
       value: '',
-      values: []
+      values: [],
+      fieldUnavailable: false,
+      invalid: false,
+      invalidReason: null,
     });
   }
 
@@ -178,7 +194,10 @@
       ...filter,
       field: null,
       value: '',
-      values: []
+      values: [],
+      fieldUnavailable: false,
+      invalid: false,
+      invalidReason: null,
     });
   }
 
@@ -247,7 +266,7 @@
   <div class={compact ? "flex items-start gap-2 w-full" : "flex-1 min-w-0"} style={compact ? "" : "max-width: 250px;"}>
     <div data-testid={testIdPrefix ? `${testIdPrefix}-field` : undefined} class={compact ? "flex-1" : ""}>
       <FieldSelector
-        selectedField={filter.field}
+        selectedField={pickerField}
         placeholder="Choose field..."
         {fieldGroups}
         context={fieldGroups ? 'all' : 'ql-filter'}
@@ -255,6 +274,13 @@
         onSelect={handleFieldSelect}
         onClear={handleFieldClear}
       />
+      {#if needsRepair}
+        <p class="text-xs mt-1 text-ds-text-danger" data-testid={testIdPrefix ? `${testIdPrefix}-invalid` : undefined}>
+          {fieldUnavailable
+            ? t('collections.savedFilterFieldUnavailable')
+            : t('collections.savedFilterOperatorUnsupported', { operator: filter.operator })}
+        </p>
+      {/if}
     </div>
   </div>
 
@@ -267,17 +293,18 @@
           value={filter.operator}
           items={operatorOptions}
           placeholder={compact ? "=" : "Select operator"}
+          resolveMissingLabel={(value) => `${value} (${t('collections.unsupported')})`}
           getValue={(item) => item.value}
           getLabel={(item) => compact ? item.value : item.label}
           onSelect={(item) => {
             if (item) {
               const newOperator = item.value;
               if (isMultiValueOperator(newOperator)) {
-                onchange?.({ ...filter, operator: newOperator, values: [], value: '' });
+                onchange?.({ ...filter, operator: newOperator, values: [], value: '', invalid: false, invalidReason: null });
               } else if (isNullOperator(newOperator)) {
-                onchange?.({ ...filter, operator: newOperator, value: '', values: [] });
+                onchange?.({ ...filter, operator: newOperator, value: '', values: [], invalid: false, invalidReason: null });
               } else {
-                onchange?.({ ...filter, operator: newOperator, values: [] });
+                onchange?.({ ...filter, operator: newOperator, values: [], invalid: false, invalidReason: null });
               }
             }
           }}

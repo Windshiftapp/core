@@ -93,6 +93,7 @@
   let editorName = $state('');
   let editorQl = $state('');
   let editorFilterState = $state(null);
+  let editorInvalid = $state(false);
   let editorSaving = $state(false);
 
   // Collection metadata gates management in a collection context; workspace
@@ -509,6 +510,7 @@
     editorName = '';
     editorQl = '';
     editorFilterState = null;
+    editorInvalid = false;
     editorOpen = true;
   }
 
@@ -517,6 +519,7 @@
     editorName = entry.name;
     editorQl = entry.ql;
     editorFilterState = entry.filter_state ?? null;
+    editorInvalid = false;
     editorOpen = true;
   }
 
@@ -525,13 +528,14 @@
     editorOpen = false;
   }
 
-  function handleEditorChange({ ql_query, filter_state }) {
-    editorQl = ql_query;
+  function handleEditorChange({ ql_query, filter_state, invalid }) {
+    if (typeof ql_query === 'string') editorQl = ql_query;
     editorFilterState = filter_state;
+    editorInvalid = invalid === true;
   }
 
   async function saveEditor() {
-    if (!editorName.trim() || !editorQl.trim() || editorSaving) return;
+    if (!editorName.trim() || !editorQl.trim() || editorInvalid || editorSaving) return;
     editorSaving = true;
     const body = JSON.stringify({
       name: editorName.trim(),
@@ -951,7 +955,7 @@
   bind:isOpen={editorOpen}
   onclose={closeEditor}
   onSubmit={saveEditor}
-  submitDisabled={!editorName.trim() || !editorQl.trim() || editorSaving}
+  submitDisabled={!editorName.trim() || !editorQl.trim() || editorInvalid || editorSaving}
   maxWidth="max-w-2xl"
 >
   <div class="p-6" data-testid="support-queue-editor">
@@ -983,7 +987,7 @@
       confirmLabel={t('common.save')}
       cancelTestid="queue-editor-cancel"
       confirmTestid="queue-editor-save"
-      disabled={!editorName.trim() || !editorQl.trim()}
+      disabled={!editorName.trim() || !editorQl.trim() || editorInvalid}
       loading={editorSaving}
       showKeyboardHint={true}
     />

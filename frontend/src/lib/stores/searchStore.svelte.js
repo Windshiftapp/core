@@ -5,9 +5,9 @@ import { queryLanguage } from '../api/queryLanguage.js';
 import { statusCategories as statusCategoriesApi, statuses } from '../api/workflows.js';
 import { confirm } from '../composables/useConfirm.js';
 import { QLBuilder } from '../utils/ql.js';
-import { completionFieldToFilterField } from '../utils/qlCompletion.js';
+import { completionFieldToFilterField, resolveQlFilterRow } from '../utils/qlCompletion.js';
 import { t } from './i18n.svelte.js';
-import { warningToast } from './toasts.svelte.js';
+import { surfaceError, warningToast } from './toasts.svelte.js';
 import { workspacesStore } from './workspaces.svelte.js';
 
 // A dynamic filter carries a condition when it has a field plus a value, an
@@ -193,6 +193,13 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
 
   async function executeSearch({ page = 1, limit = 50 } = {}) {
     const generation = ++searchGeneration;
+    if (get(dynamicFilters).some((filter) => filter.invalid === true)) {
+      workItems.set([]);
+      pagination.set(null);
+      qlError.set(t('collections.savedFilterInvalid'));
+      loadingItems.set(false);
+      return;
+    }
     const finalQl = get(qlQuery);
     if (!allowEmptyQuery && !finalQl?.trim()) {
       workItems.set([]);
@@ -364,7 +371,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     window.history.pushState({}, '', url);
   }
 
-  function restoreFromURL() {
+  async function restoreFromURL() {
     const params = new URLSearchParams(window.location.search);
 
     // A restore can happen more than once while SearchPage stays mounted
@@ -434,10 +441,24 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     const dfParam = params.get('dynamicFilters');
     if (dfParam) {
       try {
-        dynamicFilters.set(JSON.parse(dfParam));
+        const rows = JSON.parse(dfParam);
+        dynamicFilters.set(Array.isArray(rows) ? rows : []);
+        await resolveUrlDynamicFilters(Array.isArray(rows) ? rows : []);
       } catch (err) {
-        console.error('Failed to parse dynamic filters from URL:', err);
+        surfaceError(err, { context: 'restoreDynamicFiltersFromURL', silent: true });
       }
+    }
+  }
+
+  // URL state can outlive the catalog that produced it. Refresh field metadata
+  // and mark unsupported rows invalid before they are displayed or executed.
+  async function resolveUrlDynamicFilters(rows) {
+    if (rows.length === 0) return;
+    try {
+      const catalog = await queryLanguage.getCatalog();
+      if (catalog) dynamicFilters.set(rows.map((row) => resolveQlFilterRow(catalog, row)));
+    } catch (err) {
+      surfaceError(err, { context: 'refreshUrlDynamicFilters', silent: true });
     }
   }
 

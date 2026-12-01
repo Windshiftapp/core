@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import Plus from '@lucide/svelte/icons/plus';
   import X from '@lucide/svelte/icons/x';
   import { t } from '../../stores/i18n.svelte.js';
@@ -30,8 +30,14 @@
   let hydrationFailed = $state(false);
   let initializing = $state(true);
   let catalog = $state(null);
+  let disposed = false;
 
   const builtQl = $derived(QLBuilder.buildQuery({ dynamicFields: filters }));
+  const hasInvalidRows = $derived(filters.some((filter) => filter.invalid === true));
+
+  onDestroy(() => {
+    disposed = true;
+  });
 
   onMount(() => {
     if (completionCatalog) catalog = completionCatalog;
@@ -46,18 +52,22 @@
     const state = parseFilterState(filterState);
     if (state?.dynamicFields?.length) {
       const resolved = await ensureCatalog();
+      if (disposed) return;
       // Saved rows can carry a completion snapshot from an older catalog.
-      // Refresh the field and operator set before the row is editable.
+      // Refresh the field metadata, but keep the exact predicate. Invalid
+      // rows stay visible for an explicit repair; nothing is substituted.
       filters = state.dynamicFields.map((filter) => resolveQlFilterRow(resolved, filter));
       mode = 'builder';
       initializing = false;
-      // Publish the refreshed rows so the parent stops holding a pre-upgrade
-      // query (for example one with an operator the backend removed).
+      // Publish the same query plus the invalid flag so the parent can block
+      // saving/executing until the user repairs the row.
       emit();
       return;
     }
     if (rawQl.trim()) {
-      mode = (await hydrateFromQl(rawQl)) ? 'builder' : 'raw';
+      const hydrated = await hydrateFromQl(rawQl);
+      if (disposed) return;
+      mode = hydrated ? 'builder' : 'raw';
       initializing = false;
       return;
     }
@@ -159,7 +169,7 @@
   function emit() {
     const ql = mode === 'raw' ? rawQl : builtQl;
     const state = mode === 'builder' ? JSON.stringify({ dynamicFields: filters }) : null;
-    onchange?.({ ql_query: ql, filter_state: state, mode });
+    onchange?.({ ql_query: ql, filter_state: state, mode, invalid: hasInvalidRows });
   }
 
   function testId(suffix) {
