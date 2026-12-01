@@ -2,27 +2,15 @@ package models
 
 import "time"
 
-// Runner registration + instance models for the remote-runner control plane
-// (Initiative WI-141). These are deliberately NOT api_tokens / ws tokens:
-// they authenticate the runner control plane (register / claim / heartbeat /
-// result), not the Windshift API. Only hashes are persisted; the plaintext
-// secret is shown to its holder exactly once.
-
 const (
 	RunnerInstanceStatusActive  = "active"
 	RunnerInstanceStatusRevoked = "revoked"
 )
 
-// RunnerLivenessWindow is how recent a runner's heartbeat must be to count
-// as live: ~3 missed 30s heartbeats. Shared by the lease reaper (reaping
-// threshold) and the agent-presence surfaces (online/offline derivation,
-// WI-272) so "offline" in the UI and "dead" to the reaper never disagree.
+// RunnerLivenessWindow defines heartbeat freshness for scheduling and presence.
 const RunnerLivenessWindow = 90 * time.Second
 
-// RunnerRegistrationToken is a single-use, pool-scoped, revocable token. A
-// runner presents it once to register and exchanges it for a per-instance
-// RunnerInstance credential. Revoking it before consumption stops that
-// registration without evicting already-registered runners.
+// RunnerRegistrationToken exposes enrollment metadata, not the secret.
 type RunnerRegistrationToken struct {
 	ID               int        `json:"id"`
 	PoolCapabilityID int        `json:"pool_capability_id"`
@@ -31,15 +19,10 @@ type RunnerRegistrationToken struct {
 	CreatedByUserID  *int       `json:"created_by_user_id,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	ExpiresAt        *time.Time `json:"expires_at,omitempty"` // nil = no expiry
-	RevokedAt        *time.Time `json:"revoked_at,omitempty"` // nil = active
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"` // nil = not revoked
 }
 
-// RunnerInstance is one registered runner: its pool, a per-instance
-// control-plane credential (hashed), and heartbeat liveness. Revoking one
-// instance evicts a single runner without touching the pool's registration
-// token. Stale heartbeat means offline/dead for scheduling, not automatic
-// credential revocation; this lets idle hosts restart without a fresh one-time
-// registration token (WI-545).
+// RunnerInstance exposes a registered runner's pool and liveness metadata.
 type RunnerInstance struct {
 	ID               int        `json:"id"`
 	PoolCapabilityID int        `json:"pool_capability_id"`

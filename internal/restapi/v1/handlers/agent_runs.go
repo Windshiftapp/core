@@ -13,15 +13,12 @@ import (
 	"windshift/internal/services"
 )
 
-// AgentRunHandler exposes read-only, item-scoped coding-agent run history on
-// the bearer surface — the data behind the item detail "Agent log" panel.
-// Mutations (rerun/cancel) stay on the session surface.
+// AgentRunHandler serves read-only item run history on the frozen v1 API.
 type AgentRunHandler struct {
 	BaseHandler
 	reads *services.AgentRunReadService
 }
 
-// NewAgentRunHandler creates a new agent-run handler.
 func NewAgentRunHandler(db database.Database, permissionService *services.PermissionService) *AgentRunHandler {
 	return &AgentRunHandler{
 		BaseHandler: NewBaseHandler(db, permissionService),
@@ -33,7 +30,7 @@ func NewAgentRunHandler(db database.Database, permissionService *services.Permis
 	}
 }
 
-// AgentRunResponse is the public API representation of a coding-agent run.
+// AgentRunResponse is the v1 history projection.
 type AgentRunResponse struct {
 	ID          int        `json:"id"`
 	WorkspaceID int        `json:"workspace_id"`
@@ -46,7 +43,7 @@ type AgentRunResponse struct {
 	Error       string     `json:"error,omitempty"`
 }
 
-// ListForItem handles GET /rest/api/v1/items/{id}/agent-runs
+// ListForItem returns item run history.
 //
 // @Summary      List coding-agent runs for an item
 // @Description  Returns the coding-agent runs triggered against one work item, newest first. Mirrors the session surface's item agent-run list. Gated on view access to the item's workspace; both a missing item and a missing permission return 404 so item existence never leaks.

@@ -10,10 +10,8 @@ import (
 	"windshift/internal/repository"
 )
 
-// WorkspaceUserResolver is the canonical source for users who can act on a
-// workspace item. Humans need a workspace grant of item.view; bare system-admin
-// reach is not a grant. Agents additionally need a ready binding in that
-// workspace.
+// WorkspaceUserResolver shares eligibility between pickers and validation.
+// Bare system-admin access is not a workspace grant; agents also need a ready binding.
 type WorkspaceUserResolver struct {
 	users       *UserReadService
 	permissions *PermissionService
@@ -21,7 +19,6 @@ type WorkspaceUserResolver struct {
 	roster      *repository.WorkspaceRosterRepository
 }
 
-// NewWorkspaceUserResolver constructs a workspace-scoped user resolver.
 func NewWorkspaceUserResolver(db database.Database, permissions *PermissionService) *WorkspaceUserResolver {
 	return &WorkspaceUserResolver{
 		users:       NewUserReadService(db),
@@ -34,7 +31,7 @@ func NewWorkspaceUserResolver(db database.Database, permissions *PermissionServi
 	}
 }
 
-// List returns active actionable users with fields limited for picker use.
+// List returns the workspace roster without email or personal settings.
 func (r *WorkspaceUserResolver) List(ctx context.Context, workspaceID int) ([]models.User, error) {
 	if workspaceID <= 0 {
 		return nil, fmt.Errorf("workspace user resolver: invalid workspace id %d", workspaceID)
@@ -119,8 +116,7 @@ func restrictedRosterFilter() repository.WorkspaceRosterFilter {
 	}
 }
 
-// CanAct reports whether an active user belongs in the workspace picker
-// roster. It uses the same permission and binding rules as List.
+// CanAct checks roster eligibility, not permission to perform a mutation.
 func (r *WorkspaceUserResolver) CanAct(ctx context.Context, userID, workspaceID int) (bool, error) {
 	if userID <= 0 || workspaceID <= 0 {
 		return false, nil

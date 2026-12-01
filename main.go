@@ -15,10 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	// Embed the IANA time zone database. Windows has no system zoneinfo and the
-	// shipped binary has no GOROOT, so time.LoadLocation would otherwise fail for
-	// every named zone (e.g. "Europe/Berlin") on the Windows sidecar and on any
-	// host without tzdata.
 	_ "time/tzdata"
 
 	"windshift/internal/auth"
@@ -45,11 +41,9 @@ var frontendFiles embed.FS
 //go:embed assets/banner.txt
 var bannerArt string
 
-// ANSI color for startup banner
 const colorTeal = "\033[38;5;37m"
 const colorReset = "\033[0m"
 
-// printBanner prints the windshift logo at startup
 func printBanner() {
 	fmt.Print(colorTeal)
 	fmt.Print(bannerArt)
@@ -62,10 +56,6 @@ func printBanner() {
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		// TLS_CERT/TLS_KEY are the supported way to tell both the server and
-		// this subcommand that the internal listener terminates TLS directly.
-		// The subcommand runs before config.Load, so it reads the environment
-		// itself.
 		tlsCert := os.Getenv("TLS_CERT")
 		directTLS := tlsCert != "" && os.Getenv("TLS_KEY") != ""
 
@@ -94,15 +84,11 @@ func main() {
 		return
 	}
 
-	// Setup signal handling for graceful shutdown
 	shutdownChan := make(chan os.Signal, 1)
 	signal.Notify(shutdownChan, os.Interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
-	// Resolve all flags + env vars into a single canonical Config. No other
-	// part of the app reads env vars or defines CLI flags directly.
 	cfg := config.Load(frontendFiles, shutdownChan)
 
-	// Initialize logger early
 	logger.Init(cfg.Logging.Level, cfg.Logging.Format)
 	memoryBudget, err := config.ResolveMemoryBudget(cfg.Memory.LimitMB)
 	if err != nil {
@@ -115,18 +101,13 @@ func main() {
 		"go_limit_bytes", memoryBudget.GoLimitBytes,
 		"cache_limit_mb", memoryBudget.CacheLimitMB)
 
-	// Apply the global SSRF-dialer setting before any client is built. Local and
-	// private endpoints are reachable by default for self-hosted services;
-	// operators can explicitly disable them to restore SSRF address blocking.
 	utils.SetAllowLocalConnections(cfg.AllowLocalConnections)
 	if !cfg.AllowLocalConnections {
 		slog.Info("local connections disabled: server-side HTTP clients will block loopback/private addresses")
 	}
 
-	// Print startup banner
 	printBanner()
 
-	// Resolve security configuration: auto-detect proxy, derive CORS hosts/ports, validate
 	resolved, err := server.ResolveSecurityConfig(cfg)
 	if err != nil {
 		slog.Error("security configuration error", "error", err)
@@ -134,13 +115,11 @@ func main() {
 	}
 	resolved.LogDiagnostics()
 
-	// Apply resolved values back to config
 	cfg.UseProxy = resolved.UseProxy
 	cfg.ProxyTrustMode = resolved.ProxyTrustMode
 	cfg.AllowedHosts = resolved.AllowedHosts
 	cfg.AllowedPort = resolved.AllowedPort
 
-	// Create and start the server
 	srv, err := server.New(cfg)
 	if err != nil {
 		slog.Error("failed to create server", "error", err)
@@ -152,13 +131,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Setup SSH server if enabled
 	var sshServer *ssh.Server
-	var sshDB database.Database // Declared at function scope to allow explicit cleanup
+	var sshDB database.Database
 	if cfg.SSH.Enabled {
-		// Use the explicit IPv4 loopback address so the TUI client reaches the
-		// same listener family on hosts where localhost resolves to IPv6 first,
-		// with the internal scheme for direct TLS and the configured context path.
 		directTLS := cfg.TLSCertPath != "" && cfg.TLSKeyPath != ""
 		apiURL := internalhttp.BaseURL(strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
 		var tuiClient *http.Client
@@ -171,10 +146,6 @@ func main() {
 			}
 		}
 
-		// Create a separate DB connection for SSH auth. This pool only services
-		// public-key auth + session/token lookups, so it gets a small fixed cap
-		// rather than cfg.DB.MaxReadConns — otherwise enabling SSH would double
-		// the process's draw against the server's max_connections.
 		if cfg.DB.PostgresConn != "" {
 			sshDB, err = database.NewDatabase("postgres", cfg.DB.PostgresConn, config.SSHDatabaseMaxConnections, cfg.DB.MaxWriteConns)
 		} else {
@@ -186,8 +157,6 @@ func main() {
 			if registerErr := srv.RegisterDatabasePool("ssh", sshDB); registerErr != nil {
 				slog.Warn("failed to register SSH database pool for diagnostics", "error", registerErr)
 			}
-			// nil tokenTracker: the SSH-minted temp tokens are short-lived
-			// (24h) and we don't need last-used-at tracking for them.
 			_, sshTokenCacheMB := config.SplitSSHCacheBudget(memoryBudget.APITokenCacheMB, true)
 			tokenManager := auth.NewTokenManagerWithCacheBudget(sshDB, nil, "ssh_api_tokens", sshTokenCacheMB)
 
@@ -225,16 +194,13 @@ func main() {
 		}
 	}
 
-	// Log startup info
 	if cfg.SSH.Enabled {
 		slog.Info("SSH TUI available", "command", "ssh "+cfg.SSH.Host+" -p "+cfg.SSH.Port)
 	}
 
-	// Wait for shutdown signal
 	<-shutdownChan
 	slog.Info("shutdown signal received, starting graceful shutdown")
 
-	// Shutdown SSH server first
 	if sshServer != nil {
 		slog.Info("shutting down SSH server")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -246,7 +212,6 @@ func main() {
 		cancel()
 	}
 
-	// Shutdown the main server
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := srv.Shutdown(ctx); err != nil {
 		slog.Error("server shutdown error", "error", err)
@@ -258,7 +223,6 @@ func main() {
 	}
 	cancel()
 
-	// Clean up SSH database connection
 	if sshDB != nil {
 		_ = sshDB.Close()
 	}

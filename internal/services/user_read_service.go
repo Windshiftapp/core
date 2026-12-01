@@ -13,14 +13,12 @@ import (
 	"windshift/internal/sanitize"
 )
 
-// UserReadService provides read operations for users
 type UserReadService struct {
 	db           database.Database
 	deactivation *UserDeactivationService
 }
 
-// AdminUserUpdate holds optional user fields for system-admin updates. Empty
-// string values are ignored to preserve the existing REST v1 semantics.
+// AdminUserUpdate retains omitted fields; an explicit empty avatar clears it.
 type AdminUserUpdate struct {
 	FirstName *string
 	LastName  *string
@@ -32,7 +30,6 @@ type AdminUserUpdate struct {
 	IsActive  *bool
 }
 
-// IsEmpty reports whether the update would touch no persisted fields.
 func (u AdminUserUpdate) IsEmpty() bool {
 	return (u.FirstName == nil || *u.FirstName == "") &&
 		(u.LastName == nil || *u.LastName == "") &&
@@ -51,15 +48,13 @@ var (
 	ErrUserEmailInvalid      = errors.New("email is invalid")
 )
 
-// AdminUserUpdateResult carries the pre-image and updated user for transport
-// audit projections.
+// AdminUserUpdateResult includes the pre-image for audit projection.
 type AdminUserUpdateResult struct {
 	Before  *repository.UpdateProfileSnapshot
 	User    *models.User
 	Cascade AgentDeactivationResult
 }
 
-// NewUserReadService creates a new user read service
 func NewUserReadService(db database.Database) *UserReadService {
 	return &UserReadService{db: db}
 }
@@ -73,7 +68,6 @@ func NewAdminUserService(db database.Database, lifecycle *UserDeactivationServic
 	return &UserReadService{db: db, deactivation: lifecycle}
 }
 
-// hydrateUser populates nullable fields and the computed FullName on a User.
 func hydrateUser(u *models.User, avatarURL, timezone, language sql.NullString) {
 	u.FullName = u.FirstName + " " + u.LastName
 	if avatarURL.Valid {
@@ -87,9 +81,6 @@ func hydrateUser(u *models.User, avatarURL, timezone, language sql.NullString) {
 	}
 }
 
-// scanUserRow scans a single user row from the standard column set
-// (id, email, username, first_name, last_name, is_active, avatar_url, timezone, language, is_agent, agent_owner_user_id, created_at)
-// and returns a fully hydrated User.
 func scanUserRow(scanner interface{ Scan(dest ...any) error }) (models.User, error) {
 	var u models.User
 	var avatarURL, timezone, language sql.NullString
@@ -107,7 +98,7 @@ func scanUserRow(scanner interface{ Scan(dest ...any) error }) (models.User, err
 	return u, nil
 }
 
-// List retrieves active users with pagination
+// List returns a page of active users and their total count.
 func (s *UserReadService) List(pagination PaginationParams) ([]models.User, int, error) {
 	rows, err := s.db.Query(`
 		SELECT id, email, username, first_name, last_name, is_active, avatar_url, timezone, language, COALESCE(is_agent, false), agent_owner_user_id, created_at
@@ -137,7 +128,6 @@ func (s *UserReadService) List(pagination PaginationParams) ([]models.User, int,
 		users = []models.User{}
 	}
 
-	// Get total count
 	var total int
 	err = s.db.QueryRow("SELECT COUNT(*) FROM users WHERE is_active = true").Scan(&total)
 	if err != nil {
@@ -147,7 +137,6 @@ func (s *UserReadService) List(pagination PaginationParams) ([]models.User, int,
 	return users, total, nil
 }
 
-// GetByID retrieves a user by ID
 func (s *UserReadService) GetByID(id int) (*models.User, error) {
 	return repository.NewUserRepository(s.db).GetByID(id)
 }
@@ -162,8 +151,7 @@ func (s *UserReadService) ListAdmin(pagination PaginationParams) ([]models.User,
 	return repository.NewUserRepository(s.db).ListAdmin(pagination.Limit, pagination.Offset)
 }
 
-// UpdateAdmin commits profile and lifecycle changes together, then invalidates
-// security caches. Empty strings retain existing values for compatibility.
+// UpdateAdmin commits profile and lifecycle changes together.
 func (s *UserReadService) UpdateAdmin(id int, update AdminUserUpdate) (*AdminUserUpdateResult, error) {
 	if s.deactivation == nil {
 		return nil, errors.New("user mutations require NewAdminUserService with lifecycle invalidators")
@@ -192,7 +180,6 @@ func (s *UserReadService) UpdateAdmin(id int, update AdminUserUpdate) (*AdminUse
 		return nil, err
 	}
 	if before.SCIMManaged {
-		// External ownership takes precedence, including for offboarded users.
 		return nil, ErrUserManagedExternally
 	}
 	if before.Offboarded && update.IsActive != nil && *update.IsActive {
@@ -248,7 +235,6 @@ func (s *UserReadService) UpdateAdmin(id int, update AdminUserUpdate) (*AdminUse
 	}
 	var cascade AgentDeactivationResult
 	if update.IsActive != nil && !*update.IsActive {
-		// Repeat the idempotent cascade to heal partially deactivated dependants.
 		cascade, err = s.deactivation.DeactivateUserTx(tx, id)
 		if err != nil {
 			return nil, err
@@ -271,7 +257,7 @@ func (s *UserReadService) UpdateAdmin(id int, update AdminUserUpdate) (*AdminUse
 	return &AdminUserUpdateResult{Before: before, User: user, Cascade: cascade}, nil
 }
 
-// GetGroupIDs returns active group membership IDs for a user.
+// GetGroupIDs returns IDs from the user's group memberships.
 func (s *UserReadService) GetGroupIDs(userID int) ([]int, error) {
 	rows, err := s.db.Query("SELECT group_id FROM group_members WHERE user_id = ?", userID)
 	if err != nil {
@@ -325,7 +311,6 @@ func (s *UserReadService) ListAll() ([]models.User, error) {
 	return users, nil
 }
 
-// CountActive returns the number of active users.
 func (s *UserReadService) CountActive() (int, error) {
 	var count int
 	err := s.db.QueryRow("SELECT COUNT(*) FROM users WHERE is_active = true").Scan(&count)
@@ -335,7 +320,6 @@ func (s *UserReadService) CountActive() (int, error) {
 	return count, nil
 }
 
-// Exists checks if a user exists by ID
 func (s *UserReadService) Exists(id int) (bool, error) {
 	var exists bool
 	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE id = ?)", id).Scan(&exists)
@@ -345,12 +329,8 @@ func (s *UserReadService) Exists(id int) (bool, error) {
 	return exists, nil
 }
 
-// ListAllowlistedCentralizedServiceUsers returns the active, unowned
-// agent users (is_agent + agent_owner_user_id IS NULL) that the WI-87
-// global allowlist makes reachable from this workspace — either via a
-// workspace-scoped grant or a workspace_id IS NULL "any workspace"
-// grant. Does NOT consult the master flag; the caller is responsible
-// for gating that.
+// ListAllowlistedCentralizedServiceUsers returns candidates, not an
+// authorization decision. Callers apply the feature gate separately.
 func (s *UserReadService) ListAllowlistedCentralizedServiceUsers(ctx context.Context, workspaceID int) ([]models.User, error) {
 	if workspaceID <= 0 {
 		return []models.User{}, nil
@@ -390,14 +370,8 @@ func (s *UserReadService) ListAllowlistedCentralizedServiceUsers(ctx context.Con
 	return out, nil
 }
 
-// IsCentralizedServiceUser reports whether the user row exists, is an
-// agent identity (is_agent = true), and is *not* owned by anyone
-// (agent_owner_user_id IS NULL). The WI-87 admin allowlist editor uses
-// this to refuse non-service users at the boundary — owned agents reach
-// bindings through the chokepoint directly without needing a grant, and
-// regular humans must never be impersonated by the harness. Returns
-// (false, nil) when the user row does not exist so callers can render
-// a 400 without leaking row existence.
+// IsCentralizedServiceUser identifies an unowned agent account. A missing
+// user returns false without an error.
 func (s *UserReadService) IsCentralizedServiceUser(ctx context.Context, userID int) (bool, error) {
 	if userID <= 0 {
 		return false, nil

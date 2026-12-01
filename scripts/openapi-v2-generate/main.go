@@ -38,7 +38,6 @@ func main() {
 		fmt.Printf("API v2 OpenAPI document is reproducible (%d operations).\n", len(v2.BearerInventory()))
 		return
 	}
-	// The checked API artifact must remain readable by packaging and CI users.
 	if err := os.WriteFile(*specPath, generated, 0o644); err != nil { //nolint:gosec // Packaging requires a world-readable generated artifact.
 		fail("write spec: %v", err)
 	}
@@ -117,8 +116,6 @@ func generate(data []byte) ([]byte, error) {
 			removeSuccessResponses(operationResponses)
 			operationResponses[strconv.Itoa(route.SuccessStatus)] = map[string]any{"description": "Request completed successfully with no response body."}
 		case route.ResponseShape == v2.ResponseRaw:
-			// Raw handlers write their own body (e.g. CSV streams); the schema
-			// is a plain string under the operation-specific result name.
 			name := exportedName(operationID) + "Result"
 			schemas[name] = map[string]any{"type": "string"}
 			removeSuccessResponses(operationResponses)

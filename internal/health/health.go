@@ -46,9 +46,7 @@ type readinessResponse struct {
 	Attachments string `json:"attachments,omitempty"`
 }
 
-// NewHandler creates health handlers backed by the supplied database and an
-// optional attachment backend. The attachment probe is deliberately optional
-// so callers that only care about process/database health keep working.
+// NewHandler accepts an optional attachment probe alongside the database.
 func NewHandler(database Pinger, attachments ...AttachmentProbe) *Handler {
 	var probe AttachmentProbe
 	if len(attachments) > 0 {
@@ -57,17 +55,14 @@ func NewHandler(database Pinger, attachments ...AttachmentProbe) *Handler {
 	return &Handler{database: database, attachments: probe}
 }
 
-// SetAttachmentProbe wires the attachment backend after construction. Safe to
-// call before the HTTP server starts serving.
+// SetAttachmentProbe replaces the attachment probe.
 func (h *Handler) SetAttachmentProbe(probe AttachmentProbe) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.attachments = probe
 }
 
-// Liveness reports whether the HTTP process and router are serving requests.
-// It intentionally does not touch the database or object storage: a liveness
-// failure should restart the container, not react to a dependency outage.
+// Liveness checks the HTTP process without probing dependencies.
 //
 // @Summary      Check server liveness
 // @Description  Reports whether the Windshift HTTP process and router are serving requests. Public; no authentication required.
@@ -79,11 +74,7 @@ func (h *Handler) Liveness(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, livenessResponse{Status: "ok"})
 }
 
-// Readiness reports whether the application can reach its database and
-// attachment storage. The database is the only hard dependency: a failure
-// there removes the replica from traffic. Attachment storage (for example an
-// S3 outage) degrades the response instead, because the instance can still
-// serve requests without it.
+// Readiness requires the database but tolerates attachment-storage failures.
 //
 // @Summary      Check server readiness
 // @Description  Reports whether Windshift can serve requests and reach its database. Attachment storage is reported as `degraded` rather than failing the probe when it is unreachable. Public; no authentication required.
@@ -119,9 +110,6 @@ func (h *Handler) Readiness(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// attachmentStatus maps the shared cached attachment-storage state to the
-// readiness payload. The cache lives on the store so /readyz, the settings
-// status endpoint, and shell bootstrap all share one probe result.
 func (h *Handler) attachmentStatus(ctx context.Context) (string, bool) {
 	h.mu.Lock()
 	probe := h.attachments

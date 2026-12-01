@@ -1,28 +1,5 @@
-// Stress test for the SQLite custom-field-index toggle, with a scaling sweep
-// across multiple row counts so that performance can be compared with and
-// without the index.
-//
-// Phases:
-//
-//	A scaling sweep, no index
-//	  Insert rows in batches; at each --checkpoints threshold, pause and run
-//	  the JSON-extract query (no index yet) — gives an unindexed scaling curve.
-//
-//	B enable + restart + descending sweep
-//	  RecordIndex, Close, NewSQLiteDB + Initialize (this is the deferred
-//	  CREATE INDEX surface), then walk back DOWN through the same checkpoints
-//	  by DELETEing rows above each threshold and re-measuring. Same row counts
-//	  as Phase A — yields a side-by-side unindexed vs indexed table.
-//
-//	C disable
-//	  DROP INDEX IF EXISTS + DeleteIndexRecord at the smallest checkpoint;
-//	  confirms planner falls back to SCAN and tracking row is gone.
-//
-//	D no-restart round-trip
-//	  RecordIndex then immediate disable; confirms no orphan in sqlite_master
-//	  or custom_field_indexes when admin toggles without an intervening restart.
-//
-// Run via core-tests/stresstest/run-index-stress.sh.
+// Command stresstest-cf-index benchmarks the SQLite custom-field index toggle.
+// Run it via core-tests/stresstest/run-index-stress.sh.
 package main
 
 import (
@@ -90,10 +67,6 @@ func parseFlags() config {
 	return cfg
 }
 
-// parseCheckpoints accepts a comma-separated list of positive ints. It filters
-// to values <= maxRows, ensures maxRows itself is present (so the curve always
-// terminates at the row count actually being inserted), de-duplicates and
-// returns ascending.
 func parseCheckpoints(raw string, maxRows int) ([]int, error) {
 	seen := map[int]bool{}
 	var out []int
@@ -164,7 +137,6 @@ func run(cfg config) error {
 	indexName := fmt.Sprintf("idx_cf_items_%d", fieldID)
 	queryFilter := buildQueryFilter(int(fieldID), cfg.fieldType)
 
-	// Phase A — scaling sweep, no index, during insert
 	fmt.Printf("--- Phase A: unindexed scaling sweep ---\n")
 	insertStart := time.Now()
 	unindexed, err := bulkInsertWithCheckpoints(db, wsID, int(fieldID), cfg, queryFilter, indexName)
@@ -179,7 +151,6 @@ func run(cfg config) error {
 		}
 	}
 
-	// Phase B — enable + restart + descending sweep
 	fmt.Printf("--- Phase B: enable, restart, indexed scaling sweep ---\n")
 	if err := cfRepo.RecordIndex(int(fieldID), "items", indexName); err != nil {
 		return fmt.Errorf("phase B record index: %w", err)
@@ -214,7 +185,6 @@ func run(cfg config) error {
 		}
 	}
 
-	// Phase C — disable cleanup, at the smallest checkpoint
 	fmt.Printf("\n--- Phase C: disable cleanup (at %d rows) ---\n", smallestCP)
 	if err := cfRepo.ExecDDL(fmt.Sprintf("DROP INDEX IF EXISTS %s", indexName)); err != nil {
 		return fmt.Errorf("phase C drop: %w", err)
@@ -245,7 +215,6 @@ func run(cfg config) error {
 	}
 	fmt.Printf("Phase C: query=%.2fms plan=%s\n", resC.queryMs, resC.planText)
 
-	// Phase D — toggle on-then-off without restart, still at smallest checkpoint
 	fmt.Printf("\n--- Phase D: toggle without restart (at %d rows) ---\n", smallestCP)
 	if err := cfRepo.RecordIndex(int(fieldID), "items", indexName); err != nil {
 		return fmt.Errorf("phase D record: %w", err)
@@ -320,9 +289,6 @@ func createCustomField(cfRepo *repository.CustomFieldRepository, fieldType strin
 	}, time.Now())
 }
 
-// bulkInsertWithCheckpoints inserts cfg.rows items via repo.Create in batched
-// transactions and, each time the running total crosses a checkpoint, pauses
-// to run the unindexed query and record a measurement.
 func bulkInsertWithCheckpoints(db database.Database, wsID, fieldID int, cfg config, queryFilter, indexName string) ([]measurement, error) {
 	repo := repository.NewItemRepository(db)
 	fieldKey := strconv.Itoa(fieldID)
@@ -363,7 +329,6 @@ func bulkInsertWithCheckpoints(db database.Database, wsID, fieldID int, cfg conf
 			return nil, fmt.Errorf("commit batch ending at %d: %w", batchEnd, err)
 		}
 
-		// Progress line
 		if batchEnd%progressInterval < cfg.batchSize {
 			elapsed := time.Since(progressStart)
 			rate := float64(batchEnd) / elapsed.Seconds()
@@ -371,7 +336,6 @@ func bulkInsertWithCheckpoints(db database.Database, wsID, fieldID int, cfg conf
 			fmt.Printf("  inserted %d/%d (%.0f rows/sec, eta %s)\n", batchEnd, cfg.rows, rate, eta.Round(time.Second))
 		}
 
-		// Drain any checkpoints whose threshold this batch crossed.
 		for cpIdx < len(cps) && batchEnd >= cps[cpIdx] {
 			m, err := timedQuery(db, queryFilter, indexName)
 			if err != nil {
@@ -390,19 +354,12 @@ func bulkInsertWithCheckpoints(db database.Database, wsID, fieldID int, cfg conf
 	return measurements, nil
 }
 
-// descendingIndexedSweep walks cfg.checkpoints from largest to smallest. At
-// each step it deletes any rows above the target threshold (so the next
-// measurement runs against exactly cp rows) and then runs the indexed query.
-// Output is returned ascending so the scaling table reads naturally.
 func descendingIndexedSweep(db database.Database, cfg config, queryFilter, indexName string) ([]measurement, error) {
 	cps := cfg.checkpoints
 	measurements := make([]measurement, 0, len(cps))
 	for i := len(cps) - 1; i >= 0; i-- {
 		cp := cps[i]
 		if cp < cfg.rows || i < len(cps)-1 {
-			// Trim down to cp rows by deleting any id > cp. SQLite uses the
-			// PK index, so this is a range scan — proportional to the number
-			// of rows removed, not to the total table size.
 			delStart := time.Now()
 			res, err := db.ExecWrite(`DELETE FROM items WHERE id > ?`, cp)
 			if err != nil {
@@ -421,7 +378,6 @@ func descendingIndexedSweep(db database.Database, cfg config, queryFilter, index
 		fmt.Printf("  [indexed   @ %d rows] %.2fms %s\n", m.rows, m.queryMs, m.planText)
 		measurements = append(measurements, m)
 	}
-	// Reverse to ascending order.
 	for i, j := 0, len(measurements)-1; i < j; i, j = i+1, j-1 {
 		measurements[i], measurements[j] = measurements[j], measurements[i]
 	}
@@ -441,9 +397,6 @@ func cfValueFor(i int, fieldType string) any {
 	return strconv.Itoa(bucket)
 }
 
-// buildQueryFilter returns the WHERE expression used in both the benchmark
-// query and its EXPLAIN QUERY PLAN. Mirrors the JSON-extract style the app
-// uses on SQLite (item_repository.go:349).
 func buildQueryFilter(fieldID int, fieldType string) string {
 	expr := fmt.Sprintf(`NULLIF(custom_field_values,'') ->> '$."%d"'`, fieldID)
 	switch fieldType {
@@ -454,8 +407,6 @@ func buildQueryFilter(fieldID int, fieldType string) string {
 	}
 }
 
-// timedQuery runs the SELECT three times, returns the median runtime, the
-// EXPLAIN QUERY PLAN, and whether the plan references the given index name.
 func timedQuery(db database.Database, filter, indexName string) (measurement, error) {
 	planText, err := explainQueryPlan(db, filter)
 	if err != nil {

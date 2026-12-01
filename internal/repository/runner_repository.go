@@ -10,19 +10,15 @@ import (
 	"windshift/internal/models"
 )
 
-// RunnerRepository persists the remote-runner control-plane tables
-// (runner_registration_tokens, runner_instances) for Initiative WI-141.
-// Only hashes are stored; the service layer owns plaintext generation.
+// RunnerRepository persists runner enrollment and instance records.
 type RunnerRepository struct {
 	db database.Database
 }
 
-// NewRunnerRepository constructs a new repository.
 func NewRunnerRepository(db database.Database) *RunnerRepository {
 	return &RunnerRepository{db: db}
 }
 
-// nullTimeArg returns a driver-friendly nil for a nil *time.Time.
 func nullTimeArg(t *time.Time) any {
 	if t == nil {
 		return nil
@@ -33,8 +29,6 @@ func nullTimeArg(t *time.Time) any {
 // InsertRegistrationToken stores a new pool-scoped registration token (by
 // hash) and returns its id.
 func (r *RunnerRepository) InsertRegistrationToken(ctx context.Context, poolID int, tokenHash, tokenPrefix, description string, createdBy *int, expiresAt *time.Time) (int, error) {
-	// RETURNING id (not LastInsertId) so this works on Postgres as well as
-	// SQLite — the pq/pgx driver does not support LastInsertId.
 	var id int64
 	err := r.db.QueryRowWriteContext(ctx, `
 		INSERT INTO runner_registration_tokens(pool_capability_id, token_hash, token_prefix, description, created_by_user_id, expires_at)
@@ -49,10 +43,7 @@ func (r *RunnerRepository) InsertRegistrationToken(ctx context.Context, poolID i
 	return int(id), nil
 }
 
-// IsEnabledRunnerPool reports whether poolID still names an enabled
-// runner_pool capability. Runner control-plane rows intentionally use soft
-// references so they remain available for audit after pool deletion; runtime
-// registration and claim paths must therefore enforce this relationship.
+// IsEnabledRunnerPool checks the pool behind a soft reference.
 func (r *RunnerRepository) IsEnabledRunnerPool(ctx context.Context, poolID int) (bool, error) {
 	var enabled bool
 	err := r.db.QueryRowContext(ctx, `
@@ -94,12 +85,7 @@ func (r *RunnerRepository) RevokeRegistrationToken(ctx context.Context, id int, 
 	return nil
 }
 
-// ConsumeRegistrationToken atomically marks an active registration token used
-// (revoked) and reports whether THIS call performed the transition. A false
-// return means the token was already used/revoked — a single-use registration
-// token bootstraps exactly one runner, so the caller must then reject the
-// registration (WI-238 security Phase 6). Race-safe: the UPDATE's
-// `revoked_at IS NULL` guard means only one concurrent registration wins.
+// ConsumeRegistrationToken reports whether this call marked the token used.
 func (r *RunnerRepository) ConsumeRegistrationToken(ctx context.Context, id int, now time.Time) (bool, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE runner_registration_tokens SET revoked_at = ?
@@ -121,9 +107,7 @@ func (r *RunnerRepository) ConsumeRegistrationToken(ctx context.Context, id int,
 	return n == 1, nil
 }
 
-// ListRegistrationTokensForPool returns every registration token for a pool
-// (including revoked/expired ones) newest-first, for the admin lifecycle
-// surface. Plaintext is never stored, so only the prefix is exposed.
+// ListRegistrationTokensForPool includes revoked and expired metadata, newest first.
 func (r *RunnerRepository) ListRegistrationTokensForPool(ctx context.Context, poolID int) ([]*models.RunnerRegistrationToken, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, pool_capability_id, token_prefix, description, created_by_user_id, created_at, expires_at, revoked_at
@@ -146,8 +130,7 @@ func (r *RunnerRepository) ListRegistrationTokensForPool(ctx context.Context, po
 	return out, rows.Err()
 }
 
-// ListInstancesForPool returns every runner instance for a pool (including
-// revoked ones) newest-first, for the admin lifecycle surface.
+// ListInstancesForPool includes revoked instances, newest first.
 func (r *RunnerRepository) ListInstancesForPool(ctx context.Context, poolID int) ([]*models.RunnerInstance, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, pool_capability_id, name, status, registered_at, last_heartbeat_at, revoked_at
@@ -173,7 +156,6 @@ func (r *RunnerRepository) ListInstancesForPool(ctx context.Context, poolID int)
 // InsertInstance stores a newly-registered runner (by credential hash) in
 // the active state and returns its id.
 func (r *RunnerRepository) InsertInstance(ctx context.Context, poolID int, name, credentialHash string, now time.Time) (int, error) {
-	// RETURNING id (not LastInsertId) for Postgres compatibility.
 	var id int64
 	err := r.db.QueryRowWriteContext(ctx, `
 		INSERT INTO runner_instances(pool_capability_id, name, credential_hash, status, registered_at)
@@ -224,12 +206,7 @@ func (r *RunnerRepository) RevokeInstance(ctx context.Context, id int, now time.
 	return nil
 }
 
-// RevokeStaleInstances marks active runners whose heartbeat has gone stale
-// (older than staleBefore, or never seen and registered before staleBefore)
-// as revoked. Returns the number evicted. Kept as a repository primitive for
-// explicit maintenance/admin use; the normal lease reaper no longer calls it
-// automatically, so idle runners can restart with their persisted credential
-// after the liveness window (WI-545).
+// RevokeStaleInstances revokes stale instances and returns the count.
 func (r *RunnerRepository) RevokeStaleInstances(ctx context.Context, staleBefore, now time.Time) (int, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE runner_instances
@@ -251,12 +228,8 @@ func (r *RunnerRepository) RevokeStaleInstances(ctx context.Context, staleBefore
 	return int(n), nil
 }
 
-// ListLiveInstancesForPool returns the pool's active runners with a fresh
-// heartbeat (at or after freshSince; a never-heartbeated instance counts as
-// live only within its registration grace window), oldest-registered first
-// so round-robin (WI-514) starts with the longest-waiting runner. Returned
-// ordered by registered_at, id (both ASC) for a stable turn. Callers that
-// only need the count should prefer CountLiveInstancesForPool.
+// ListLiveInstancesForPool returns live instances oldest-registered first.
+// An instance without a heartbeat is evaluated by registration time.
 func (r *RunnerRepository) ListLiveInstancesForPool(ctx context.Context, poolID int, freshSince time.Time) ([]*models.RunnerInstance, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, pool_capability_id, name, status, registered_at, last_heartbeat_at, revoked_at
@@ -281,11 +254,7 @@ func (r *RunnerRepository) ListLiveInstancesForPool(ctx context.Context, poolID 
 	return out, rows.Err()
 }
 
-// CountLiveInstancesForPool counts the pool's active runners with a fresh
-// heartbeat (at or after freshSince; a never-heartbeated instance counts as
-// live only within its registration grace window). Observability companion
-// to RevokeStaleInstances: "how many runners could actually claim work right
-// now" — used for stall diagnostics and the agent-presence UI.
+// CountLiveInstancesForPool uses the same freshness rules as ListLiveInstancesForPool.
 func (r *RunnerRepository) CountLiveInstancesForPool(ctx context.Context, poolID int, freshSince time.Time) (int, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM runner_instances

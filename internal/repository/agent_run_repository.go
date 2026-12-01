@@ -14,9 +14,7 @@ import (
 	"windshift/internal/redact"
 )
 
-// AgentRunRepository persists coding-agent runs and their event streams.
-// RunService is the only writer in normal operation; the admin
-// "Agent runs" UI is the dominant reader.
+// AgentRunRepository persists run state and event streams.
 type AgentRunRepository struct {
 	db database.Database
 }
@@ -61,15 +59,11 @@ func (r *AgentRunRepository) LatestForBindingItem(ctx context.Context, bindingID
 	return r.Get(ctx, id)
 }
 
-// NewAgentRunRepository constructs a new repository.
 func NewAgentRunRepository(db database.Database) *AgentRunRepository {
 	return &AgentRunRepository{db: db}
 }
 
-// Insert creates a new agent_runs row in the queued state and returns the
-// new ID. Fields managed by the DB (id, queued_at, created_at, updated_at)
-// are populated from defaults; the caller is responsible for workspace_id,
-// item_id, and binding_id.
+// Insert defaults unset status and kind to queued and coding-agent.
 func (r *AgentRunRepository) Insert(ctx context.Context, run *models.AgentRun) (int, error) {
 	status := run.Status
 	if status == "" {
@@ -83,7 +77,6 @@ func (r *AgentRunRepository) Insert(ctx context.Context, run *models.AgentRun) (
 	if err != nil {
 		return 0, fmt.Errorf("marshal agent_run trigger: %w", err)
 	}
-	// RETURNING id (not LastInsertId) for Postgres compatibility.
 	var id int64
 	err = r.db.QueryRowWriteContext(ctx, `
 		INSERT INTO agent_runs(
@@ -109,17 +102,10 @@ func (r *AgentRunRepository) Insert(ctx context.Context, run *models.AgentRun) (
 	return int(id), nil
 }
 
-// marshalTrigger renders a run's trigger context to the nullable JSON column
-// value. A nil or empty trigger stores SQL NULL so old rows and trigger-less
-// runs read back as nil rather than "null"/"{}".
 func marshalTrigger(t *models.RunTrigger) (any, error) {
 	if t == nil || (t.Kind == "" && t.Instruction == "" && t.CommentID == 0 && t.AuthorID == 0) {
 		return nil, nil
 	}
-	// Defense in depth: the instruction is sourced from sanitized, capped
-	// comment content, but bound it again here so no caller can persist an
-	// unbounded prompt payload into trigger_json (the column feeds the agent's
-	// initial prompt). Copy first — never mutate the caller's trigger.
 	if len(t.Instruction) > maxTriggerInstructionBytes {
 		clamped := *t
 		clamped.Instruction = truncateInstruction(clamped.Instruction)
@@ -132,8 +118,6 @@ func marshalTrigger(t *models.RunTrigger) (any, error) {
 	return string(b), nil
 }
 
-// maxTriggerInstructionBytes bounds the persisted trigger instruction. Matches
-// the 256 KiB long-text ceiling the comment sanitizer already enforces.
 const maxTriggerInstructionBytes = 256 * 1024
 
 // truncateInstruction cuts s to at most maxTriggerInstructionBytes bytes
@@ -156,8 +140,6 @@ func nullPositiveIntArg(v int) any {
 	return v
 }
 
-// scanTrigger decodes the nullable trigger_json column into a RunTrigger.
-// Returns nil for SQL NULL / empty so callers see a clean absence.
 func scanTrigger(col sql.NullString) (*models.RunTrigger, error) {
 	if !col.Valid || col.String == "" || col.String == "null" {
 		return nil, nil
@@ -255,11 +237,7 @@ func (r *AgentRunRepository) Get(ctx context.Context, id int) (*models.AgentRun,
 	return run, nil
 }
 
-// CountForBindingSince returns the number of runs created against the
-// given binding at or after `since`. Used to enforce a binding's
-// max_runs_per_day budget before admitting a new run. Returns 0 when
-// bindingID is 0 — callers that don't have a binding shouldn't be
-// enforcing a per-binding budget in the first place.
+// CountForBindingSince counts runs at or after since, or zero if bindingID is zero.
 func (r *AgentRunRepository) CountForBindingSince(ctx context.Context, bindingID int, since time.Time) (int, error) {
 	if bindingID == 0 {
 		return 0, nil
@@ -275,10 +253,7 @@ func (r *AgentRunRepository) CountForBindingSince(ctx context.Context, bindingID
 	return n, nil
 }
 
-// CountActiveForBindingItem returns how many queued or running runs the
-// binding currently has on the given item. The comment-@mention trigger's
-// dedup check (WI-264): a mention of an agent that is already working on
-// the item must not stack a second run.
+// CountActiveForBindingItem counts both queued and running jobs.
 func (r *AgentRunRepository) CountActiveForBindingItem(ctx context.Context, bindingID, itemID int) (int, error) {
 	if bindingID == 0 || itemID == 0 {
 		return 0, nil
@@ -301,11 +276,7 @@ func (r *AgentRunRepository) MarkRunning(ctx context.Context, id int, containerI
 	return err
 }
 
-// MarkRunningIfQueued is MarkRunning with the CAS outcome surfaced: it
-// reports whether the queued→running transition actually happened. The
-// in-process queue consumer uses it to skip a dequeued job whose row left
-// 'queued' while it sat on the in-memory channel — canceled via the API
-// (WI-341) — instead of executing it anyway.
+// MarkRunningIfQueued reports whether it performed the queued-to-running transition.
 func (r *AgentRunRepository) MarkRunningIfQueued(ctx context.Context, id int, containerID string, now time.Time) (transitioned bool, err error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs
@@ -325,13 +296,7 @@ func (r *AgentRunRepository) MarkRunningIfQueued(ctx context.Context, id int, co
 	return n > 0, nil
 }
 
-// CancelQueued atomically cancels a run that is still queued, using the same
-// status-guarded CAS as ClaimQueuedForRunner / FinalizeRunning: the UPDATE only matches
-// while status is 'queued', so it can never race a claim — either this wins
-// and the run is terminal before anyone executes it (ClaimQueuedForRunner's
-// own CAS then skips the row), or a claim won first, zero rows match, and the
-// caller falls through to the claimed-run cancel paths. Reports whether the
-// transition happened (WI-341).
+// CancelQueued reports whether it canceled a run before it was claimed.
 func (r *AgentRunRepository) CancelQueued(ctx context.Context, id int, now time.Time) (transitioned bool, err error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs
@@ -351,8 +316,7 @@ func (r *AgentRunRepository) CancelQueued(ctx context.Context, id int, now time.
 	return n > 0, nil
 }
 
-// ListActiveIDsForBinding returns queued/running runs for lifecycle cleanup.
-// Binding archive calls the ordinary RunService cancellation path for each ID.
+// ListActiveIDsForBinding returns queued and running IDs for lifecycle cleanup.
 func (r *AgentRunRepository) ListActiveIDsForBinding(ctx context.Context, bindingID int) ([]int, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id
@@ -376,15 +340,13 @@ func (r *AgentRunRepository) ListActiveIDsForBinding(ctx context.Context, bindin
 	return ids, rows.Err()
 }
 
-// StandardQueueKey identifies one independently serialized Standard-agent
-// queue. Runs for different profile/item pairs may execute concurrently.
+// StandardQueueKey identifies a queue serialized by binding and item.
 type StandardQueueKey struct {
 	BindingID int
 	ItemID    int
 }
 
-// ClaimNextStandard atomically claims the oldest queued Standard run for one
-// profile/item pair, but only while no run for that pair is already running.
+// ClaimNextStandard starts the oldest queued run when that queue has no active owner.
 func (r *AgentRunRepository) ClaimNextStandard(ctx context.Context, bindingID, itemID int, now time.Time) (*models.AgentRun, error) {
 	const maxAttempts = 16
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -425,8 +387,6 @@ func (r *AgentRunRepository) ClaimNextStandard(ctx context.Context, bindingID, i
 		if n > 0 {
 			return r.Get(ctx, id)
 		}
-		// Another process either claimed this row or currently owns the serial
-		// slot. A running owner means this queue is intentionally unavailable.
 		var running int
 		if err := r.db.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM agent_runs
@@ -464,9 +424,7 @@ func (r *AgentRunRepository) ListQueuedStandardKeys(ctx context.Context) ([]Stan
 	return out, rows.Err()
 }
 
-// HasQueuedStandardRun reports whether one Standard queue still has queued
-// work. The targeted EXISTS keeps the worker-exit recheck off the whole-table
-// DISTINCT that ListQueuedStandardKeys performs for startup resume.
+// HasQueuedStandardRun checks a single key without enumerating all queues.
 func (r *AgentRunRepository) HasQueuedStandardRun(ctx context.Context, bindingID, itemID int) (bool, error) {
 	var exists bool
 	if err := r.db.QueryRowContext(ctx, `
@@ -480,8 +438,7 @@ func (r *AgentRunRepository) HasQueuedStandardRun(ctx context.Context, bindingID
 	return exists, nil
 }
 
-// FailOrphanedStandardRuns makes restart behavior explicit: in-process runs
-// cannot be resumed mid-LLM call, while their queued successors remain durable.
+// FailOrphanedStandardRuns fails interrupted calls without dropping queued successors.
 func (r *AgentRunRepository) FailOrphanedStandardRuns(ctx context.Context, now time.Time) (int64, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs
@@ -495,8 +452,7 @@ func (r *AgentRunRepository) FailOrphanedStandardRuns(ctx context.Context, now t
 	return res.RowsAffected()
 }
 
-// ListRunningStandard returns in-process calls left running in durable state,
-// used during startup repair before they are failed.
+// ListRunningStandard supplies recovery inputs for interrupted Standard runs.
 func (r *AgentRunRepository) ListRunningStandard(ctx context.Context) ([]*models.AgentRun, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id FROM agent_runs
@@ -571,9 +527,7 @@ func (r *AgentRunRepository) ListActiveStandardIDsForBinding(ctx context.Context
 	return ids, rows.Err()
 }
 
-// ClaimQueuedForRunner atomically assigns the oldest pool run and marks it
-// running. Caller-selected round-robin chooses the runner; status CAS preserves
-// FIFO behavior across SQLite and Postgres.
+// ClaimQueuedForRunner assigns eligible pool work to the caller-selected runner.
 func (r *AgentRunRepository) ClaimQueuedForRunner(ctx context.Context, poolID, nextRunnerID int, now time.Time) (*models.AgentRun, error) {
 	const maxAttempts = 16
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -601,7 +555,6 @@ func (r *AgentRunRepository) ClaimQueuedForRunner(ctx context.Context, poolID, n
 		case sql.ErrNoRows:
 			return nil, nil
 		case nil:
-			// fall through to the guarded claim
 		default:
 			return nil, fmt.Errorf("claim queued: select candidate: %w", err)
 		}
@@ -638,14 +591,11 @@ func (r *AgentRunRepository) ClaimQueuedForRunner(ctx context.Context, poolID, n
 		if n == 1 {
 			return r.Get(ctx, id)
 		}
-		// Lost the race for this candidate; try the next queued run.
 	}
-	// Heavy contention exhausted the retry budget; the caller polls again.
 	return nil, nil
 }
 
-// CountQueuedForPool returns the number of queued runs targeted at the given
-// pool — the per-pool queue depth an autoscaler scales on (WI-141).
+// CountQueuedForPool supplies the pool's autoscaling queue depth.
 func (r *AgentRunRepository) CountQueuedForPool(ctx context.Context, poolID int) (int, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM agent_runs WHERE status = ? AND target_pool_id = ?
@@ -657,9 +607,6 @@ func (r *AgentRunRepository) CountQueuedForPool(ctx context.Context, poolID int)
 	return n, nil
 }
 
-// CountRunningForPool returns how many runs are currently running on the
-// given pool — used to enforce the pool's max-concurrency quota (WI-147)
-// before handing out another claim.
 func (r *AgentRunRepository) CountRunningForPool(ctx context.Context, poolID int) (int, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM agent_runs WHERE status = ? AND target_pool_id = ?
@@ -671,9 +618,7 @@ func (r *AgentRunRepository) CountRunningForPool(ctx context.Context, poolID int
 	return n, nil
 }
 
-// RequestCancel flags a running run for cancellation. The runner that owns
-// the run learns via its heartbeat and aborts. Idempotent no-op (zero rows)
-// when the run is not running or is already flagged.
+// RequestCancel is a no-op for non-running or already flagged runs.
 func (r *AgentRunRepository) RequestCancel(ctx context.Context, runID int, now time.Time) error {
 	_, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs SET cancel_requested_at = ?, updated_at = ?
@@ -685,8 +630,7 @@ func (r *AgentRunRepository) RequestCancel(ctx context.Context, runID int, now t
 	return nil
 }
 
-// ForceCancelRunning is the admin escape hatch for a phantom running run.
-// Its status CAS cannot clobber a concurrent terminal transition.
+// ForceCancelRunning changes persisted state without waiting for a worker.
 func (r *AgentRunRepository) ForceCancelRunning(ctx context.Context, runID int, now time.Time) (bool, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs
@@ -706,9 +650,7 @@ func (r *AgentRunRepository) ForceCancelRunning(ctx context.Context, runID int, 
 	return n > 0, nil
 }
 
-// ListAbortableRuns returns the ids of runs the given runner is executing
-// that have been flagged for cancellation, so the heartbeat handler can tell
-// the runner which jobs to abort.
+// ListAbortableRuns supplies cancellation IDs to the owning runner's heartbeat.
 func (r *AgentRunRepository) ListAbortableRuns(ctx context.Context, runnerInstanceID int) ([]int, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id FROM agent_runs
@@ -729,10 +671,7 @@ func (r *AgentRunRepository) ListAbortableRuns(ctx context.Context, runnerInstan
 	return ids, rows.Err()
 }
 
-// ReapStaleRuns fails any running run whose owning runner has gone stale —
-// revoked, or with a heartbeat older than staleBefore (or never seen and
-// registered before staleBefore). It is the liveness backstop for remote
-// runs whose runner died mid-execution (WI-141). Returns the number reaped.
+// ReapStaleRuns fails running jobs owned by stale or revoked runners.
 func (r *AgentRunRepository) ReapStaleRuns(ctx context.Context, staleBefore, now time.Time) (int, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs
@@ -760,8 +699,7 @@ func (r *AgentRunRepository) ReapStaleRuns(ctx context.Context, staleBefore, now
 	return int(n), nil
 }
 
-// ReapOrphanedLocalRuns reconciles local queued/running rows before startup.
-// Their in-memory workers died with the prior process, so they cannot complete.
+// ReapOrphanedLocalRuns fails local queued and running jobs during startup recovery.
 func (r *AgentRunRepository) ReapOrphanedLocalRuns(ctx context.Context, now time.Time) (int, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs
@@ -783,16 +721,7 @@ func (r *AgentRunRepository) ReapOrphanedLocalRuns(ctx context.Context, now time
 	return int(n), nil
 }
 
-// ReapOverdueRuns fails any run that has sat in 'running' since before
-// startedBefore, regardless of runner heartbeat. It is the max-run-duration
-// backstop (WI-331): a healthy runner whose terminal report was lost keeps
-// heartbeating, so ReapStaleRuns never fires and the phantom run would hold a
-// pool-concurrency slot and the binding's per-item dedup forever. The same
-// bound also covers a claim whose response was lost on the wire (the run is
-// 'running' with started_at stamped but no runner ever executes it). A run
-// with no started_at (shouldn't happen — every queued→running transition
-// stamps it) falls back to queued_at so it cannot dodge the bound. Returns
-// the number reaped.
+// ReapOverdueRuns enforces a duration bound independently of runner liveness.
 func (r *AgentRunRepository) ReapOverdueRuns(ctx context.Context, startedBefore, now time.Time) (int, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		UPDATE agent_runs
@@ -814,10 +743,7 @@ func (r *AgentRunRepository) ReapOverdueRuns(ctx context.Context, startedBefore,
 	return int(n), nil
 }
 
-// StaleQueuedPoolRun is one remote-pool run that has sat queued (unclaimed)
-// past the stall threshold. The lease reaper surfaces these so "assigned the
-// ticket but nothing happens" is diagnosable from the server log and the
-// run's own event stream.
+// StaleQueuedPoolRun carries queue-stall diagnostic fields.
 type StaleQueuedPoolRun struct {
 	RunID    int
 	PoolID   int
@@ -825,9 +751,7 @@ type StaleQueuedPoolRun struct {
 	QueuedAt time.Time
 }
 
-// ListStaleQueuedPoolRuns returns remote-pool runs still queued since before
-// olderThan, oldest first. Local (in-process) runs are excluded — they are
-// consumed by the worker pool immediately and have no claim hop to stall on.
+// ListStaleQueuedPoolRuns excludes local jobs and returns oldest first.
 func (r *AgentRunRepository) ListStaleQueuedPoolRuns(ctx context.Context, olderThan time.Time) ([]StaleQueuedPoolRun, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, target_pool_id, item_id, queued_at FROM agent_runs
@@ -854,8 +778,6 @@ func (r *AgentRunRepository) ListStaleQueuedPoolRuns(ctx context.Context, olderT
 	return out, rows.Err()
 }
 
-// HasEvent reports whether the run already has an event of the given type —
-// used to emit one-time warning events without duplicating them every sweep.
 func (r *AgentRunRepository) HasEvent(ctx context.Context, runID int, eventType string) (bool, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM agent_run_events WHERE run_id = ? AND type = ?)
@@ -867,9 +789,7 @@ func (r *AgentRunRepository) HasEvent(ctx context.Context, runID int, eventType 
 	return exists, nil
 }
 
-// SetGrants snapshots a run's access-layer grants and binds the run to the
-// minted run-token that authorizes them (WI-144). Called from the claim path
-// once the grants are derived from the binding.
+// SetGrants binds the admitted grant snapshot and its token to the run.
 func (r *AgentRunRepository) SetGrants(ctx context.Context, runID, tokenID int, grants *models.RunGrants, now time.Time) error {
 	b, err := json.Marshal(grants)
 	if err != nil {
@@ -884,10 +804,7 @@ func (r *AgentRunRepository) SetGrants(ctx context.Context, runID, tokenID int, 
 	return nil
 }
 
-// GetRunAuthz returns what a broker needs to authorize a request for a run:
-// the id of the token bound to the run (0 if none), the run's grants (nil if
-// unset), and the run's current status. Brokers verify the presented token's
-// id matches, the status is running, and the resource is in the grants.
+// GetRunAuthz loads broker inputs without making an authorization decision.
 func (r *AgentRunRepository) GetRunAuthz(ctx context.Context, runID int) (tokenID, workspaceID int, grants *models.RunGrants, status string, err error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT run_token_id, workspace_id, grants_json, status FROM agent_runs WHERE id = ?
@@ -906,9 +823,7 @@ func (r *AgentRunRepository) GetRunAuthz(ctx context.Context, runID int) (tokenI
 	return int(tid.Int64), workspaceID, grants, status, nil
 }
 
-// GetRunByTokenID resolves the run bound to a given run-token id — used by
-// the git broker, where the run id is not in the URL (the clone URL is
-// stable/repo-scoped) so the presented token is what identifies the run.
+// GetRunByTokenID loads broker inputs for requests without a run ID.
 func (r *AgentRunRepository) GetRunByTokenID(ctx context.Context, tokenID int) (runID, workspaceID int, grants *models.RunGrants, status string, err error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, workspace_id, grants_json, status FROM agent_runs WHERE run_token_id = ?
@@ -926,11 +841,7 @@ func (r *AgentRunRepository) GetRunByTokenID(ctx context.Context, tokenID int) (
 	return runID, workspaceID, grants, status, nil
 }
 
-// SetContainerID records the spawned container id on an existing run row.
-// MarkRunning's queued→running transition is intentionally guarded by
-// status, so the runner uses this separate path once it actually has a
-// container handle to stamp (which may be after MarkRunning has already
-// flipped the status).
+// SetContainerID records a container handle independently of the run transition.
 func (r *AgentRunRepository) SetContainerID(ctx context.Context, id int, containerID string) error {
 	if containerID == "" {
 		return nil
@@ -946,9 +857,7 @@ func (r *AgentRunRepository) SetContainerID(ctx context.Context, id int, contain
 	return nil
 }
 
-// Finalize stamps a terminal status + ended_at + error message. Status must
-// be one of the terminal values (see IsAgentRunTerminal). errMsg is stored
-// verbatim; pass "" for successful runs.
+// Finalize writes a terminal result without checking the prior status.
 func (r *AgentRunRepository) Finalize(ctx context.Context, id int, status, errMsg string, now time.Time) error {
 	if !models.IsAgentRunTerminal(status) {
 		return fmt.Errorf("agent_run finalize: %q is not a terminal status", status)
@@ -966,14 +875,7 @@ func (r *AgentRunRepository) Finalize(ctx context.Context, id int, status, errMs
 	return nil
 }
 
-// FinalizeRunning is the compare-and-swap finalize for the untrusted remote
-// path (WI-168): it stamps a terminal status only if the run is still
-// 'running', and reports whether the transition actually happened. A remote
-// runner credential can therefore not rewrite a run that has already
-// finalized (or been canceled by the orchestrator) — the UPDATE matches zero
-// rows and transitioned is false, so the caller can skip re-firing terminal
-// events / the post-run PR hook. Trusted in-process finalization uses the
-// unconditional Finalize.
+// FinalizeRunning reports whether it changed a running row to a terminal state.
 func (r *AgentRunRepository) FinalizeRunning(ctx context.Context, id int, status, errMsg string, now time.Time) (transitioned bool, err error) {
 	if !models.IsAgentRunTerminal(status) {
 		return false, fmt.Errorf("agent_run finalize: %q is not a terminal status", status)
@@ -995,14 +897,7 @@ func (r *AgentRunRepository) FinalizeRunning(ctx context.Context, id int, status
 	return n > 0, nil
 }
 
-// AppendEvent records one entry on the run's event stream. payloadJSON must
-// be a JSON document (valid object, array, or scalar); the column type is
-// JSONB on Postgres and TEXT on SQLite, but we treat it as opaque here.
-//
-// payloadJSON is scrubbed before persistence so token-bearing output (URL
-// credentials, bearer headers, env assignments, broker tokens, JSON secret
-// fields, etc.) cannot leak into the event stream that's visible to every item
-// viewer in the workspace.
+// AppendEvent redacts recognized credentials before storing a JSON payload.
 func (r *AgentRunRepository) AppendEvent(ctx context.Context, runID int, eventType, payloadJSON string) error {
 	if payloadJSON == "" {
 		payloadJSON = "{}"
@@ -1017,10 +912,7 @@ func (r *AgentRunRepository) AppendEvent(ctx context.Context, runID int, eventTy
 	return nil
 }
 
-// ListForWorkspace returns the most recent N runs in the workspace,
-// newest first. Used by the workspace-admin runs list. beforeID is for
-// cursor pagination ("give me runs with id < beforeID"); pass 0 for the
-// first page. Empty result is not an error.
+// ListForWorkspace returns non-ephemeral history in descending ID order.
 func (r *AgentRunRepository) ListForWorkspace(ctx context.Context, workspaceID, limit, beforeID int) ([]*models.AgentRun, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -1028,9 +920,7 @@ func (r *AgentRunRepository) ListForWorkspace(ctx context.Context, workspaceID, 
 	return r.listRuns(ctx, "workspace_id", workspaceID, limit, beforeID)
 }
 
-// ListForItem returns the most recent N runs triggered against the given
-// work item, newest first — the item detail "Agent log" tab (WI-260).
-// Same cursor semantics as ListForWorkspace.
+// ListForItem uses the same history order and cursor as ListForWorkspace.
 func (r *AgentRunRepository) ListForItem(ctx context.Context, itemID, limit, beforeID int) ([]*models.AgentRun, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -1119,10 +1009,7 @@ func (r *AgentRunRepository) listRuns(ctx context.Context, scopeColumn string, s
 	return out, rows.Err()
 }
 
-// ListEventsAfter is the polling-style stream the UI uses to tail a
-// run's event log: returns up to `limit` events with id > afterID,
-// ordered by id ASC (insertion order). Empty result means "no new
-// events since afterID."
+// ListEventsAfter uses an exclusive lower ID bound for polling.
 func (r *AgentRunRepository) ListEventsAfter(ctx context.Context, runID, afterID, limit int) ([]*models.AgentRunEvent, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
@@ -1149,9 +1036,7 @@ func (r *AgentRunRepository) ListEventsAfter(ctx context.Context, runID, afterID
 	return out, rows.Err()
 }
 
-// ListEvents returns events for a run ordered chronologically (by id ASC,
-// which matches insertion order in both backends). Used by the SSE backfill
-// when a client connects mid-run.
+// ListEvents returns the complete event history in ascending ID order.
 func (r *AgentRunRepository) ListEvents(ctx context.Context, runID int) ([]*models.AgentRunEvent, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, run_id, ts, type, payload_json

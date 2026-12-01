@@ -14,7 +14,7 @@ var ErrAgentRunItemNotVisible = errors.New("agent run item not visible")
 var ErrAgentRunNotVisible = errors.New("agent run not visible")
 var ErrAgentRunUnavailable = errors.New("agent run service unavailable")
 
-// AgentRunReadService owns item-scoped agent-run visibility and listing.
+// AgentRunReadService applies visibility and mutation rules to run history.
 type AgentRunReadService struct {
 	items       *repository.ItemRepository
 	runs        *repository.AgentRunRepository
@@ -45,7 +45,7 @@ func NewAgentRunReadService(items *repository.ItemRepository, runs *repository.A
 	return &AgentRunReadService{items: items, runs: runs, permissions: permissions}
 }
 
-// ListForItem returns newest-first runs when the actor may view the item.
+// ListForItem returns visible, non-ephemeral runs newest first.
 func (s *AgentRunReadService) ListForItem(ctx context.Context, userID, itemID, limit, beforeID int) ([]*models.AgentRun, error) {
 	workspaceID, err := s.items.GetWorkspaceID(itemID)
 	if err != nil {
