@@ -83,7 +83,7 @@ type fantasyClient struct {
 	model            fantasy.LanguageModel
 	protocol         string
 	providerConfig   string
-	anthropicVersion string
+	omitSampling     bool
 	initErr          error
 	replay           *reasoningReplayState
 	completionTokens completionTokenNegotiator
@@ -132,12 +132,13 @@ func newFantasyClientWithHTTPClient(opts fantasyClientOptions, httpClient *http.
 	switch opts.protocol {
 	case APIContractAnthropic:
 		endpoint, _ := url.Parse(opts.baseURL)
-		client.anthropicVersion = anthropicAPIVersion(endpoint)
+		// Anthropic rejects custom sampling on newer models even on the SDK's
+		// legacy Messages version. Leave gateway sampling behavior unchanged.
+		client.omitSampling = isOfficialAnthropicEndpoint(endpoint)
 		provider, err = anthropic.New(
 			anthropic.WithBaseURL(strings.TrimRight(opts.baseURL, "/")),
 			anthropic.WithAPIKey(opts.apiKey),
 			anthropic.WithHTTPClient(httpClient),
-			anthropic.WithHeaders(map[string]string{"anthropic-version": client.anthropicVersion}),
 		)
 	case APIContractResponses:
 		provider, err = openai.New(
@@ -266,8 +267,7 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 		call.Temperature = &temperature
 	}
 	applyGenericCallOptions(&call, c.providerConfig)
-	// The current Anthropic Messages contract removes sampling parameters.
-	if thinkingEnabled || c.anthropicVersion == anthropicCurrentAPIVersion {
+	if thinkingEnabled || c.omitSampling {
 		call.Temperature = nil
 		call.TopP = nil
 	}

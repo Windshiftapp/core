@@ -9,16 +9,12 @@ import (
 )
 
 const (
-	anthropicCurrentAPIVersion = "2026-10-21"
+	anthropicCatalogAPIVersion = "2026-10-21"
 	anthropicLegacyAPIVersion  = "2023-06-01"
 )
 
-func anthropicAPIVersion(endpoint *url.URL) string {
-	if endpoint != nil && endpoint.Scheme == "https" && strings.EqualFold(endpoint.Hostname(), "api.anthropic.com") {
-		return anthropicCurrentAPIVersion
-	}
-	// Compatible gateways may implement only the original Messages contract.
-	return anthropicLegacyAPIVersion
+func isOfficialAnthropicEndpoint(endpoint *url.URL) bool {
+	return endpoint != nil && endpoint.Scheme == "https" && strings.EqualFold(endpoint.Hostname(), "api.anthropic.com")
 }
 
 // NewSessionID returns a fresh, unique conversation/session identifier with an

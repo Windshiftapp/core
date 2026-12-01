@@ -174,7 +174,11 @@ func setCatalogAuth(req *http.Request, scheme, apiKey string) {
 		if apiKey != "" {
 			req.Header.Set("x-api-key", apiKey)
 		}
-		req.Header.Set("anthropic-version", anthropicAPIVersion(req.URL))
+		version := anthropicLegacyAPIVersion
+		if isOfficialAnthropicEndpoint(req.URL) {
+			version = anthropicCatalogAPIVersion
+		}
+		req.Header.Set("anthropic-version", version)
 	case "google":
 		if apiKey != "" {
 			req.Header.Set("x-goog-api-key", apiKey)
