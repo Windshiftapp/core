@@ -47,6 +47,11 @@ export default {
     duration: 'Duration',
     durationHelperText:
       'Enter start time + duration (2h) to auto-calculate end time, or enter start + end times to auto-calculate duration. Time formats: 1h, 30m, 1h30m, 2h15m, 1d (=8h)',
+    invalidDuration: 'Enter a duration between 1m and 24h, for example 2h or 1h30m.',
+    invalidClock:
+      'That time does not exist or is ambiguous on this date. Choose another time.',
+    splitDuration:
+      'The start and end times cannot show that span on this date. Split the entry or adjust the duration.',
 
     pomodoro: {
       title: 'Pomodoro Settings',

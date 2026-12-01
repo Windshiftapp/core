@@ -6,13 +6,6 @@
   import Label from '../components/Label.svelte';
   import StatusPill from '../components/StatusPill.svelte';
   import ModalHeader from './ModalHeader.svelte';
-  import {
-    addMinutesToTime,
-    createDurationSync,
-    durationToString,
-    minutesBetweenTimes,
-    parseDuration
-  } from '../utils/timeUtils.js';
   import Modal from './Modal.svelte';
   import DialogFooter from './DialogFooter.svelte';
   import { t } from '../stores/i18n.svelte.js';
@@ -20,6 +13,7 @@
   import { getUserTimezone, worklogDateKey } from '../utils/dateFormatter.js';
   import { authStore } from '../stores/auth.svelte.js';
   import { dateKeyInZone, formatClockInZone } from '../utils/worklogTimezone.js';
+  import { resolveWorklogInterval } from '../utils/worklogInterval.js';
 	import TextField from '../components/TextField.svelte';
 
   // Configuration props
@@ -56,7 +50,7 @@
     return `${hours}h ${mins}m`;
   }
 
-  const durationSync = createDurationSync(); // Guarded updates to avoid recursive time sync
+  let durationTouched = $state(false);
   // Worklogs and drafts share the same field names (absolute unix timestamps
   // plus duration_minutes), so one source record drives the editable form.
   const sourceRecord = editingWorklog ?? draft ?? null;
@@ -160,40 +154,90 @@
     item
   })));
 
-  // Handle start time changes
+  // The form holds three values and the user supplies two of them; the third is
+  // derived by the shared resolver, which also owns validation. `supplied` is
+  // that pair, seeded from the record and changed only by edits, so refining a
+  // value keeps its partner instead of re-deriving from whatever is on screen.
+  const FIELD_VALUES = { start: 'start_time', end: 'end_time', duration: 'duration' };
+
+  /** @returns {import('../utils/worklogInterval.js').WorklogValue[]} */
+  function initialSupplied() {
+    const { start_time: start, end_time: end, duration } = formData;
+    if (start && end) return ['start', 'end'];
+    if (start && duration) return ['start', 'duration'];
+    if (end && duration) return ['end', 'duration'];
+    if (duration) return ['duration'];
+    return start ? ['start'] : end ? ['end'] : [];
+  }
+
+  function resolveInterval() {
+    return resolveWorklogInterval({
+      supplied,
+      date: formData.date,
+      timezone: formTimezone,
+      start: formData.start_time,
+      end: formData.end_time,
+      duration: formData.duration
+    });
+  }
+
+  let supplied = $state(initialSupplied());
+  // Seeded without writing back, so opening an entry never rewrites its stored
+  // clocks (a description-only edit must resubmit nothing).
+  let resolution = $state(resolveInterval());
+
+  // The edited value joins the pair; it keeps the other clock when both are
+  // set, otherwise the remaining value. Clearing a derived value keeps the pair
+  // (it is re-derived), while clearing a supplied one removes it.
+  /**
+   * @param {import('../utils/worklogInterval.js').WorklogValue} field
+   * @returns {import('../utils/worklogInterval.js').WorklogValue[]}
+   */
+  function nextSupplied(field) {
+    const value = String(formData[FIELD_VALUES[field]] ?? '').trim();
+    if (supplied.includes(field)) {
+      return value ? supplied : supplied.filter((name) => name !== field);
+    }
+    if (!value) return supplied;
+    if (field === 'duration') {
+      if (formData.start_time) return ['duration', 'start'];
+      if (formData.end_time) return ['duration', 'end'];
+      return ['duration'];
+    }
+    const other = field === 'start' ? 'end' : 'start';
+    if (formData[FIELD_VALUES[other]]) return [field, other];
+    if (formData.duration) return [field, 'duration'];
+    return [field];
+  }
+
+  // Apply an edit (or a date change, with no field) and show the resolution: the
+  // derived value is written and a clock the pair no longer owns is cleared, so
+  // the form never displays an entry the payload would not save. The raw
+  // duration text stays with the user while it is the value they supplied.
+  function applyInterval(field = null) {
+    if (field) supplied = nextSupplied(field);
+    resolution = resolveInterval();
+    formData.start_time = resolution.start;
+    formData.end_time = resolution.end;
+    if (!supplied.includes('duration')) formData.duration = resolution.duration;
+  }
+
   function onStartTimeChange() {
-    durationSync.guard(() => {
-      if (formData.start_time && formData.duration) {
-        const durationMinutes = parseDuration(formData.duration);
-        if (durationMinutes > 0) {
-          formData.end_time = addMinutesToTime(formData.start_time, durationMinutes);
-        }
-      }
-    });
+    applyInterval('start');
   }
 
-  // Handle duration changes
   function onDurationChange() {
-    durationSync.guard(() => {
-      if (formData.start_time && formData.duration) {
-        const durationMinutes = parseDuration(formData.duration);
-        if (durationMinutes > 0) {
-          formData.end_time = addMinutesToTime(formData.start_time, durationMinutes);
-        }
-      }
-    });
+    applyInterval('duration');
   }
 
-  // Handle end time changes
   function onEndTimeChange() {
-    durationSync.guard(() => {
-      if (formData.start_time && formData.end_time) {
-        const durationMinutes = minutesBetweenTimes(formData.start_time, formData.end_time);
-        if (durationMinutes > 0) {
-          formData.duration = durationToString(durationMinutes);
-        }
-      }
-    });
+    applyInterval('end');
+  }
+
+  // The clocks resolve against the selected date, so moving the date re-derives
+  // the dependent value instead of reinterpreting it silently.
+  function onDateChange() {
+    applyInterval();
   }
 
   function getProjectName(projectId) {
@@ -206,23 +250,19 @@
     return workItem ? workItem.title : 'Unknown Work Item';
   }
 
+  // Save serializes the resolved interval without touching the form: clocks win
+  // when both are set, and a duration-only entry is sent as whole minutes
+  // because the server's duration parser has no day unit.
+  function serializeInterval({ start, end, minutes }) {
+    if (start && end) return { start_time: start, end_time: end };
+    return minutes == null ? {} : { duration_minutes: minutes };
+  }
+
   function handleSave() {
-    const timeChanged =
-      formData.date !== initialTimeFields.date ||
-      formData.start_time !== initialTimeFields.start_time ||
-      formData.end_time !== initialTimeFields.end_time ||
-      formData.duration !== initialTimeFields.duration;
-    // A create, or an edit that touched any time field, submits the full
-    // civil date/clocks/duration in the explicit form timezone. A metadata-only
-    // edit sends no time fields so the stored interval is preserved exactly.
-    const timeFields = (!editingWorklog || timeChanged)
-      ? {
-          date: formData.date,
-          timezone: formTimezone,
-          ...(formData.start_time ? { start_time: formData.start_time } : {}),
-          ...(formData.end_time ? { end_time: formData.end_time } : {}),
-          ...(formData.duration ? { duration: formData.duration } : {})
-        }
+    // A metadata-only edit sends no time fields so the stored interval is
+    // preserved exactly; anything else submits the resolved one.
+    const timeFields = editsInterval
+      ? { date: formData.date, timezone: formTimezone, ...serializeInterval(resolution) }
       : {};
     const data = {
       project_id: parseInt(formData.project_id),
@@ -239,7 +279,37 @@
     oncancel();
   }
 
-  const isFormValid = $derived(formData.project_id && formData.description.trim() && formData.duration);
+  // A create, or an edit that touched a time field, writes a new interval and
+  // has to validate it. A metadata-only edit resubmits no time fields, so the
+  // stored instants stand and an interval the form cannot express (an ambiguous
+  // stored clock, for example) must not block it.
+  const timeChanged = $derived(
+    formData.date !== initialTimeFields.date ||
+      formData.start_time !== initialTimeFields.start_time ||
+      formData.end_time !== initialTimeFields.end_time ||
+      formData.duration !== initialTimeFields.duration
+  );
+  const editsInterval = $derived(!editingWorklog || timeChanged);
+
+  const durationError = $derived(
+    durationTouched && editsInterval && resolution.error === 'invalid-duration'
+      ? t('time.invalidDuration')
+      : ''
+  );
+  const intervalNotice = $derived(
+    !editsInterval
+      ? ''
+      : resolution.error === 'unrepresentable' || resolution.error === 'out-of-range'
+        ? t('time.splitDuration')
+        : resolution.error === 'invalid-clock'
+          ? t('time.invalidClock')
+          : ''
+  );
+  const isFormValid = $derived(
+    !!formData.project_id &&
+      !!formData.description.trim() &&
+      (!editsInterval || (resolution.error == null && resolution.minutes != null))
+  );
 </script>
 
 <Modal
@@ -362,7 +432,11 @@
           id="time-log-duration"
           required
           labelColor="default"
+          error={durationError}
           oninput={onDurationChange}
+          onblur={() => {
+            durationTouched = true;
+          }}
           placeholder="2h"
           size="small"
           bind:value={formData.duration}
@@ -390,13 +464,19 @@
           dataTestid="time-log-date"
           labelColor="default"
           type="date"
+          onchange={onDateChange}
           size="small"
           bind:value={formData.date}
         />
       </div>
     </div>
 
-    <!-- Helper text -->
+    <!-- Interval notice and helper text -->
+    {#if intervalNotice}
+      <div class="text-xs text-ds-text-danger" role="alert" data-testid="time-log-interval-error">
+        {intervalNotice}
+      </div>
+    {/if}
     <div class="text-xs" style="color: var(--ds-text-subtle);">
       {t('time.durationHelperText')}
     </div>

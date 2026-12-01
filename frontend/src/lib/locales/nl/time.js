@@ -47,6 +47,12 @@ export default {
     duration: 'Duur',
     durationHelperText:
       'Voer starttijd + duur in (2h) om de eindtijd automatisch te berekenen, of voer start- en eindtijden in om de duur automatisch te berekenen. Tijdnotaties: 1h, 30m, 1h30m, 2h15m, 1d (=8h)',
+    invalidDuration:
+      'Voer een duur tussen 1m en 24h in, bijvoorbeeld 2h of 1h30m.',
+    invalidClock:
+      'Die tijd bestaat niet of is dubbelzinnig op deze datum. Kies een andere tijd.',
+    splitDuration:
+      'Start en einde kunnen die duur op deze datum niet weergeven. Splits de invoer of pas de duur aan.',
 
     pomodoro: {
       title: 'Pomodoro-instellingen',

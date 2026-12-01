@@ -57,6 +57,42 @@ export function parseDuration(durationStr, hoursPerDay = 8) {
 }
 
 /**
+ * Strict duration parse for values that become stored worklog minutes: the
+ * whole trimmed string has to be a sequence of `number unit` tokens (d = 8h by
+ * default, h, m), separated by whitespace only, resolving to a whole number of
+ * minutes. Returns null for the shapes the lenient parser would round away or
+ * misread — "90ms" (a stray "s") and "1 30m" (a number split in two) are
+ * rejected, "0.5m" (thirty seconds) is not a whole minute, while "0.5h" is 30
+ * minutes and "4.1h" is 246.
+ */
+export function parseWholeMinutes(durationStr, hoursPerDay = 8) {
+  const text = String(durationStr ?? '')
+    .trim()
+    .toLowerCase();
+  if (!text) return null;
+
+  const token = /(\d+(?:\.\d+)?)([dhm])/g;
+  let totalMinutes = 0;
+  let offset = 0;
+  let matched = false;
+  for (const match of text.matchAll(token)) {
+    // Only whitespace may separate tokens; "1 30m" is not "130m".
+    if (text.slice(offset, match.index).trim() !== '') return null;
+    offset = match.index + match[0].length;
+    matched = true;
+    const value = Number(match[1]);
+    const unitMinutes = match[2] === 'd' ? hoursPerDay * 60 : match[2] === 'h' ? 60 : 1;
+    totalMinutes += value * unitMinutes;
+  }
+  // Anything left over ("90ms", "2h!30m") means the string only partly matched.
+  if (!matched || text.slice(offset).trim() !== '') return null;
+  // Fractional units are fine when the sum lands on a minute; compare with a
+  // tolerance rather than exact binary floating-point equality (4.1h = 246).
+  const rounded = Math.round(totalMinutes);
+  return Math.abs(totalMinutes - rounded) < 1e-6 ? rounded : null;
+}
+
+/**
  * Add minutes to an HH:MM time string and return the resulting HH:MM.
  */
 export function addMinutesToTime(timeStr, minutes) {
@@ -151,26 +187,4 @@ export function minutesBetweenTimes(startTime, endTime) {
   }
 
   return endTotal - startTotal;
-}
-
-/**
- * Provide guarded duration sync helpers to avoid infinite loops when updating start/end/duration.
- */
-export function createDurationSync() {
-  let isUpdating = false;
-
-  function guard(fn) {
-    if (isUpdating) return;
-    isUpdating = true;
-    try {
-      fn();
-    } finally {
-      isUpdating = false;
-    }
-  }
-
-  return {
-    guard,
-    isUpdating: () => isUpdating,
-  };
 }

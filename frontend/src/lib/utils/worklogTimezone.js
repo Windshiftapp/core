@@ -126,6 +126,82 @@ export function splitWorklogMinutesByDay(startUnix, endUnix, timezone) {
   return result;
 }
 
+// Every offset the timezone uses around a wall clock, sampled far enough either
+// side to cover a transition day.
+function zoneOffsetsAround(wallMs, timezone) {
+  const offsets = new Set();
+  for (let delta = -48; delta <= 48; delta += 6) {
+    offsets.add(zoneOffsetMs(wallMs + delta * 60 * 60 * 1000, timezone));
+  }
+  return offsets;
+}
+
+// UTC instants of a wall clock, one per matching offset. Empty in a DST gap and
+// two long in a fold, mirroring the server's civilTimeCandidates.
+function civilClockInstants(wallMs, timezone) {
+  const instants = new Set();
+  for (const offset of zoneOffsetsAround(wallMs, timezone)) {
+    const instant = wallMs - offset;
+    const parts = civilParts(instant, timezone);
+    if (Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) !== wallMs) {
+      continue;
+    }
+    instants.add(instant);
+  }
+  return [...instants].sort((a, b) => a - b);
+}
+
+/**
+ * Unix-seconds instant of a civil date key (YYYY-MM-DD) and HH:MM clock in the
+ * timezone. Returns null for a clock that does not exist (DST gap) or is
+ * ambiguous (fold) on that date, and for malformed input — the same clocks the
+ * server's ResolveCivilClock rejects instead of normalizing.
+ * @param {string} dateKey
+ * @param {string} clock
+ * @param {string} timezone
+ * @returns {number | null}
+ */
+export function instantForCivilClock(dateKey, clock, timezone) {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey ?? '');
+  const clockMatch = /^(\d{2}):(\d{2})/.exec(clock ?? '');
+  if (!dateMatch || !clockMatch) return null;
+  try {
+    const wallMs = Date.UTC(
+      Number(dateMatch[1]),
+      Number(dateMatch[2]) - 1,
+      Number(dateMatch[3]),
+      Number(clockMatch[1]),
+      Number(clockMatch[2])
+    );
+    const instants = civilClockInstants(wallMs, timezone);
+    return instants.length === 1 ? instants[0] / 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Elapsed minutes between two civil clocks on a date in the timezone. An end at
+ * or before the start resolves on the following day, mirroring the server's
+ * overnight rule. Returns 0 for invalid input.
+ * @param {string} dateKey
+ * @param {string} startClock
+ * @param {string} endClock
+ * @param {string} timezone
+ * @returns {number}
+ */
+export function minutesBetweenCivilClocks(dateKey, startClock, endClock, timezone) {
+  const start = instantForCivilClock(dateKey, startClock, timezone);
+  if (start == null) return 0;
+  let end = instantForCivilClock(dateKey, endClock, timezone);
+  if (end == null) return 0;
+  if (end <= start) {
+    end = instantForCivilClock(addDaysToKey(dateKey, 1), endClock, timezone);
+  }
+  if (end == null || end <= start) return 0;
+  return Math.round((end - start) / 60);
+}
+
 /**
  * Month bounds (YYYY-MM-DD) of the calendar month containing an instant.
  * @param {string} timezone
