@@ -652,7 +652,18 @@ func (s *ItemWorkspaceMoveService) MoveContext(ctx context.Context, itemID, acto
 		return nil, err
 	}
 	// SCM links reference repositories in the source workspace, so they cannot
-	// travel with the item.
+	// travel with the item. Preserve any PR-body smart-commit marker first:
+	// deleting the last link must not let a retried sync replay merged PR body
+	// actions.
+	if _, err := tx.Exec(`
+		INSERT INTO scm_pr_body_processing (workspace_repository_id, pr_external_id, applied_at)
+		SELECT workspace_repository_id, external_id, smart_commits_applied_at
+		FROM item_scm_links
+		WHERE item_id = ? AND link_type = 'pull_request' AND smart_commits_applied_at IS NOT NULL
+		ON CONFLICT (workspace_repository_id, pr_external_id) DO NOTHING
+	`, itemID); err != nil {
+		return nil, fmt.Errorf("preserve PR smart-commit markers for workspace move: %w", err)
+	}
 	if _, err := tx.Exec(`DELETE FROM item_scm_links WHERE item_id = ?`, itemID); err != nil {
 		return nil, fmt.Errorf("clear item SCM links for workspace move: %w", err)
 	}
