@@ -34,6 +34,7 @@
 <div class="relative" bind:this={menuRef}>
   <button
     class="action-btn inline-flex items-center gap-1.5 px-2 py-1.5 rounded text-xs transition-all"
+    data-testid="item-ai-actions"
     style="color: var(--ds-text-subtle);"
     onclick={(e) => { e.stopPropagation(); showMenu = !showMenu; }}
     title="AI Actions"
@@ -47,6 +48,7 @@
     <div class="absolute left-0 top-full mt-1 z-50 min-w-[220px] rounded-md shadow-lg py-1" style="background-color: var(--ds-surface-raised); border: 1px solid var(--ds-border);">
       <button
         class="ai-action-item w-full px-3 py-2 text-left text-sm flex items-center gap-2 transition-colors"
+        data-testid="item-ai-catch-me-up"
         onclick={() => handleAction('catch-me-up')}
       >
         <BookOpen class="w-4 h-4 flex-shrink-0" style="color: var(--ds-interactive);" />
