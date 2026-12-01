@@ -123,6 +123,7 @@ e2e/node_modules/
 .e2e-test.db*
 .e2e-server.log
 .e2e-build-cache/
+.e2e-runs-active/
 
 # Svelte
 .svelte-kit
