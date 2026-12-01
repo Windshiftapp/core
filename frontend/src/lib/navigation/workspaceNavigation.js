@@ -38,13 +38,7 @@ import Users from '@tabler/icons-svelte-runes/icons/users';
  * @property {string[]} [activeViews]  Route view names that highlight this item.
  */
 
-/**
- * Collection-scoped workspace views (visible inside collections too). The
- * queue trails the board views: its route follows the selected collection so
- * collection-scoped queues are reachable, while its visibility toggle stays
- * in the workspace nav set because queue definitions are workspace-owned.
- * @type {WorkspaceView[]}
- */
+/** @type {WorkspaceView[]} */
 export const workspaceViewItems = [
   {
     id: 'backlog',
@@ -92,19 +86,10 @@ export const workspaceViewItems = [
   },
 ];
 
-/**
- * Collection-scoped view ids, the only entries a collection-scope navigation
- * override may toggle; mirrors models.BoardViewIDs on the backend. The queue
- * deliberately stays out: it renders in the views group but only the
- * workspace scope can toggle it.
- * @type {Set<string>}
- */
+/** @type {Set<string>} */
 export const COLLECTION_VIEW_IDS = new Set(['backlog', 'board', 'list', 'tree', 'map', 'roadmap']);
 
-/**
- * Workspace tools which are not scoped to a collection.
- * @type {WorkspaceView[]}
- */
+/** @type {WorkspaceView[]} */
 export const workspaceOnlyViews = [
   {
     id: 'agents',
@@ -144,11 +129,7 @@ export const workspaceOnlyViews = [
   },
 ];
 
-/**
- * Test management navigation items, visible only when the test-management
- * module is enabled AND the user has view permission.
- * @type {WorkspaceView[]}
- */
+/** @type {WorkspaceView[]} */
 export const testNavigationItems = [
   {
     id: 'test-cases',
@@ -197,12 +178,7 @@ export const testNavigationItems = [
  * @property {string}  [permission] Workspace permission key required to see the module.
  */
 
-/**
- * Workspace admin (Settings) modules, in display order. Drives the folded
- * admin sidebar (`WorkspaceAdminNav`) and its collapsed icon rail. Routes are
- * `/workspaces/:id/settings/<id>` — use `workspaceSettingsRoute(workspaceId, id)`.
- * @type {WorkspaceSettingsItem[]}
- */
+/** @type {WorkspaceSettingsItem[]} */
 export const workspaceSettingsItems = [
   {
     id: 'general',
@@ -280,7 +256,6 @@ export const workspaceSettingsItems = [
   },
 ];
 
-/** Per-module settings page-header subtitle keys (id → i18n key). */
 export const workspaceSettingsSubtitleKeys = {
   general: 'workspaceSettings.headers.general',
   categories: 'workspaceSettings.headers.categories',
@@ -297,33 +272,22 @@ export const workspaceSettingsSubtitleKeys = {
   danger: 'workspaceSettings.headers.danger',
 };
 
-/** All route view names that belong to the workspace admin area. */
 export const workspaceSettingsViews = [
   'workspace-settings',
   ...workspaceSettingsItems.map((item) => item.view),
 ];
 
-/** Settings modules visible to the current user in a workspace. Modules with
- * a `permission` require that workspace permission; the rest only need
- * workspace.admin (the settings area's own gate). */
 export function visibleWorkspaceSettingsItems(workspaceId, hasPermission) {
   return workspaceSettingsItems.filter(
     (item) => !item.permission || hasPermission(workspaceId, item.permission)
   );
 }
 
-/** Build the route for a settings module. */
 export function workspaceSettingsRoute(workspaceId, id) {
   return `/workspaces/${workspaceId}/settings/${id}`;
 }
 
-/**
- * View names that have a collection-scoped route. Any other `workspace-*`
- * view (settings, agents, pages, calendar, reviews, …) is workspace-only, so
- * switching to a collection falls back to that collection's default view
- * instead of inventing a collection URL that would 404.
- * @type {Set<string>}
- */
+/** @type {Set<string>} */
 export const COLLECTION_SCOPED_VIEWS = new Set([
   'workspace-overview',
   'workspace-detail',
@@ -340,12 +304,6 @@ export const COLLECTION_SCOPED_VIEWS = new Set([
 ]);
 
 /**
- * Builds the URL for re-scoping the current view to another collection (or to
- * "All items" when collectionId is null). It works from the current route path
- * rather than the view name so compound paths such as `board/configure`,
- * `settings/general`, and detail params survive the switch. Views without a
- * collection-scoped route fall back to the collection's default view.
- *
  * @param {{path?: string, view?: string|null}} route
  * @param {number|string} workspaceId
  * @param {number|string|null} collectionId
@@ -355,7 +313,6 @@ export const COLLECTION_SCOPED_VIEWS = new Set([
 export function collectionSwitchUrl(route, workspaceId, collectionId, defaultView = 'backlog') {
   const workspaceBase = `/workspaces/${workspaceId}`;
   const routePath = route?.path || workspaceBase;
-  // Strip an existing collection segment so the same view path can be rebuilt.
   const withoutCollection = routePath.replace(
     new RegExp(`^/workspaces/${workspaceId}/collections/[^/]+`),
     workspaceBase

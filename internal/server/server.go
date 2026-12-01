@@ -251,7 +251,6 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// initialize sets up all services and handlers.
 // newConfigSetConformanceService builds the conformance service with the
 // custom-field cleanup scheduler wired, so option-set repairs commit their
 // scrubbing jobs atomically (WI-1529).
@@ -262,7 +261,6 @@ func newConfigSetConformanceService(db database.Database) *services.ConfigSetCon
 }
 
 func (s *Server) initialize() error {
-	// FIXME: split initialization into focused builders and lifecycle registries.
 	cfg := s.config
 	utils.SetSkipTLSVerify(cfg.OutboundTLS.SkipVerify)
 	if cfg.OutboundTLS.SkipVerify {

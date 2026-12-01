@@ -1,12 +1,9 @@
 import IconSettings from '@tabler/icons-svelte-runes/icons/settings';
 import { workspaceIconMap } from '../utils/icons.js';
 
-// recentWorkspaceIds is only supplied by the sidebar menu. Other workspace
-// menus keep the directory order so recency does not leak into every list.
 export function workspaceMenuItems(workspaces, searchQuery, onSearch, t, recentWorkspaceIds = []) {
   const items = [];
 
-  // Add search input at the top
   items.push({
     type: 'search',
     id: 'search',
@@ -18,9 +15,6 @@ export function workspaceMenuItems(workspaces, searchQuery, onSearch, t, recentW
     },
   });
 
-  // Filter workspaces based on search query (inactive workspaces are
-  // hidden here even for admins — Manage Workspaces is the only surface
-  // that shows them).
   const activeRegularWorkspaces = workspaces.filter((ws) => ws.active);
   const search = searchQuery?.trim().toLowerCase();
   const filteredWorkspaces = !search
@@ -34,7 +28,6 @@ export function workspaceMenuItems(workspaces, searchQuery, onSearch, t, recentW
 
   const orderedWorkspaces = orderByRecent(filteredWorkspaces, recentWorkspaceIds);
 
-  // Add workspace items
   if (orderedWorkspaces.length > 0) {
     const maxVisible = 10;
     const hasMore = orderedWorkspaces.length > maxVisible;
@@ -62,13 +55,11 @@ export function workspaceMenuItems(workspaces, searchQuery, onSearch, t, recentW
     }
     items.push({ type: 'divider' });
   } else if (activeRegularWorkspaces.length > 0 && searchQuery) {
-    // Show "no results" only if there are workspaces but search didn't match
     items.push({ type: 'text', text: t('nav.noWorkspacesMatch') }, { type: 'divider' });
   } else if (activeRegularWorkspaces.length === 0) {
     items.push({ type: 'text', text: t('nav.noWorkspacesFound') }, { type: 'divider' });
   }
 
-  // Add combined manage workspaces action
   items.push({
     id: 'manage',
     type: 'regular',
@@ -83,8 +74,6 @@ export function workspaceMenuItems(workspaces, searchQuery, onSearch, t, recentW
   return items;
 }
 
-// Put recently visited workspaces first in visit order, then keep the
-// directory order for everything else.
 function orderByRecent(workspaces, recentWorkspaceIds) {
   if (recentWorkspaceIds.length === 0) return workspaces;
 

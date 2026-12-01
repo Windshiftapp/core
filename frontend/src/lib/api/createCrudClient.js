@@ -1,7 +1,6 @@
 import { fetchAllV2Pages, fetchAPI, fetchV2Data } from './core.js';
 import { buildQueryString } from './utils.js';
 
-/** Build CRUD clients with parent-scoped, flat-item, or admin-write paths. */
 export function createCrudClient(basePath, options = {}) {
   const {
     parentPath,
@@ -21,7 +20,6 @@ export function createCrudClient(basePath, options = {}) {
     const collection = (parentId) => `${parentPath}/${parentId}${basePath}`;
 
     if (itemPath) {
-      // List/create nest under parent; item operations stay flat.
       const item = (id) => `${itemPath}/${id}`;
       return {
         getAll: (parentId, filters = {}, requestOptions = {}) =>
@@ -45,7 +43,6 @@ export function createCrudClient(basePath, options = {}) {
       };
     }
 
-    // Every operation nests under the parent.
     const item = (parentId, id) => `${collection(parentId)}/${id}`;
     return {
       getAll: (parentId, filters = {}, requestOptions = {}) =>

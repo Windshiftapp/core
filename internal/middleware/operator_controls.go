@@ -13,8 +13,6 @@ import (
 	"windshift/internal/restapi"
 )
 
-// OperatorAdmission applies aggregate instance ceilings independently of users,
-// tokens and workspaces. Health, metrics and static assets retain recovery access.
 func OperatorAdmission(controls *operatorcontrols.Controls) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		limits := controls.Limits()

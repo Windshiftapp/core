@@ -8,7 +8,6 @@ import (
 	"windshift/internal/models"
 )
 
-// Coverage reference states.
 const (
 	CoverageReferenceTeamServiceHours = "team_service_hours"
 	CoverageReferenceNone             = "none"
@@ -24,17 +23,12 @@ const (
 	coverageNoteBoth      = "sla_and_team_service_hours_differ"
 )
 
-// CoverageReference is the resolved union of a workspace's bound teams'
-// service-hours calendars.
 type CoverageReference struct {
 	TeamIDs    []int
 	Calendars  []*businesstime.Calendar
 	Unresolved bool
 }
 
-// ReferenceForWorkspace resolves the workspace's reference team service hours.
-// No bound team yields reference none. A calendar that cannot be compiled marks
-// the reference unknown rather than failing the read.
 func (e *Engine) ReferenceForWorkspace(ctx context.Context, workspaceID int) (CoverageReference, error) {
 	teamIDs, err := e.repo.ListBoundTeamIDs(ctx, workspaceID)
 	if err != nil {
@@ -64,9 +58,6 @@ func (e *Engine) ReferenceForWorkspace(ctx context.Context, workspaceID int) (Co
 	return reference, nil
 }
 
-// CycleCoverage builds the informative coverage block for one cycle's
-// scheduling calendar. It never returns an error: an unresolvable reference is
-// reported as a state.
 func CycleCoverage(scheduling *businesstime.Calendar, reference CoverageReference, now time.Time) *models.SLACoverage {
 	if len(reference.TeamIDs) == 0 {
 		return &models.SLACoverage{Reference: CoverageReferenceNone}
@@ -103,8 +94,6 @@ func CycleCoverage(scheduling *businesstime.Calendar, reference CoverageReferenc
 	return block
 }
 
-// coverageForCycle compiles the cycle's stored scheduling snapshot and builds
-// its coverage block. A snapshot that cannot be compiled is reported unknown.
 func coverageForCycle(cycle *models.ItemSLACycle, reference CoverageReference, now time.Time) *models.SLACoverage {
 	scheduling, err := businesstime.CompileJSON(string(cycle.CalendarSnapshot))
 	if err != nil {
@@ -116,9 +105,6 @@ func coverageForCycle(cycle *models.ItemSLACycle, reference CoverageReference, n
 	return CycleCoverage(scheduling, reference, now)
 }
 
-// reportCoverage aggregates exact windowed coverage over completed cycles,
-// using each cycle's stored snapshot so later calendar edits do not rewrite
-// history. The reference teams are always current-state, labeled in the block.
 func (e *Engine) reportCoverage(ctx context.Context, workspaceID int, from, to *time.Time) (*models.SLAReportCoverage, error) {
 	reference, err := e.ReferenceForWorkspace(ctx, workspaceID)
 	if err != nil {
@@ -174,9 +160,6 @@ func (e *Engine) reportCoverage(ctx context.Context, workspaceID int, from, to *
 	return block, nil
 }
 
-// CoveragePreview builds the structural comparison for a candidate scheduling
-// calendar against the workspace's reference service hours. Callers must have
-// already checked calendar access.
 func (e *Engine) CoveragePreview(ctx context.Context, workspaceID int, scheduling *businesstime.Calendar) (*models.SLACoverage, error) {
 	reference, err := e.ReferenceForWorkspace(ctx, workspaceID)
 	if err != nil {

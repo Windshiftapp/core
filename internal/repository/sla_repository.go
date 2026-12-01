@@ -13,25 +13,15 @@ import (
 	"windshift/internal/models"
 )
 
-// SLARepository owns SQL for the SLA tables: working_calendars,
-// team_workspace_bindings, sla_workspace_state, sla_metrics,
-// sla_metric_conditions, sla_goals, sla_goal_targets, item_sla_cycles,
-// item_sla_cycle_thresholds, and sla_jobs.
 type SLARepository struct {
 	db database.Database
 }
 
-// ErrSLAInUse marks a delete that would strand an SLA reference.
 var ErrSLAInUse = errors.New("SLA resource is still referenced")
 
-// NewSLARepository constructs an SLARepository.
 func NewSLARepository(db database.Database) *SLARepository {
 	return &SLARepository{db: db}
 }
-
-// ---------------------------------------------------------------------------
-// Working calendars
-// ---------------------------------------------------------------------------
 
 const calendarColumns = `id, workspace_id, team_id, name, description, timezone,
 	weekly_intervals, holidays, is_default, source, source_id, source_payload,
@@ -77,7 +67,6 @@ func scanCalendar(scanner interface{ Scan(...any) error }) (models.WorkingCalend
 	return cal, nil
 }
 
-// ListWorkspaceCalendars returns a workspace's owned calendars.
 func (r *SLARepository) ListWorkspaceCalendars(ctx context.Context, workspaceID int) ([]models.WorkingCalendar, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+calendarColumns+` FROM working_calendars WHERE workspace_id = ? ORDER BY is_default DESC, name`, workspaceID)
 	if err != nil {
@@ -87,7 +76,6 @@ func (r *SLARepository) ListWorkspaceCalendars(ctx context.Context, workspaceID 
 	return collectCalendars(rows)
 }
 
-// ListTeamCalendars returns a team's shared calendars.
 func (r *SLARepository) ListTeamCalendars(ctx context.Context, teamID int) ([]models.WorkingCalendar, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+calendarColumns+` FROM working_calendars WHERE team_id = ? ORDER BY name`, teamID)
 	if err != nil {
@@ -97,8 +85,6 @@ func (r *SLARepository) ListTeamCalendars(ctx context.Context, teamID int) ([]mo
 	return collectCalendars(rows)
 }
 
-// ListBindableTeamCalendars returns team calendars authorized for a workspace
-// through an active team_workspace_bindings row.
 func (r *SLARepository) ListBindableTeamCalendars(ctx context.Context, workspaceID int) ([]models.WorkingCalendar, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+calendarColumns+` FROM working_calendars
 		WHERE team_id IN (SELECT team_id FROM team_workspace_bindings WHERE workspace_id = ?)
@@ -122,10 +108,6 @@ func collectCalendars(rows *sql.Rows) ([]models.WorkingCalendar, error) {
 	return calendars, rows.Err()
 }
 
-// MetricIDsReferencingCalendar returns the metrics whose goals target the
-// calendar. It is the recalculation set for a calendar edit that applies to
-// ongoing cycles.
-
 func (r *SLARepository) MetricIDsReferencingCalendarTx(ctx context.Context, tx database.Tx, calendarID int) ([]int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT m.id
 		FROM sla_metrics m
@@ -147,7 +129,6 @@ func (r *SLARepository) MetricIDsReferencingCalendarTx(ctx context.Context, tx d
 	return ids, rows.Err()
 }
 
-// GetCalendar loads one calendar, returning ErrNotFound when absent.
 func (r *SLARepository) GetCalendar(ctx context.Context, id int) (*models.WorkingCalendar, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT `+calendarColumns+` FROM working_calendars WHERE id = ?`, id)
 	calendar, err := scanCalendar(row)
@@ -160,8 +141,6 @@ func (r *SLARepository) GetCalendar(ctx context.Context, id int) (*models.Workin
 	return &calendar, nil
 }
 
-// GetCalendarBySourceID resolves a workspace-owned calendar by its import
-// source identity.
 func (r *SLARepository) GetCalendarBySourceID(ctx context.Context, workspaceID int, sourceID string) (*models.WorkingCalendar, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT `+calendarColumns+` FROM working_calendars WHERE workspace_id = ? AND source_id = ?`, workspaceID, sourceID)
 	calendar, err := scanCalendar(row)
@@ -174,7 +153,6 @@ func (r *SLARepository) GetCalendarBySourceID(ctx context.Context, workspaceID i
 	return &calendar, nil
 }
 
-// GetMetricBySourceID resolves a metric by its import source identity.
 func (r *SLARepository) GetMetricBySourceID(ctx context.Context, workspaceID int, sourceID string) (*models.SLAMetric, error) {
 	var id int
 	err := r.db.QueryRowContext(ctx, `SELECT id FROM sla_metrics WHERE workspace_id = ? AND source_id = ?`, workspaceID, sourceID).Scan(&id)
@@ -187,7 +165,6 @@ func (r *SLARepository) GetMetricBySourceID(ctx context.Context, workspaceID int
 	return r.GetMetric(ctx, id)
 }
 
-// GetCycleBySourceID resolves an imported cycle by its Jira identity.
 func (r *SLARepository) GetCycleBySourceID(ctx context.Context, metricID int, sourceID string) (*models.ItemSLACycle, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT `+cycleColumns+` FROM item_sla_cycles WHERE metric_id = ? AND source_id = ?`, metricID, sourceID)
 	cycle, err := scanCycle(row)
@@ -200,8 +177,6 @@ func (r *SLARepository) GetCycleBySourceID(ctx context.Context, metricID int, so
 	return &cycle, nil
 }
 
-// GetCycleBySourceIDTx resolves an imported cycle inside the caller's
-// transaction.
 func (r *SLARepository) GetCycleBySourceIDTx(ctx context.Context, tx database.Tx, metricID int, sourceID string) (*models.ItemSLACycle, error) {
 	row := tx.QueryRowContext(ctx, `SELECT `+cycleColumns+` FROM item_sla_cycles WHERE metric_id = ? AND source_id = ?`, metricID, sourceID)
 	cycle, err := scanCycle(row)
@@ -214,8 +189,6 @@ func (r *SLARepository) GetCycleBySourceIDTx(ctx context.Context, tx database.Tx
 	return &cycle, nil
 }
 
-// GoalIDsBySourceID maps a metric's goals by source identity inside the
-// caller's transaction.
 func (r *SLARepository) GoalIDsBySourceID(ctx context.Context, tx database.Tx, metricID int) (map[string]int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, source_id FROM sla_goals WHERE metric_id = ? AND source_id IS NOT NULL`, metricID)
 	if err != nil {
@@ -234,8 +207,6 @@ func (r *SLARepository) GoalIDsBySourceID(ctx context.Context, tx database.Tx, m
 	return ids, rows.Err()
 }
 
-// ItemIDByWorkspaceNumber resolves an item by its workspace-relative number,
-// which is how an imported Jira issue key maps to a Windshift item.
 func (r *SLARepository) ItemIDByWorkspaceNumber(ctx context.Context, workspaceID, number int) (int, error) {
 	var id int
 	err := r.db.QueryRowContext(ctx, `SELECT id FROM items WHERE workspace_id = ? AND workspace_item_number = ?`, workspaceID, number).Scan(&id)
@@ -248,7 +219,6 @@ func (r *SLARepository) ItemIDByWorkspaceNumber(ctx context.Context, workspaceID
 	return id, nil
 }
 
-// ItemBelongsToWorkspace reports whether an item is owned by the workspace.
 func (r *SLARepository) ItemBelongsToWorkspace(ctx context.Context, workspaceID, itemID int) (bool, error) {
 	var belongs bool
 	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM items WHERE id = ? AND workspace_id = ?)`, itemID, workspaceID).Scan(&belongs)
@@ -258,7 +228,6 @@ func (r *SLARepository) ItemBelongsToWorkspace(ctx context.Context, workspaceID,
 	return belongs, nil
 }
 
-// PriorityIDByName resolves a priority by its display name.
 func (r *SLARepository) PriorityIDByName(ctx context.Context, name string) (int, error) {
 	var id int
 	err := r.db.QueryRowContext(ctx, `SELECT id FROM priorities WHERE name = ? ORDER BY id LIMIT 1`, name).Scan(&id)
@@ -271,19 +240,14 @@ func (r *SLARepository) PriorityIDByName(ctx context.Context, name string) (int,
 	return id, nil
 }
 
-// ListImportedMetricSourceIDs returns the source ids of metrics imported from a
-// system, used to reconcile replace-mode imports.
 func (r *SLARepository) ListImportedMetricSourceIDs(ctx context.Context, workspaceID int, source string) ([]string, error) {
 	return r.listImportedSourceIDs(ctx, `SELECT source_id FROM sla_metrics WHERE workspace_id = ? AND source = ? AND source_id IS NOT NULL`, workspaceID, source)
 }
 
-// ListImportedCalendarSourceIDs returns workspace calendar source ids for a
-// source system.
 func (r *SLARepository) ListImportedCalendarSourceIDs(ctx context.Context, workspaceID int, source string) ([]string, error) {
 	return r.listImportedSourceIDs(ctx, `SELECT source_id FROM working_calendars WHERE workspace_id = ? AND source = ? AND source_id IS NOT NULL`, workspaceID, source)
 }
 
-// ListImportedCycleSourceIDs returns cycle source ids for one imported metric.
 func (r *SLARepository) ListImportedCycleSourceIDs(ctx context.Context, metricID int) ([]string, error) {
 	return r.listImportedSourceIDs(ctx, `SELECT source_id FROM item_sla_cycles WHERE metric_id = ? AND origin = 'import' AND source_id IS NOT NULL`, metricID)
 }
@@ -305,10 +269,6 @@ func (r *SLARepository) listImportedSourceIDs(ctx context.Context, query string,
 	return ids, rows.Err()
 }
 
-// DeleteImportedCyclesNotIn removes imported cycles for a metric whose source
-// id is not in keep. Native cycles are never touched. Stale rows are selected
-// and deleted by primary key in bounded chunks so a large import cannot build
-// an oversized NOT IN list.
 func (r *SLARepository) DeleteImportedCyclesNotIn(ctx context.Context, tx database.Tx, metricID int, keep []string) error {
 	keepSet := make(map[string]struct{}, len(keep))
 	for _, id := range keep {
@@ -360,7 +320,6 @@ func (r *SLARepository) DeleteImportedCyclesNotIn(ctx context.Context, tx databa
 	return nil
 }
 
-// CreateCalendar inserts a calendar and returns its ID.
 func (r *SLARepository) CreateCalendar(ctx context.Context, calendar *models.WorkingCalendar) (int, error) {
 	holidays := calendar.Holidays
 	if len(holidays) == 0 {
@@ -380,7 +339,6 @@ func (r *SLARepository) CreateCalendar(ctx context.Context, calendar *models.Wor
 	return id, nil
 }
 
-// UpdateCalendar writes the mutable calendar fields.
 func (r *SLARepository) UpdateCalendar(ctx context.Context, calendar *models.WorkingCalendar) error {
 	holidays := calendar.Holidays
 	if len(holidays) == 0 {
@@ -396,7 +354,6 @@ func (r *SLARepository) UpdateCalendar(ctx context.Context, calendar *models.Wor
 	return requireAffected(result)
 }
 
-// CreateCalendarTx inserts a calendar inside the caller's transaction.
 func (r *SLARepository) CreateCalendarTx(ctx context.Context, tx database.Tx, calendar *models.WorkingCalendar) (int, error) {
 	holidays := calendar.Holidays
 	if len(holidays) == 0 {
@@ -416,7 +373,6 @@ func (r *SLARepository) CreateCalendarTx(ctx context.Context, tx database.Tx, ca
 	return id, nil
 }
 
-// UpdateCalendarTx writes the mutable calendar fields inside a transaction.
 func (r *SLARepository) UpdateCalendarTx(ctx context.Context, tx database.Tx, calendar *models.WorkingCalendar) error {
 	holidays := calendar.Holidays
 	if len(holidays) == 0 {
@@ -432,7 +388,6 @@ func (r *SLARepository) UpdateCalendarTx(ctx context.Context, tx database.Tx, ca
 	return requireAffected(result)
 }
 
-// DeleteCalendar removes a calendar unless a goal target references it.
 func (r *SLARepository) DeleteCalendar(ctx context.Context, id int) error {
 	var targets int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sla_goal_targets WHERE calendar_id = ?`, id).Scan(&targets); err != nil {
@@ -448,12 +403,6 @@ func (r *SLARepository) DeleteCalendar(ctx context.Context, id int) error {
 	return requireAffected(result)
 }
 
-// ---------------------------------------------------------------------------
-// Team-workspace bindings
-// ---------------------------------------------------------------------------
-
-// CreateTeamWorkspaceBinding inserts a team-to-workspace consent row. It
-// returns ErrDuplicateEntry when the two sides are already bound.
 func (r *SLARepository) CreateTeamWorkspaceBinding(ctx context.Context, binding *models.TeamWorkspaceBinding) (int, error) {
 	var id int
 	err := r.db.QueryRowWriteContext(ctx, `INSERT INTO team_workspace_bindings (team_id, workspace_id, created_by)
@@ -473,7 +422,6 @@ const teamWorkspaceBindingFrom = `FROM team_workspace_bindings b
 		JOIN teams t ON t.id = b.team_id
 		JOIN workspaces w ON w.id = b.workspace_id`
 
-// GetTeamWorkspaceBinding returns one binding with team and workspace names.
 func (r *SLARepository) GetTeamWorkspaceBinding(ctx context.Context, bindingID int) (*models.TeamWorkspaceBinding, error) {
 	binding, err := scanTeamWorkspaceBinding(r.db.QueryRowContext(ctx,
 		`SELECT `+teamWorkspaceBindingColumns+` `+teamWorkspaceBindingFrom+` WHERE b.id = ?`, bindingID))
@@ -486,12 +434,10 @@ func (r *SLARepository) GetTeamWorkspaceBinding(ctx context.Context, bindingID i
 	return binding, nil
 }
 
-// ListTeamWorkspaceBindings returns bindings whose workspace is workspaceID.
 func (r *SLARepository) ListTeamWorkspaceBindings(ctx context.Context, workspaceID int) ([]models.TeamWorkspaceBinding, error) {
 	return r.listTeamWorkspaceBindings(ctx, "b.workspace_id", workspaceID)
 }
 
-// ListTeamWorkspaceBindingsForTeam returns bindings whose team is teamID.
 func (r *SLARepository) ListTeamWorkspaceBindingsForTeam(ctx context.Context, teamID int) ([]models.TeamWorkspaceBinding, error) {
 	return r.listTeamWorkspaceBindings(ctx, "b.team_id", teamID)
 }
@@ -527,9 +473,6 @@ func scanTeamWorkspaceBinding(row rowScanner) (*models.TeamWorkspaceBinding, err
 	return &binding, nil
 }
 
-// DeleteTeamWorkspaceBinding removes a binding. It refuses when an SLA goal
-// target still references one of the team's calendars, so a promise can never
-// depend on an unauthorized calendar.
 func (r *SLARepository) DeleteTeamWorkspaceBinding(ctx context.Context, workspaceID, bindingID int) error {
 	return database.WithTx(r.db, func(tx database.Tx) error {
 		query := `SELECT team_id FROM team_workspace_bindings WHERE id = ? AND workspace_id = ?`
@@ -562,7 +505,6 @@ func (r *SLARepository) DeleteTeamWorkspaceBinding(ctx context.Context, workspac
 	})
 }
 
-// ListBoundTeamIDs returns the teams bound to a workspace.
 func (r *SLARepository) ListBoundTeamIDs(ctx context.Context, workspaceID int) ([]int, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT team_id FROM team_workspace_bindings WHERE workspace_id = ? ORDER BY team_id`, workspaceID)
 	if err != nil {
@@ -601,8 +543,6 @@ func (r *SLARepository) WorkspaceIDsForCalendarTx(ctx context.Context, tx databa
 	return workspaceIDs, rows.Err()
 }
 
-// CalendarAccessibleToWorkspace reports whether a workspace may reference a
-// calendar: it owns it, or a bound team owns it.
 func (r *SLARepository) CalendarAccessibleToWorkspace(ctx context.Context, workspaceID, calendarID int) (bool, error) {
 	var accessible bool
 	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(
@@ -646,8 +586,6 @@ func (r *SLARepository) CalendarAccessibleToWorkspaceTx(ctx context.Context, tx 
 	return true, nil
 }
 
-// CompletedCycleCoverage is one completed cycle's stored scheduling snapshot
-// and window, used to compute a report's coverage block.
 type CompletedCycleCoverage struct {
 	CalendarSnapshot string
 	StartedAt        time.Time
@@ -655,9 +593,6 @@ type CompletedCycleCoverage struct {
 	BreachedAt       *time.Time
 }
 
-// CompletedCyclesForCoverage returns completed cycles in the window with the
-// snapshot needed to compute exact coverage. History is never recomputed
-// against an edited calendar.
 func (r *SLARepository) CompletedCyclesForCoverage(ctx context.Context, workspaceID int, from, to *time.Time) ([]CompletedCycleCoverage, error) {
 	query := `SELECT c.calendar_snapshot, c.started_at, c.stopped_at, c.breached_at
 		FROM item_sla_cycles c
@@ -698,12 +633,6 @@ func (r *SLARepository) CompletedCyclesForCoverage(ctx context.Context, workspac
 	return cycles, rows.Err()
 }
 
-// ---------------------------------------------------------------------------
-// Workspace configuration generation
-// ---------------------------------------------------------------------------
-
-// TouchWorkspaceState creates or advances the workspace's configuration
-// generation in the caller's transaction and returns the new generation.
 func (r *SLARepository) TouchWorkspaceState(ctx context.Context, tx database.Tx, workspaceID int) (int, error) {
 	var generation int
 	err := tx.QueryRowContext(ctx, `INSERT INTO sla_workspace_state (workspace_id, config_generation)
@@ -716,8 +645,6 @@ func (r *SLARepository) TouchWorkspaceState(ctx context.Context, tx database.Tx,
 	return generation, nil
 }
 
-// WorkspaceGeneration returns the current configuration generation, or zero
-// when the workspace has no active SLA configuration.
 func (r *SLARepository) WorkspaceGeneration(ctx context.Context, workspaceID int) (int, error) {
 	var generation int
 	err := r.db.QueryRowContext(ctx, `SELECT config_generation FROM sla_workspace_state WHERE workspace_id = ?`, workspaceID).Scan(&generation)
@@ -730,8 +657,6 @@ func (r *SLARepository) WorkspaceGeneration(ctx context.Context, workspaceID int
 	return generation, nil
 }
 
-// GenerationsForWorkspaces returns the configuration generation for each
-// supplied workspace. Workspaces without a row are omitted.
 func (r *SLARepository) GenerationsForWorkspaces(ctx context.Context, workspaceIDs []int) (map[int]int, error) {
 	if len(workspaceIDs) == 0 {
 		return map[int]int{}, nil
@@ -757,9 +682,6 @@ func (r *SLARepository) GenerationsForWorkspaces(ctx context.Context, workspaceI
 	return out, rows.Err()
 }
 
-// GenerationsForWorkspacesTx is the in-transaction form of
-// GenerationsForWorkspaces. Reading the generation under the same transaction
-// as the item write prevents a stale compiled configuration from being used.
 func (r *SLARepository) GenerationsForWorkspacesTx(ctx context.Context, tx database.Tx, workspaceIDs []int) (map[int]int, error) {
 	if len(workspaceIDs) == 0 {
 		return map[int]int{}, nil
@@ -785,12 +707,6 @@ func (r *SLARepository) GenerationsForWorkspacesTx(ctx context.Context, tx datab
 	return out, rows.Err()
 }
 
-// ---------------------------------------------------------------------------
-// Metrics
-// ---------------------------------------------------------------------------
-
-// ListMetrics returns a workspace's metrics with conditions, goals, and
-// targets hydrated.
 func (r *SLARepository) ListMetrics(ctx context.Context, workspaceID int) ([]models.SLAMetric, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, workspace_id, name, display_format, position, is_active,
 		import_status, source, source_id, source_payload, created_at, updated_at
@@ -818,10 +734,6 @@ func (r *SLARepository) ListMetrics(ctx context.Context, workspaceID int) ([]mod
 	return metrics, nil
 }
 
-// ListMetricSummaries returns a workspace's metric identity fields without
-// hydrating conditions, goals, or targets. Badge rendering only needs the
-// metric id, name, and display format, so this avoids the per-metric and
-// per-goal configuration queries ListMetrics issues.
 func (r *SLARepository) ListMetricSummaries(ctx context.Context, workspaceID int) ([]models.SLAMetric, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, workspace_id, name, display_format, position, is_active,
 		import_status, source, source_id, source_payload, created_at, updated_at
@@ -841,7 +753,6 @@ func (r *SLARepository) ListMetricSummaries(ctx context.Context, workspaceID int
 	return metrics, rows.Err()
 }
 
-// GetMetric loads one metric with its conditions, goals, and targets.
 func (r *SLARepository) GetMetric(ctx context.Context, metricID int) (*models.SLAMetric, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT id, workspace_id, name, display_format, position, is_active,
 		import_status, source, source_id, source_payload, created_at, updated_at
@@ -972,8 +883,6 @@ func (r *SLARepository) listTargets(ctx context.Context, goalID int) ([]models.S
 	return targets, rows.Err()
 }
 
-// CreateMetric inserts a metric and its conditions, goals, and targets in the
-// caller's transaction.
 func (r *SLARepository) CreateMetric(ctx context.Context, tx database.Tx, metric *models.SLAMetric) (int, error) {
 	var metricID int
 	err := tx.QueryRowContext(ctx, `INSERT INTO sla_metrics
@@ -990,8 +899,6 @@ func (r *SLARepository) CreateMetric(ctx context.Context, tx database.Tx, metric
 	return metricID, nil
 }
 
-// UpdateMetric rewrites a metric and replaces its conditions, goals, and
-// targets in the caller's transaction.
 func (r *SLARepository) UpdateMetric(ctx context.Context, tx database.Tx, metric *models.SLAMetric) error {
 	result, err := tx.ExecContext(ctx, `UPDATE sla_metrics
 		SET name = ?, display_format = ?, position = ?, is_active = ?, import_status = ?, source = ?, source_id = ?, source_payload = ?, updated_at = CURRENT_TIMESTAMP
@@ -1025,11 +932,6 @@ func (r *SLARepository) replaceMetricChildren(ctx context.Context, tx database.T
 	return r.syncMetricGoals(ctx, tx, metricID, metric.Goals)
 }
 
-// syncMetricGoals reconciles a metric's goals in place. Existing rows are
-// matched by id, then source id, then position, and updated so cycles that
-// reference them keep their goal link; goals omitted from the new
-// configuration are deleted. Targets have no downstream references, so they
-// are replaced.
 func (r *SLARepository) syncMetricGoals(ctx context.Context, tx database.Tx, metricID int, goals []models.SLAGoal) error {
 	type storedGoal struct {
 		id       int
@@ -1068,8 +970,6 @@ func (r *SLARepository) syncMetricGoals(ctx context.Context, tx database.Tx, met
 		byPosition[goal.position] = i
 	}
 
-	// Park the existing rows on unique negative positions so reordering cannot
-	// trip the (metric_id, position) unique constraint mid-update.
 	for _, goal := range stored {
 		if _, err := tx.ExecContext(ctx, `UPDATE sla_goals SET position = ? WHERE id = ?`, -goal.id, goal.id); err != nil {
 			return fmt.Errorf("park metric goal: %w", err)
@@ -1140,7 +1040,6 @@ func (r *SLARepository) insertGoalTargets(ctx context.Context, tx database.Tx, g
 	return nil
 }
 
-// DeleteMetric removes a metric; cycles and jobs cascade.
 func (r *SLARepository) DeleteMetric(ctx context.Context, tx database.Tx, metricID int) error {
 	result, err := tx.ExecContext(ctx, `DELETE FROM sla_metrics WHERE id = ?`, metricID)
 	if err != nil {
@@ -1149,10 +1048,6 @@ func (r *SLARepository) DeleteMetric(ctx context.Context, tx database.Tx, metric
 	return requireAffected(result)
 }
 
-// DeleteWorkspaceMetricsTx removes every SLA metric in a workspace, cascading
-// goals, targets, cycles, and jobs. Deleting metrics before a workspace
-// removes goal targets before the workspace's calendars cascade, which would
-// otherwise trip the calendar RESTRICT depending on cascade order.
 func (r *SLARepository) DeleteWorkspaceMetricsTx(ctx context.Context, tx database.Tx, workspaceID int) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sla_metrics WHERE workspace_id = ?`, workspaceID); err != nil {
 		return fmt.Errorf("delete workspace SLA metrics: %w", err)
@@ -1160,9 +1055,6 @@ func (r *SLARepository) DeleteWorkspaceMetricsTx(ctx context.Context, tx databas
 	return nil
 }
 
-// TeamReferencedCalendars counts goal targets that reference the team's
-// calendars. A non-zero count means deleting the team would strand an SLA, so
-// the delete must be refused with a domain error rather than a raw FK failure.
 func (r *SLARepository) TeamReferencedCalendars(ctx context.Context, teamID int) (int, error) {
 	var count int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sla_goal_targets t
@@ -1172,10 +1064,6 @@ func (r *SLARepository) TeamReferencedCalendars(ctx context.Context, teamID int)
 	}
 	return count, nil
 }
-
-// ---------------------------------------------------------------------------
-// Cycles
-// ---------------------------------------------------------------------------
 
 const cycleColumns = `id, item_id, metric_id, goal_id, calendar_id, cycle_no, status,
 	started_at, stopped_at, breach_time, goal_duration_ms, elapsed_ms, remaining_ms,
@@ -1240,9 +1128,6 @@ func scanCycle(scanner interface{ Scan(...any) error }) (models.ItemSLACycle, er
 	return cycle, nil
 }
 
-// LockOngoingCycles locks and returns the ongoing cycles for a set of items
-// inside the caller's transaction. SQLite serializes writers so it omits
-// FOR UPDATE; PostgreSQL takes a row lock ordered with the item write.
 func (r *SLARepository) LockOngoingCycles(ctx context.Context, tx database.Tx, itemIDs []int) ([]models.ItemSLACycle, error) {
 	if len(itemIDs) == 0 {
 		return nil, nil
@@ -1272,8 +1157,6 @@ func (r *SLARepository) LockOngoingCycles(ctx context.Context, tx database.Tx, i
 	return cycles, rows.Err()
 }
 
-// StatusCategoryInfo returns status -> category mapping and the set of
-// completed category IDs, used to evaluate status/category SLA conditions.
 func (r *SLARepository) StatusCategoryInfo(ctx context.Context) (categoryByStatus map[int]int, categoryHasCompleted map[int]bool, err error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT s.id, s.category_id, COALESCE(c.is_completed, false)
 		FROM statuses s LEFT JOIN status_categories c ON c.id = s.category_id`)
@@ -1297,8 +1180,6 @@ func (r *SLARepository) StatusCategoryInfo(ctx context.Context) (categoryByStatu
 	return categories, completed, rows.Err()
 }
 
-// WorkspaceKey returns the key for a workspace, used to resolve workspace QL
-// predicates in a compiled goal.
 func (r *SLARepository) WorkspaceKey(ctx context.Context, workspaceID int) (string, error) {
 	var key string
 	err := r.db.QueryRowContext(ctx, `SELECT key FROM workspaces WHERE id = ?`, workspaceID).Scan(&key)
@@ -1311,7 +1192,6 @@ func (r *SLARepository) WorkspaceKey(ctx context.Context, workspaceID int) (stri
 	return key, nil
 }
 
-// ListCyclesForItem returns every cycle for an item, newest cycle first.
 func (r *SLARepository) ListCyclesForItem(ctx context.Context, itemID int) ([]models.ItemSLACycle, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+cycleColumns+` FROM item_sla_cycles WHERE item_id = ? ORDER BY metric_id, cycle_no`, itemID)
 	if err != nil {
@@ -1329,8 +1209,6 @@ func (r *SLARepository) ListCyclesForItem(ctx context.Context, itemID int) ([]mo
 	return cycles, rows.Err()
 }
 
-// ListCyclesForItems loads the cycles of many items in one query, grouped by
-// item id. Items without cycles are absent from the map.
 func (r *SLARepository) ListCyclesForItems(ctx context.Context, itemIDs []int) (map[int][]models.ItemSLACycle, error) {
 	grouped := make(map[int][]models.ItemSLACycle, len(itemIDs))
 	if len(itemIDs) == 0 {
@@ -1356,9 +1234,6 @@ func (r *SLARepository) ListCyclesForItems(ctx context.Context, itemIDs []int) (
 	return grouped, rows.Err()
 }
 
-// ListOngoingCyclesForItems loads only the ongoing cycles of many items in one
-// query, grouped by item id. Badge reads use this so response size tracks the
-// number of active metrics rather than the item's ticket history.
 func (r *SLARepository) ListOngoingCyclesForItems(ctx context.Context, itemIDs []int) (map[int][]models.ItemSLACycle, error) {
 	grouped := make(map[int][]models.ItemSLACycle, len(itemIDs))
 	if len(itemIDs) == 0 {
@@ -1384,7 +1259,6 @@ func (r *SLARepository) ListOngoingCyclesForItems(ctx context.Context, itemIDs [
 	return grouped, rows.Err()
 }
 
-// GetCycle loads one cycle.
 func (r *SLARepository) GetCycle(ctx context.Context, cycleID int64) (*models.ItemSLACycle, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT `+cycleColumns+` FROM item_sla_cycles WHERE id = ?`, cycleID)
 	cycle, err := scanCycle(row)
@@ -1437,8 +1311,6 @@ func (r *SLARepository) LockItemForCycle(ctx context.Context, tx database.Tx, cy
 	return nil
 }
 
-// GetCycleForUpdate loads a cycle under a row lock inside the caller's
-// transaction, ordering job execution with inline evaluation.
 func (r *SLARepository) GetCycleForUpdate(ctx context.Context, tx database.Tx, cycleID int64) (*models.ItemSLACycle, error) {
 	query := `SELECT ` + cycleColumns + ` FROM item_sla_cycles WHERE id = ?`
 	if r.db.GetDriverName() == "postgres" {
@@ -1455,7 +1327,6 @@ func (r *SLARepository) GetCycleForUpdate(ctx context.Context, tx database.Tx, c
 	return &cycle, nil
 }
 
-// NextCycleNo returns the next cycle number for an item and metric.
 func (r *SLARepository) NextCycleNo(ctx context.Context, tx database.Tx, itemID, metricID int) (int, error) {
 	var next int
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(cycle_no), 0) + 1 FROM item_sla_cycles WHERE item_id = ? AND metric_id = ?`, itemID, metricID).Scan(&next)
@@ -1465,7 +1336,6 @@ func (r *SLARepository) NextCycleNo(ctx context.Context, tx database.Tx, itemID,
 	return next, nil
 }
 
-// InsertCycle inserts a cycle in the caller's transaction and returns its ID.
 func (r *SLARepository) InsertCycle(ctx context.Context, tx database.Tx, cycle *models.ItemSLACycle) (int64, error) {
 	holidays := cycle.CalendarSnapshot
 	if len(holidays) == 0 {
@@ -1489,7 +1359,6 @@ func (r *SLARepository) InsertCycle(ctx context.Context, tx database.Tx, cycle *
 	return id, nil
 }
 
-// UpdateCycle persists all mutable cycle fields in the caller's transaction.
 func (r *SLARepository) UpdateCycle(ctx context.Context, tx database.Tx, cycle *models.ItemSLACycle) error {
 	result, err := tx.ExecContext(ctx, `UPDATE item_sla_cycles SET
 		item_id = ?, metric_id = ?, cycle_no = ?, goal_id = ?, calendar_id = ?, status = ?, stopped_at = ?, breach_time = ?, goal_duration_ms = ?,
@@ -1507,16 +1376,9 @@ func (r *SLARepository) UpdateCycle(ctx context.Context, tx database.Tx, cycle *
 	return requireAffected(result)
 }
 
-// ---------------------------------------------------------------------------
-// Jobs
-// ---------------------------------------------------------------------------
-
 const jobColumns = `id, kind, threshold_key, cycle_id, item_id, metric_id, due_at, deadline_at,
 	cursor, attempts, lease_owner, last_error, state, created_at`
 
-// jobColumnsPrefixed qualifies jobColumns for the "sla_jobs j" alias. Declared
-// explicitly (not derived from jobColumns) so joined queries stay in scanJob's
-// column order when the base constant's formatting changes.
 const jobColumnsPrefixed = `j.id, j.kind, j.threshold_key, j.cycle_id, j.item_id, j.metric_id, j.due_at,
 	j.deadline_at, j.cursor, j.attempts, j.lease_owner, j.last_error, j.state, j.created_at`
 
@@ -1557,8 +1419,6 @@ func scanJob(scanner interface{ Scan(...any) error }) (models.SLAJob, error) {
 	return job, nil
 }
 
-// UpsertJob arms a job subject, replacing any pending row for the same
-// subject. It never accumulates duplicate rows.
 func (r *SLARepository) UpsertJob(ctx context.Context, tx database.Tx, job *models.SLAJob) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO sla_jobs
 		(kind, threshold_key, cycle_id, item_id, metric_id, due_at, deadline_at, cursor)
@@ -1573,9 +1433,6 @@ func (r *SLARepository) UpsertJob(ctx context.Context, tx database.Tx, job *mode
 	return nil
 }
 
-// DeleteJob removes a job by identity. Missing rows are not an error. Used
-// by self-re-arming recalculation jobs; claimed deadline jobs must use
-// DeleteClaimedJob so a stale runner cannot retire a replacement.
 func (r *SLARepository) DeleteJob(ctx context.Context, tx database.Tx, kind, thresholdKey string, cycleID *int64, itemID, metricID *int) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM sla_jobs
 		WHERE kind = ? AND threshold_key = ?
@@ -1589,10 +1446,6 @@ func (r *SLARepository) DeleteJob(ctx context.Context, tx database.Tx, kind, thr
 	return nil
 }
 
-// DeleteClaimedJob removes exactly the row this runner claimed: the delete
-// only applies while the runner still owns the lease. An inline re-arm that
-// upserted the subject clears lease_owner, so a stale claimed job whose
-// deadline was replaced can no longer delete the replacement (WI-1575).
 func (r *SLARepository) DeleteClaimedJob(ctx context.Context, tx database.Tx, job models.SLAJob, owner string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM sla_jobs WHERE id = ? AND lease_owner = ?`, job.ID, owner)
 	if err != nil {
@@ -1601,7 +1454,6 @@ func (r *SLARepository) DeleteClaimedJob(ctx context.Context, tx database.Tx, jo
 	return nil
 }
 
-// DeleteJobsForCycle removes every pending job tied to a cycle.
 func (r *SLARepository) DeleteJobsForCycle(ctx context.Context, tx database.Tx, cycleID int64) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM sla_jobs WHERE cycle_id = ?`, cycleID)
 	if err != nil {
@@ -1610,11 +1462,7 @@ func (r *SLARepository) DeleteJobsForCycle(ctx context.Context, tx database.Tx, 
 	return nil
 }
 
-// NextDueAt returns the earliest pending due time, or ok = false when no job
-// is pending.
 func (r *SLARepository) NextDueAt(ctx context.Context) (time.Time, bool, error) {
-	// Read the column directly rather than MIN(due_at): SQLite returns
-	// timestamps as text for expressions but parses direct column scans.
 	var due time.Time
 	err := r.db.QueryRowContext(ctx, `SELECT due_at FROM sla_jobs WHERE state = 'pending' ORDER BY due_at LIMIT 1`).Scan(&due)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1626,10 +1474,6 @@ func (r *SLARepository) NextDueAt(ctx context.Context) (time.Time, bool, error) 
 	return due, true, nil
 }
 
-// ClaimDueJobs leases up to limit pending jobs due at or before now. The
-// outer WHERE rechecks state and due_at, and PostgreSQL locks the candidate
-// rows with SKIP LOCKED, so two replicas running the same claim cannot lease
-// the same job.
 func (r *SLARepository) ClaimDueJobs(ctx context.Context, now time.Time, lease time.Duration, owner string, limit int) ([]models.SLAJob, error) {
 	leaseUntil := now.Add(lease)
 	candidates := `SELECT id FROM sla_jobs WHERE state = 'pending' AND due_at <= ? ORDER BY due_at LIMIT ?`
@@ -1655,7 +1499,6 @@ func (r *SLARepository) ClaimDueJobs(ctx context.Context, now time.Time, lease t
 	return jobs, rows.Err()
 }
 
-// RescheduleJob sets a new due time and records the error.
 func (r *SLARepository) RescheduleJob(ctx context.Context, jobID int64, dueAt time.Time, lastError string) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE sla_jobs SET due_at = ?, lease_owner = NULL, last_error = ? WHERE id = ?`, dueAt, lastError, jobID)
 	if err != nil {
@@ -1664,8 +1507,6 @@ func (r *SLARepository) RescheduleJob(ctx context.Context, jobID int64, dueAt ti
 	return nil
 }
 
-// RescheduleOwnedJob is the lease-fenced error path: an owner whose lease
-// expired and whose job was reclaimed or re-armed cannot reschedule the row.
 func (r *SLARepository) RescheduleOwnedJob(ctx context.Context, jobID int64, owner, lastError string, dueAt time.Time) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE sla_jobs SET due_at = ?, lease_owner = NULL, last_error = ?
 		WHERE id = ? AND lease_owner = ? AND state = 'pending'`, dueAt, lastError, jobID, owner)
@@ -1675,7 +1516,6 @@ func (r *SLARepository) RescheduleOwnedJob(ctx context.Context, jobID int64, own
 	return nil
 }
 
-// FailJob parks a job in the failed state for diagnostics.
 func (r *SLARepository) FailJob(ctx context.Context, jobID int64, lastError string) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE sla_jobs SET state = 'failed', lease_owner = NULL, last_error = ? WHERE id = ?`, lastError, jobID)
 	if err != nil {
@@ -1684,7 +1524,6 @@ func (r *SLARepository) FailJob(ctx context.Context, jobID int64, lastError stri
 	return nil
 }
 
-// FailOwnedJob is the lease-fenced failure path for claimed jobs.
 func (r *SLARepository) FailOwnedJob(ctx context.Context, jobID int64, owner, lastError string) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE sla_jobs SET state = 'failed', lease_owner = NULL, last_error = ?
 		WHERE id = ? AND lease_owner = ? AND state = 'pending'`, lastError, jobID, owner)
@@ -1694,9 +1533,6 @@ func (r *SLARepository) FailOwnedJob(ctx context.Context, jobID int64, owner, la
 	return nil
 }
 
-// RenewJobsLease extends the lease of jobs this owner still holds and returns
-// the ids that were renewed. A job reclaimed by another owner or re-armed by
-// an inline evaluation is not renewed; the caller must drop it unrun.
 func (r *SLARepository) RenewJobsLease(ctx context.Context, jobIDs []int64, owner string, until time.Time) ([]int64, error) {
 	if len(jobIDs) == 0 {
 		return nil, nil
@@ -1724,7 +1560,6 @@ func (r *SLARepository) RenewJobsLease(ctx context.Context, jobIDs []int64, owne
 	return renewed, rows.Err()
 }
 
-// ListFailedJobs returns parked jobs for diagnostics.
 func (r *SLARepository) ListFailedJobs(ctx context.Context, limit int) ([]models.SLAJob, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+jobColumns+` FROM sla_jobs WHERE state = 'failed' ORDER BY due_at LIMIT ?`, limit)
 	if err != nil {
@@ -1742,7 +1577,6 @@ func (r *SLARepository) ListFailedJobs(ctx context.Context, limit int) ([]models
 	return jobs, rows.Err()
 }
 
-// ReplayJob resets a failed job to pending, due now.
 func (r *SLARepository) ReplayJob(ctx context.Context, jobID int64, now time.Time) error {
 	result, err := r.db.ExecContext(ctx, `UPDATE sla_jobs SET state = 'pending', due_at = ?, attempts = 0, lease_owner = NULL, last_error = NULL WHERE id = ? AND state = 'failed'`, now, jobID)
 	if err != nil {
@@ -1751,7 +1585,6 @@ func (r *SLARepository) ReplayJob(ctx context.Context, jobID int64, now time.Tim
 	return requireAffected(result)
 }
 
-// CountPendingJobs returns the number of pending jobs, used by metrics.
 func (r *SLARepository) CountPendingJobs(ctx context.Context) (int, error) {
 	var count int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sla_jobs WHERE state = 'pending'`).Scan(&count); err != nil {
@@ -1760,7 +1593,6 @@ func (r *SLARepository) CountPendingJobs(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// CountFailedJobs returns the number of failed jobs, used by metrics.
 func (r *SLARepository) CountFailedJobs(ctx context.Context) (int, error) {
 	var count int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sla_jobs WHERE state = 'failed'`).Scan(&count); err != nil {
@@ -1769,9 +1601,6 @@ func (r *SLARepository) CountFailedJobs(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// HasConfiguration reports whether any workspace has active SLA configuration.
-// The due-work loop uses it to decide between blocking on a nudge (zero
-// queries) and the periodic safety re-read.
 func (r *SLARepository) HasConfiguration(ctx context.Context) (bool, error) {
 	var exists bool
 	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sla_workspace_state)`).Scan(&exists); err != nil {
@@ -1780,9 +1609,6 @@ func (r *SLARepository) HasConfiguration(ctx context.Context) (bool, error) {
 	return exists, nil
 }
 
-// SLAReport aggregates completed cycles for a workspace. from/to are optional
-// half-open bounds on the cycle stop time. Current-state segmentation is
-// intentionally over stored columns only.
 func (r *SLARepository) SLAReport(ctx context.Context, workspaceID int, from, to *time.Time) (*models.SLAReport, error) {
 	report := &models.SLAReport{From: from, To: to}
 
@@ -1795,8 +1621,6 @@ func (r *SLARepository) SLAReport(ctx context.Context, workspaceID int, from, to
 		AVG(c.elapsed_ms), AVG(c.goal_duration_ms), MAX(c.elapsed_ms)
 	FROM sla_metrics m
 	LEFT JOIN item_sla_cycles c ON c.metric_id = m.id AND c.status = 'completed' AND c.goal_duration_ms > 0`
-	// Argument order follows the SQL text: evaluation time, date bounds, then
-	// the workspace predicate.
 	summaryArgs := []any{time.Now().UTC()}
 	if from != nil {
 		summaryQuery += ` AND c.stopped_at >= ?`
@@ -1886,7 +1710,6 @@ func floatToMs(value sql.NullFloat64) *int64 {
 	return &result
 }
 
-// ListRecalculationJobs returns pending recalculation work for a workspace.
 func (r *SLARepository) ListRecalculationJobs(ctx context.Context, workspaceID int) ([]models.SLAJob, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT `+jobColumnsPrefixed+` FROM sla_jobs j
 		LEFT JOIN sla_metrics m ON m.id = j.metric_id
@@ -1909,8 +1732,6 @@ func (r *SLARepository) ListRecalculationJobs(ctx context.Context, workspaceID i
 	return jobs, rows.Err()
 }
 
-// ListWarningThresholds returns a workspace's active and inactive warning
-// thresholds, scoped to the whole workspace or a single metric.
 func (r *SLARepository) ListWarningThresholds(ctx context.Context, workspaceID int) ([]models.SLAWarningThreshold, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT t.id, t.workspace_id, t.metric_id, t.label, t.percent, t.is_active,
 		t.created_at, t.updated_at, COALESCE(m.name, '')
@@ -1933,7 +1754,6 @@ func (r *SLARepository) ListWarningThresholds(ctx context.Context, workspaceID i
 	return thresholds, rows.Err()
 }
 
-// GetWarningThreshold loads one warning threshold.
 func (r *SLARepository) GetWarningThreshold(ctx context.Context, id int) (*models.SLAWarningThreshold, error) {
 	row := r.db.QueryRowContext(ctx, `SELECT t.id, t.workspace_id, t.metric_id, t.label, t.percent, t.is_active,
 		t.created_at, t.updated_at, COALESCE(m.name, '')
@@ -1950,7 +1770,6 @@ func (r *SLARepository) GetWarningThreshold(ctx context.Context, id int) (*model
 	return &threshold, nil
 }
 
-// CreateWarningThreshold inserts a threshold in the caller's transaction.
 func (r *SLARepository) CreateWarningThreshold(ctx context.Context, tx database.Tx, threshold *models.SLAWarningThreshold) (int, error) {
 	var id int
 	err := tx.QueryRowContext(ctx, `INSERT INTO sla_warning_thresholds (workspace_id, metric_id, label, percent, is_active)
@@ -1962,7 +1781,6 @@ func (r *SLARepository) CreateWarningThreshold(ctx context.Context, tx database.
 	return id, nil
 }
 
-// UpdateWarningThreshold rewrites a threshold in the caller's transaction.
 func (r *SLARepository) UpdateWarningThreshold(ctx context.Context, tx database.Tx, threshold *models.SLAWarningThreshold) error {
 	result, err := tx.ExecContext(ctx, `UPDATE sla_warning_thresholds
 		SET metric_id = ?, label = ?, percent = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
@@ -1974,7 +1792,6 @@ func (r *SLARepository) UpdateWarningThreshold(ctx context.Context, tx database.
 	return requireAffected(result)
 }
 
-// DeleteWarningThreshold removes a threshold in the caller's transaction.
 func (r *SLARepository) DeleteWarningThreshold(ctx context.Context, tx database.Tx, id int) error {
 	result, err := tx.ExecContext(ctx, `DELETE FROM sla_warning_thresholds WHERE id = ?`, id)
 	if err != nil {
@@ -1983,7 +1800,6 @@ func (r *SLARepository) DeleteWarningThreshold(ctx context.Context, tx database.
 	return requireAffected(result)
 }
 
-// DeleteJobsForCycleKind removes the pending jobs of one kind for a cycle.
 func (r *SLARepository) DeleteJobsForCycleKind(ctx context.Context, tx database.Tx, cycleID int64, kind string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM sla_jobs WHERE cycle_id = ? AND kind = ?`, cycleID, kind)
 	if err != nil {
@@ -2006,7 +1822,6 @@ func scanWarningThreshold(row rowScanner) (models.SLAWarningThreshold, error) {
 	return threshold, nil
 }
 
-// ThresholdFired reports whether a warning threshold already fired for a cycle.
 func (r *SLARepository) ThresholdFired(ctx context.Context, tx database.Tx, cycleID int64, thresholdKey string) (bool, error) {
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM item_sla_cycle_thresholds WHERE cycle_id = ? AND threshold_key = ?`, cycleID, thresholdKey).Scan(&count); err != nil {
@@ -2015,8 +1830,6 @@ func (r *SLARepository) ThresholdFired(ctx context.Context, tx database.Tx, cycl
 	return count > 0, nil
 }
 
-// MarkThresholdFired records a warning threshold as fired. A duplicate is a
-// no-op, which makes emission exactly-once per cycle and threshold.
 func (r *SLARepository) MarkThresholdFired(ctx context.Context, tx database.Tx, cycleID int64, thresholdKey string, firedAt time.Time) (bool, error) {
 	result, err := tx.ExecContext(ctx, `INSERT INTO item_sla_cycle_thresholds (cycle_id, threshold_key, fired_at)
 		VALUES (?, ?, ?) ON CONFLICT (cycle_id, threshold_key) DO NOTHING`, cycleID, thresholdKey, firedAt)
@@ -2030,14 +1843,6 @@ func (r *SLARepository) MarkThresholdFired(ctx context.Context, tx database.Tx, 
 	return affected == 1, nil
 }
 
-// ---------------------------------------------------------------------------
-// Calendar impact preview
-// ---------------------------------------------------------------------------
-
-// CalendarImpact returns, for every workspace that can use the calendar, the
-// goal targets referencing it and the count of ongoing cycles scheduled
-// against it. Workspaces owned by a team calendar's bound teams are included
-// even when they currently have no references.
 func (r *SLARepository) CalendarImpact(ctx context.Context, calendarID int) ([]models.SLACalendarImpactWorkspace, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT w.id, w.name
@@ -2125,9 +1930,6 @@ func (r *SLARepository) CalendarImpact(ctx context.Context, calendarID int) ([]m
 	}
 	return workspaces, nil
 }
-
-// Helpers
-// ---------------------------------------------------------------------------
 
 func nullableInt64(value *int64) any {
 	if value == nil {

@@ -1,5 +1,3 @@
-// Package operatorcontrols enforces deployment-owned restrictions independently
-// of organization settings and user permissions.
 package operatorcontrols
 
 import (
@@ -32,8 +30,6 @@ const (
 
 var capabilities = []Capability{Lifecycle, Maintenance, RuntimeDiagnostics, PluginExec, LDAP, Scripts, Imports, MailTransport, GenericMail, AI, AIConnections, MailSend}
 
-// Policy is operator input, not an application preference. Zero values preserve
-// unrestricted self-managed behavior. Limits of zero mean no additional ceiling.
 type Policy struct {
 	Deny    []Capability  `json:"deny,omitempty"`
 	Limits  Limits        `json:"limits,omitempty"`
@@ -49,16 +45,12 @@ type ImportPolicy struct {
 }
 
 type AIPolicy struct {
-	AllowedModels   []string `json:"allowed_models,omitempty"`
-	DeniedFeatures  []string `json:"denied_features,omitempty"`
-	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
-	// CallTokenReservation must cover the qualified model's complete input and
-	// output envelope. Unknown usage retains this full amount.
-	CallTokenReservation int64 `json:"call_token_reservation,omitempty"`
+	AllowedModels        []string `json:"allowed_models,omitempty"`
+	DeniedFeatures       []string `json:"denied_features,omitempty"`
+	MaxOutputTokens      int      `json:"max_output_tokens,omitempty"`
+	CallTokenReservation int64    `json:"call_token_reservation,omitempty"`
 }
 
-// MailPolicy selects an operator relay responsible for suppression, bounce
-// and complaint handling. Credentials never enter tenant persistence/discovery.
 type MailPolicy struct {
 	Mode               string `json:"mode"`
 	Suspended          bool   `json:"suspended,omitempty"`
@@ -143,7 +135,6 @@ func (p Policy) Validate() error {
 	return nil
 }
 
-// Load rejects unknown fields and trailing data so configuration typos fail closed.
 func Load(path string) (Policy, error) {
 	if path == "" {
 		return Policy{}, nil
@@ -177,7 +168,6 @@ func (e *DeniedError) Error() string {
 	return fmt.Sprintf("%s is disabled by operator policy", e.Capability)
 }
 
-// From follows the instance's injected carrier rather than global process state.
 func From(source any) *Controls {
 	if carrier, ok := source.(interface{ OperatorControls() *Controls }); ok {
 		return carrier.OperatorControls()

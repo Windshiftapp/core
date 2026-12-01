@@ -10,8 +10,6 @@ export default defineConfig({
   base: './',
   plugins: [svelte(), tailwindcss()],
   server: {
-    // Workspace edits can bypass native filesystem events. Polling keeps the
-    // standalone viewer's module graph in sync with the files on disk.
     watch: {
       usePolling: true,
       interval: 100,

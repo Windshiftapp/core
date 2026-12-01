@@ -10,7 +10,6 @@ export const currentRoute = writable(
   })
 );
 
-// Available routes
 const routes = {
   '/': 'homepage',
   '/homepage': 'homepage',
@@ -41,11 +40,9 @@ const routes = {
   '/workspaces/:id/actions/:actionId': 'workspace-actions',
   '/workspaces/:id/items/:itemId': 'item-detail',
   '/workspaces/:id/collections/:collectionId/items/:itemId': 'item-detail',
-  // Stable key routes used by CLI/browser deep links.
   '/workspace/:workspaceKey/item/:itemNumber': 'item-detail',
   '/item/:itemKey': 'item-detail',
   '/zammad/:correlationKey': 'zammad-resolve',
-  // Routes without collection (show all workspace items)
   '/workspaces/:id/queue': 'workspace-queue',
   '/workspaces/:id/nav-config': 'workspace-nav-config',
   '/workspaces/:id/board': 'workspace-board',
@@ -61,15 +58,10 @@ const routes = {
   '/workspaces/:id/agents': 'workspace-agents',
   '/workspaces/:id/agents/new': 'workspace-agent-create',
   '/workspaces/:id/agents/:agentId': 'workspace-agent-profile',
-  // Knowledge pages (workspace wiki)
-  // archived must precede :pageId so the literal segment wins the
-  // sequential-iteration match in updateRoute().
   '/workspaces/:id/pages': 'workspace-pages',
   '/workspaces/:id/pages/archived': 'workspace-pages-archived',
   '/workspaces/:id/pages/:pageId': 'workspace-pages',
-  // Chrome-free print/PDF view for a single page (opened in a new tab).
   '/workspaces/:id/pages/:pageId/print': 'page-print',
-  // Routes with collection ID filtering
   '/workspaces/:id/collections/:collectionId/queue': 'workspace-queue',
   '/workspaces/:id/collections/:collectionId/board': 'workspace-board',
   '/workspaces/:id/collections/:collectionId/board/configure': 'workspace-board-config',
@@ -84,7 +76,6 @@ const routes = {
   '/collections': 'collections-list',
   '/collections/category/:categoryId': 'collections-list',
   '/collections/workspace': 'collections-list',
-  // Global collection views (no workspace)
   '/collections/:id/board': 'collection-board',
   '/collections/:id/board/configure': 'collection-board-config',
   '/collections/:id/nav-config': 'collection-nav-config',
@@ -114,7 +105,6 @@ const routes = {
   '/time/timesheet': 'time',
   '/time/worklogs': 'time',
   '/time/worklogs/print': 'time-report-print',
-  // Workspace-scoped test management routes
   '/workspaces/:id/tests': 'test-cases',
   '/workspaces/:id/tests/cases': 'test-cases',
   '/workspaces/:id/tests/cases/:testId': 'test-case-detail',
@@ -168,9 +158,6 @@ const routes = {
   '/set-password/:token': 'set-password',
   '/about': 'about',
   '/licenses': 'licenses',
-  // Mobile PWA surface (phone-focused shell, see lib/mobile/). The literal
-  // '/m/personal' etc. must precede '/m/items/:id' so they win the
-  // sequential-iteration match in updateRoute().
   '/m': 'mobile-my-work',
   '/m/personal': 'mobile-personal',
   '/m/pages': 'mobile-pages',
@@ -189,7 +176,6 @@ const routes = {
   '/404': '404',
 };
 
-// Parse URL parameters
 function parseParams(path, route) {
   const params = {};
   const pathParts = path.split('/').filter(Boolean);
@@ -205,7 +191,6 @@ function parseParams(path, route) {
   return params;
 }
 
-// Parse query string
 function parseQuery(search) {
   const query = {};
   if (search) {
@@ -217,15 +202,11 @@ function parseQuery(search) {
   return query;
 }
 
-// Navigate to a route
 export function navigate(path, { replace = false } = {}) {
   const logicalPath = toLogical(path);
   const externalPath = toExternal(logicalPath);
   const currentURL = window.location.pathname + window.location.search;
   if (externalPath === currentURL) {
-    // The URL already matches, but the route store can drift (for example after
-    // a direct history write). Republish so the view catches up, without
-    // adding a duplicate history entry.
     if (currentLocationKey !== currentURL) updateRoute();
     return;
   }
@@ -239,11 +220,6 @@ export function navigate(path, { replace = false } = {}) {
   });
 }
 
-// View-transition wrapper for the phone surface: animates push/pop between /m
-// routes when the browser supports the View Transitions API (Chrome 111+,
-// Safari 18+). Progressive enhancement everywhere else — the update just runs
-// directly, exactly as before. Direction is recorded on <html data-nav> so the
-// CSS can slide the old view out and the new one in from the correct side.
 function withMobileViewTransition(direction, update) {
   const root = document.documentElement;
   const canAnimate =
@@ -257,15 +233,10 @@ function withMobileViewTransition(direction, update) {
   root.dataset.nav = direction;
   const before = window.location.pathname + window.location.search + window.location.hash;
   const transition = document.startViewTransition(() => update());
-  // Sheet dismissals pop a sentinel entry without changing the route — nothing
-  // visually changed, so skip the crossfade to keep the sheet's own exit snappy.
   const after = window.location.pathname + window.location.search + window.location.hash;
   if (before === after) transition.skipTransition();
 }
 
-// Update query params without full navigation. Uses replaceState by default.
-// Pass { push: true } to add a history entry (e.g. pagination).
-// Values of null/undefined delete the param.
 export function updateQueryParams(updates, { push = false } = {}) {
   const params = new URLSearchParams(window.location.search);
   for (const [key, value] of Object.entries(updates)) {
@@ -285,9 +256,6 @@ export function updateQueryParams(updates, { push = false } = {}) {
   updateRoute();
 }
 
-// Update current route from URL
-/** Resolves a logical path against the route table. Returns null when no
- * route matches (callers decide on their own 404 fallback). */
 export function matchRoute(path) {
   const exact = routes[path];
   if (exact) return { view: exact, params: {} };
@@ -306,20 +274,16 @@ function updateRoute() {
   let path = toLogical(window.location.pathname);
   const search = window.location.search;
 
-  // Agent Studio permanently owns the former Coding Agents destination.
-  // Preserve old bookmarks while keeping the legacy editor unreachable.
   const legacyAgentSettings = path.match(/^\/workspaces\/([^/]+)\/settings\/coding-agents$/);
   if (legacyAgentSettings) {
     path = `/workspaces/${legacyAgentSettings[1]}/agents`;
     window.history.replaceState({}, '', toExternal(path + search));
   }
 
-  // Find matching route
   const match = matchRoute(path);
   let matchedRoute = match?.view ?? null;
   let params = match?.params ?? {};
 
-  // If no route matches, show 404
   if (!matchedRoute) {
     matchedRoute = '404';
   }
@@ -336,72 +300,46 @@ function updateRoute() {
   currentHistoryState = window.history.state;
 }
 
-// Guards against double-binding of the global popstate and click listeners
-// when initRouter is called more than once (HMR reloads, test re-inits).
-// Without this, every re-init stacked another listener that would never be
-// removed and would re-trigger updateRoute / navigate for every event.
 let routerInitialized = false;
 
-// Track the current history entry (URL key + state) so a popstate handler can
-// tell same-document pops (sheet sentinels, hash changes) from real route
-// changes, and can veto one. Updated at the end of every updateRoute().
 let currentLocationKey = '';
 let currentHistoryState = null;
 
-// Navigation interceptor for editor pages: when set, a popstate that would
-// change the route consults it first. Returning true vetoes the pop — the
-// router restores the current entry (e.g. to show an unsaved-changes confirm
-// on the Android back gesture); returning false lets the navigation proceed.
 let navigationInterceptor = null;
 
-/**
- * Register/unregister the popstate veto callback. Pass null to clear.
- * @param {(() => boolean) | null} fn
- */
+/** @param {(() => boolean) | null} fn */
 export function setNavigationInterceptor(fn) {
   navigationInterceptor = fn;
 }
 
-// Initialize router
 export function initRouter() {
-  // Update route on page load
   updateRoute();
 
   if (routerInitialized) return;
   routerInitialized = true;
 
-  // Handle browser back/forward buttons
   window.addEventListener('popstate', (_e) => {
     const beforeUrl = currentLocationKey;
     const beforeState = currentHistoryState;
     const afterUrl = window.location.pathname + window.location.search;
     if (beforeUrl !== afterUrl && navigationInterceptor?.()) {
-      // Vetoed: push the entry we just left back on top so the URL and stack
-      // match the vetoed navigation (the page shows its confirm instead).
       window.history.pushState(beforeState ?? {}, '', beforeUrl);
       return;
     }
     withMobileViewTransition('pop', updateRoute);
   });
 
-  // Handle link clicks
   document.addEventListener('click', (e) => {
-    // Let the browser handle any modified click natively (cmd/ctrl = new tab,
-    // shift = new window, alt = download, middle/right button = menu/new tab).
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     if (e.button !== undefined && e.button !== 0) return;
     if (e.defaultPrevented) return;
-    // Use closest() to find the anchor tag even when clicking nested elements
     const anchor = /** @type {HTMLElement} */ (e.target).closest('a');
     if (!anchor?.href) return;
-    // Respect explicit opt-outs: new-tab targets, downloads, non-http protocols.
     const target = anchor.getAttribute('target');
     if (target && target !== '_self') return;
     if (anchor.hasAttribute('download')) return;
     const url = new URL(anchor.href);
     if (url.origin !== window.location.origin) return;
-    // Native fragment navigation updates the hash and scrolls to the target.
-    // pushState cannot reproduce that scroll behavior for same-document links.
     if (
       url.hash &&
       url.pathname === window.location.pathname &&
@@ -414,7 +352,6 @@ export function initRouter() {
   });
 }
 
-// Global collection view names (no workspace context)
 export const GLOBAL_COLLECTION_VIEWS = new Set([
   'collection-board',
   'collection-board-config',
@@ -426,13 +363,10 @@ export const GLOBAL_COLLECTION_VIEWS = new Set([
   'collection-roadmap',
 ]);
 
-// Check if a view belongs to the mobile PWA surface. App.svelte uses this to
-// render MobileShell instead of the desktop MainApp chrome.
 export function isMobileRoute(view) {
   return view?.startsWith('mobile-');
 }
 
-// Check if a view is a workspace-related route
 export function isWorkspaceRoute(view) {
   return (
     view === 'workspaces' ||

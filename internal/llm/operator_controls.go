@@ -17,8 +17,6 @@ type controlledClient struct {
 	model    string
 }
 
-// WithOperatorControls protects every call in a tool loop, not just its first
-// HTTP request. The fallback client and runner broker use this same boundary.
 func WithOperatorControls(client Client, controls *operatorcontrols.Controls, model string) Client {
 	if controls == nil || client == nil {
 		return client
@@ -85,8 +83,6 @@ func (c *controlledClient) Complete(ctx context.Context, request CompletionReque
 		if err != nil {
 			return nil, err
 		}
-		// Leave explicit framing headroom and reject oversized requests before
-		// contacting a paid provider. The operator qualifies the total envelope.
 		if len(request.Messages) > 100 || int64(len(encoded)) > reservation-int64(request.MaxTokens)-8192 {
 			return nil, &operatorcontrols.LimitError{Resource: "ai_request_tokens"}
 		}
@@ -107,8 +103,6 @@ func (c *controlledClient) Complete(ctx context.Context, request CompletionReque
 		if usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0 || usage.TotalTokens < 0 {
 			return nil, errors.New("AI provider returned invalid usage")
 		}
-		// Cache categories may overlap provider prompt totals. Over-counting is
-		// preferable to granting free credit when their reporting is ambiguous.
 		var actual int64
 		for _, tokens := range []int{usage.PromptTokens, usage.CompletionTokens, usage.CacheReadTokens, usage.CacheWriteTokens} {
 			if int64(tokens) > reservation-actual {

@@ -97,7 +97,6 @@ func NewPortalSessionManagerWithTrustPolicy(db database.Database, useSecureCooki
 // CreatePortalSession creates a new session for a portal customer bound to a
 // specific portal channel. channelID is required so the session can be
 // rejected if presented on a different portal slug.
-// last review: ser, 210426, TODO: Remove inline sql
 func (sm *PortalSessionManager) CreatePortalSession(portalCustomerID, channelID int, ipAddress, userAgent string) (*PortalSession, error) {
 	// Normalise to host-only so validation can compare consistently even if a
 	// caller accidentally passes host:port.
@@ -131,7 +130,6 @@ func (sm *PortalSessionManager) CreatePortalSession(portalCustomerID, channelID 
 
 	expiresAt := time.Now().Add(PortalSessionDuration)
 
-	// Insert session into database using RETURNING clause
 	query := `
 		INSERT INTO portal_customer_sessions (portal_customer_id, session_token, channel_id, expires_at, ip_address, user_agent, is_active, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, true, ?)
@@ -160,7 +158,6 @@ func (sm *PortalSessionManager) CreatePortalSession(portalCustomerID, channelID 
 }
 
 // ValidatePortalSession validates a session token and returns the session with customer info
-// last review: ser, 210426, TODO: Remove inline sql
 func (sm *PortalSessionManager) ValidatePortalSession(token, ipAddress string) (*PortalSession, error) {
 	if token == "" {
 		return nil, ErrPortalSessionInvalid
@@ -201,9 +198,7 @@ func (sm *PortalSessionManager) ValidatePortalSession(token, ipAddress string) (
 		return nil, fmt.Errorf("failed to validate portal session: %w", err)
 	}
 
-	// Check if session is expired
 	if time.Now().After(session.ExpiresAt) {
-		// Clean up expired session
 		_ = sm.DeletePortalSession(token)
 		return nil, ErrPortalSessionExpired
 	}
@@ -260,7 +255,6 @@ func (sm *PortalSessionManager) ValidatePortalSession(token, ipAddress string) (
 		session.ChannelID = &id
 	}
 
-	// Set customer fields
 	session.Customer.ID = session.PortalCustomerID
 	if phone.Valid {
 		session.Customer.Phone = phone.String
@@ -295,7 +289,6 @@ func (sm *PortalSessionManager) rebindPortalSessionIP(token string, session *Por
 }
 
 // DeletePortalSession invalidates a session
-// last review: ser, 210426, TODO: Remove inline sql
 func (sm *PortalSessionManager) DeletePortalSession(token string) error {
 	query := `UPDATE portal_customer_sessions SET is_active = false WHERE session_token IN (?, ?)`
 	_, err := sm.db.ExecWrite(query, hashSessionToken(token), token)
