@@ -11,6 +11,7 @@
   import Toggle from '../components/Toggle.svelte';
   import { t } from '../stores/i18n.svelte.js';
   import { objectDisplayName } from '../utils/systemLabels.js';
+  import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
   import LocalizedObjectFields from './LocalizedObjectFields.svelte';
   import EntityManagerPage from './EntityManagerPage.svelte';
 
@@ -27,7 +28,7 @@
   let translationEditor = $state(null);
 
   function getPriorityDisplayName(priority) {
-    return objectDisplayName(priority);
+    return objectDisplayName(priority, 'priority');
   }
 
   function getConfigurationSetDisplayName(name, builtinKey = '') {
@@ -69,14 +70,22 @@
     if (editingId) {
       translationEditor?.validate();
       await prioritiesApi.update(editingId, formData);
-      await translationEditor?.save();
+      try {
+        await translationEditor?.save();
+      } finally {
+        // Priority labels elsewhere resolve from the cached catalog; refresh it
+        // even if saving the display-name overrides failed.
+        referenceDisplayCache.invalidateCatalog('priorities');
+      }
     } else {
       await prioritiesApi.create(formData);
+      referenceDisplayCache.invalidateCatalog('priorities');
     }
   }
 
   async function deletePriority(priority) {
     await prioritiesApi.delete(priority.id);
+    referenceDisplayCache.invalidateCatalog('priorities');
   }
 
   const priorityColumns = [

@@ -175,7 +175,7 @@
             {itemType}
             icon={item.item_type_icon}
             color={item.item_type_color}
-            title={objectDisplayName(itemType, 'item_type') || item.item_type_name || undefined}
+            title={objectDisplayName(itemType ?? { id: item.item_type_id, name: item.item_type_name }, 'item_type') || undefined}
             testId={`list-cell-type-icon-${item.id}`}
           />
         {/if}

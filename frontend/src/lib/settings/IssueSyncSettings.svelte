@@ -275,7 +275,7 @@
   );
 
   const priorityOptions = $derived(
-    priorities.map(p => ({ value: String(p.id), label: p.name }))
+    priorities.map(p => ({ value: String(p.id), label: objectDisplayName(p, 'priority') }))
   );
 
 </script>

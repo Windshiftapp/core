@@ -8,6 +8,7 @@
   import Link from '../components/Link.svelte';
   import { itemModalStore } from '../stores/itemModalStore.svelte.js';
   import { t } from '../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
 
   let { workspaceId = null, collectionFilter = null, maxItems = 8 } = $props();
 
@@ -117,7 +118,7 @@
               <ItemKey item={task} clickable={false} />
               {#if task.status_name}
                 <span aria-hidden="true">•</span>
-                <span>{task.status_name}</span>
+                <span>{objectDisplayName({ id: task.status_id, name: task.status_name, builtin_key: task.status_builtin_key }, 'status')}</span>
               {/if}
             </p>
           </div>
@@ -125,7 +126,7 @@
             <DueMark dueDate={task.dueDate} />
             {#if task.priority_name}
               <span class="uppercase tracking-wide text-[0.65rem]" style="color: var(--ds-text-subtle);">
-                {task.priority_name}
+                {objectDisplayName({ id: task.priority_id, name: task.priority_name, builtin_key: task.priority_builtin_key }, 'priority')}
               </span>
             {/if}
           </div>

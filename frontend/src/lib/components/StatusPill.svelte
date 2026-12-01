@@ -1,19 +1,27 @@
 <script>
+  import { objectDisplayName } from '../utils/systemLabels.js';
+
   /**
    * Compact work-item status pill. Encapsulates the `${color}1f` (12% alpha)
    * tinted-background convention so the magic alpha + neutral fallback live in
    * one place instead of being hand-rolled per row.
-   * @type {{ name?: string | null, color?: string | null }}
+   * @type {{ name?: string | null, statusId?: number | null, color?: string | null }}
    */
-  let { name = null, color = null } = $props();
+  let { name = null, statusId = null, color = null } = $props();
+
+  // Resolve an admin rename through the shared catalog; when the catalog is
+  // unavailable (portal/public board), this falls back to the stored name.
+  const localizedName = $derived(
+    name ? objectDisplayName({ id: statusId, name }, 'status') : null
+  );
 </script>
 
-{#if name}
+{#if localizedName}
   <span
     class="status-pill"
     style={color ? `background-color: ${color}1f; color: ${color};` : ''}
     data-testid="status-pill"
-  >{name}</span>
+  >{localizedName}</span>
 {/if}
 
 <style>

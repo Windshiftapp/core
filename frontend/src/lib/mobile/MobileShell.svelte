@@ -10,6 +10,7 @@
   import { workspacePermissions } from '../stores/workspacePermissions.svelte.js';
   import { startNotificationPoller, stopNotificationPoller } from '../stores/notifications.js';
   import { resetAuthenticatedShellState } from '../services/authenticatedShellBootstrap.js';
+  import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
   import { registerMobileServiceWorker } from './pushClient.js';
   import MobileNav from './MobileNav.svelte';
   import GlobalConfirmDialog from '../dialogs/GlobalConfirmDialog.svelte';
@@ -59,6 +60,7 @@
     // and notification inbox stay live on the phone surface too.
     timerStore.initialize();
     resetAuthenticatedShellState();
+    referenceDisplayCache.enableCatalogs();
     startNotificationPoller();
     registerMobileServiceWorker();
     // MainApp normally loads these; the mobile shell bypasses MainApp, so load

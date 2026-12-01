@@ -21,6 +21,7 @@
   import Lozenge from '../components/Lozenge.svelte';
   import SectionHeader from '../layout/SectionHeader.svelte';
   import { t } from '../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import { successToast, errorToast, warningToast } from '../stores/toasts.svelte.js';
   import { confirm } from '../composables/useConfirm.js';
 
@@ -493,7 +494,7 @@
     <FormField label={t('zammad.completionStatus')}>
       <NativeSelect bind:value={form.completion_status_id} options={[
         { value: '', label: t('zammad.noAutomaticCompletion') },
-        ...statuses.map((status) => ({ value: status.id, label: status.name })),
+        ...statuses.map((status) => ({ value: status.id, label: objectDisplayName(status, 'status') })),
       ]} size="small" />
     </FormField>
 

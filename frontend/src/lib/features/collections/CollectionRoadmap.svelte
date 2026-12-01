@@ -53,6 +53,7 @@
   import { collectionItemRowKey } from './collectionVirtualRows';
   import { errorToast } from '../../stores/toasts.svelte.js';
   import { useEventListener, useResizeObserver } from 'runed';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   // Props
   let { workspaceId, collectionId = null } = $props();
@@ -505,7 +506,11 @@
       return {
         iconName,
         color: item.item_type_color || itemType?.color || '#6b7280',
-        label: item.item_type_name || itemType?.name || 'Unknown'
+        label:
+          objectDisplayName(
+            itemType ?? { id: item.item_type_id, name: item.item_type_name },
+            'item_type'
+          ) || 'Unknown'
       };
     }
     const fallback = [

@@ -30,6 +30,7 @@
 
   const hasPriority = $derived(!!(priorityName && priorityColor));
   const hasStatus = $derived(!!statusName);
+  const localizedItemTypeName = $derived(objectDisplayName({ name: itemTypeName }, 'item_type'));
   const localizedPriorityName = $derived(objectDisplayName({ name: priorityName, builtin_key: priorityBuiltinKey }, 'priority'));
   const localizedStatusName = $derived(objectDisplayName({ id: statusId, name: statusName, builtin_key: statusBuiltinKey }, 'status'));
   const rowPadding = $derived(density === 'compact' ? 'p-1.5' : 'p-2');
@@ -73,7 +74,7 @@
           <ItemTypeIcon
             icon={itemTypeIcon}
             color={itemTypeColor}
-            title={itemTypeName || undefined}
+            title={localizedItemTypeName || undefined}
             testId="dashboard-item-type-icon"
           />
         {/if}

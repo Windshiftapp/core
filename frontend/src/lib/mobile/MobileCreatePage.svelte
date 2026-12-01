@@ -36,6 +36,7 @@
     isCreateRenderableCustomFieldType,
   } from '../utils/customFieldTypes.js';
   import { t, translateError } from '../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
 
   /**
    * Full-page create flow for the phone surface (replaces the old modal
@@ -378,7 +379,8 @@
     }
   }
 
-  const priorityName = $derived(priorities.find((p) => p.id === priorityId)?.name ?? null);
+  const selectedPriority = $derived(priorities.find((p) => p.id === priorityId) ?? null);
+  const priorityName = $derived(selectedPriority ? objectDisplayName(selectedPriority, 'priority') : null);
   const assigneeName = $derived(userLabel(assigneeOptions?.find((u) => u.id === assigneeId)) || null);
   const milestoneNames = $derived(
     milestones.filter((m) => milestoneIds.includes(m.id)).map((m) => m.name)
@@ -886,7 +888,7 @@
               disabled={typesLoading || itemTypes.length === 0}
               dataTestid="create-type"
               ariaLabel={t('common.type')}
-              options={itemTypes.map((itemType) => ({ value: itemType.id, label: itemType.name }))}
+              options={itemTypes.map((itemType) => ({ value: itemType.id, label: objectDisplayName(itemType, 'item_type') }))}
             />
           </div>
           {#each configuredSystemFields as field (field.field_identifier)}
@@ -921,7 +923,7 @@
     title={t('common.priority')}
     options={priorities}
     getValue={(p) => p.id}
-    getLabel={(p) => p.name}
+    getLabel={(p) => objectDisplayName(p, 'priority')}
     selectedValue={priorityId}
     allowClear={true}
     clearLabel={t('pickers.noPriority')}
@@ -933,7 +935,7 @@
     {#snippet row(p)}
       <span class="opt">
         <span class="opt-dot" style={p.color ? `background-color: ${p.color};` : ''}></span>
-        {p.name}
+        {objectDisplayName(p, 'priority')}
       </span>
     {/snippet}
   </MobileOptionSheet>

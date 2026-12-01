@@ -8,6 +8,7 @@
   import { actions } from '../../api/actions.js';
   import { t } from '../../stores/i18n.svelte.js';
   import Play from '@lucide/svelte/icons/play';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
 
   let { action, workspaceId, onclose, onsuccess } = $props();
 
@@ -59,7 +60,7 @@
 
   const itemConfig = {
     primary: { text: (item) => item.title || `#${item.id}` },
-    secondary: { text: (item) => item.status_name || '' },
+    secondary: { text: (item) => objectDisplayName({ id: item.status_id, name: item.status_name }, 'status') || '' },
     searchFields: ['title', 'id'],
     getValue: (item) => item.id,
     getLabel: (item) => item.title || `#${item.id}`

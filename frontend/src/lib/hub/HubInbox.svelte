@@ -11,6 +11,7 @@
   import PageHeader from '../layout/PageHeader.svelte';
   import Select from '../components/Select.svelte';
   import DataTable from '../components/DataTable.svelte';
+  import { objectDisplayName } from '../utils/systemLabels.js';
 
   function formatDate(dateStr) {
     return formatDateShort(dateStr);
@@ -53,7 +54,7 @@
             placeholder={t('hub.allStatuses', 'All Statuses')}
             options={[
               { value: '', label: t('hub.allStatuses', 'All Statuses') },
-              ...hubStore.inboxStatusFacets.map(f => ({ value: f.name, label: f.name })),
+              ...hubStore.inboxStatusFacets.map(f => ({ value: f.name, label: objectDisplayName(f, 'status') })),
             ]}
           />
         {/if}
@@ -122,7 +123,7 @@
           class="inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium"
           style="background-color: {item.status_color}20; color: {item.status_color};"
         >
-          {item.status_name}
+          {objectDisplayName({ id: item.status_id, name: item.status_name }, 'status')}
         </span>
       {/snippet}
 

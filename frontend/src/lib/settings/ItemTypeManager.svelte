@@ -20,6 +20,7 @@
     sortItemTypesByHierarchy,
   } from '../utils/hierarchy.js';
   import { objectDisplayName } from '../utils/systemLabels.js';
+  import { referenceDisplayCache } from '../stores/referenceDisplayCache.svelte.js';
   import EntityManagerPage from './EntityManagerPage.svelte';
 
   let itemTypes = $state([]);
@@ -40,7 +41,7 @@
   });
 
   function getItemTypeDisplayName(itemType) {
-    return objectDisplayName(itemType);
+    return objectDisplayName(itemType, 'item_type');
   }
 
   function getHierarchyLevelDisplayName(hierarchyLevel) {
@@ -112,9 +113,16 @@
     if (editingId) {
       translationEditor?.validate();
       await itemTypesApi.update(editingId, formData);
-      await translationEditor?.save();
+      try {
+        await translationEditor?.save();
+      } finally {
+        // Item-type labels elsewhere resolve from the cached catalog; refresh it
+        // even if saving the display-name overrides failed.
+        referenceDisplayCache.invalidateCatalog('item_types');
+      }
     } else {
       await itemTypesApi.create(formData);
+      referenceDisplayCache.invalidateCatalog('item_types');
     }
   }
 
@@ -130,6 +138,7 @@
 
   async function deleteItemType(itemType) {
     await itemTypesApi.delete(itemType.id);
+    referenceDisplayCache.invalidateCatalog('item_types');
   }
 
   function onHierarchyLevelChange() {

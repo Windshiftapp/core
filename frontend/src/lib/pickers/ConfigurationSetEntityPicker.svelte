@@ -8,6 +8,7 @@
   import { t } from '../stores/i18n.svelte.js';
   import { confirm } from '../composables/useConfirm.js';
   import { isGenericSubtaskType } from '../utils/hierarchy.js';
+  import { objectDisplayName } from '../utils/systemLabels.js';
   import Input from '../components/Input.svelte';
 
   // Entity type determines rendering behavior
@@ -22,9 +23,15 @@
 
   let searchQuery = $state('');
 
+  function entityDisplayName(entity) {
+    if (entityType === 'item-types') return objectDisplayName(entity, 'item_type');
+    if (entityType === 'priorities') return objectDisplayName(entity, 'priority');
+    return entity?.name || '';
+  }
+
   // Filter entities by search query
   const filteredEntities = $derived(allEntities.filter(entity => {
-    const name = entity.name || '';
+    const name = entityDisplayName(entity);
     const key = entity.key || '';
     const description = entity.description || '';
     const query = searchQuery.toLowerCase();
@@ -120,7 +127,7 @@
                       <EntityIcon class="w-4 h-4" style="color: {entity.color || '#3b82f6'};" />
                     {:else}
                       <span style="color: {entity.color || '#3b82f6'}; font-size: 12px;" class="font-medium">
-                        {entity.name?.charAt(0) || '?'}
+                        {entityDisplayName(entity).charAt(0) || '?'}
                       </span>
                     {/if}
                   </div>
@@ -128,7 +135,7 @@
               {/if}
               <div class="min-w-0">
                 <div class="font-medium text-sm truncate" style="color: var(--ds-text);">
-                  {entity.name}
+                  {entityDisplayName(entity)}
                 </div>
                 {#if entityType === 'workspaces' && entity.key}
                   <div class="text-xs truncate" style="color: var(--ds-text-subtle);">
@@ -195,7 +202,7 @@
                       <EntityIcon class="w-4 h-4" style="color: {entity.color || '#3b82f6'};" />
                     {:else}
                       <span style="color: {entity.color || '#3b82f6'}; font-size: 12px;" class="font-medium">
-                        {entity.name?.charAt(0) || '?'}
+                        {entityDisplayName(entity).charAt(0) || '?'}
                       </span>
                     {/if}
                   </div>
@@ -203,7 +210,7 @@
               {/if}
               <div class="min-w-0 flex-1">
                 <div class="font-medium text-sm truncate" style="color: var(--ds-text);">
-                  {entity.name}
+                  {entityDisplayName(entity)}
                 </div>
                 {#if entityType === 'workspaces' && entity.key}
                   <div class="text-xs truncate" style="color: var(--ds-text-subtle);">

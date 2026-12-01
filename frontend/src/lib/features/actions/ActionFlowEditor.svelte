@@ -29,6 +29,7 @@
   import HttpHeadersEditor from './shared/HttpHeadersEditor.svelte';
   import { getFieldSelectorValue, backendFieldName, standardFieldTypes, collectOutputFields, isValidOutputFieldName, conditionFieldScope, stripConditionScope, scopeConditionFieldName } from './shared/fieldNameMapping.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import Checkbox from '../../components/Checkbox.svelte';
   import Input from '../../components/Input.svelte';
   import Select from '../../components/Select.svelte';
@@ -619,7 +620,7 @@
         <label for="config-from-status" class="block text-xs font-medium mb-1">{t('actions.config.fromStatus')}</label>
         <Select
           id="config-from-status"
-          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: s.name }))]}
+          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
           value={selectedNode.data?.config?.from_status_id || ''}
           onchange={(v) => store.updateNodeConfig(selectedNode.id, { from_status_id: v ? parseInt(v) : null })}
           size="small"
@@ -629,7 +630,7 @@
         <label for="config-to-status" class="block text-xs font-medium mb-1">{t('actions.config.toStatus')}</label>
         <Select
           id="config-to-status"
-          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: s.name }))]}
+          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
           value={selectedNode.data?.config?.to_status_id || ''}
           disabled={selectedNode.data?.config?.to_status_category_completed === true}
           onchange={(v) => store.updateNodeConfig(selectedNode.id, { to_status_id: v ? parseInt(v) : null })}
@@ -655,7 +656,7 @@
         <label for="config-loop-status" class="block text-xs font-medium mb-1">{t('actions.config.loopStatus')}</label>
         <Select
           id="config-loop-status"
-          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: s.name }))]}
+          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
           value={selectedNode.data?.config?.to_status_id || ''}
           onchange={(v) => store.updateNodeConfig(selectedNode.id, { to_status_id: v ? parseInt(v) : null })}
           size="small"
@@ -665,7 +666,7 @@
         <label for="config-loop-item-type" class="block text-xs font-medium mb-1">Item type</label>
         <Select
           id="config-loop-item-type"
-          options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: it.name }))]}
+          options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: objectDisplayName(it, 'item_type') }))]}
           value={selectedNode.data?.config?.item_type_id || ''}
           onchange={(v) => store.updateNodeConfig(selectedNode.id, { item_type_id: v ? parseInt(v) : null })}
           size="small"
@@ -691,7 +692,7 @@
         <label for="config-item-type" class="block text-xs font-medium mb-1">Item type</label>
         <Select
           id="config-item-type"
-          options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: it.name }))]}
+          options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: objectDisplayName(it, 'item_type') }))]}
           value={selectedNode.data?.config?.item_type_id || ''}
           onchange={(v) => store.updateNodeConfig(selectedNode.id, { item_type_id: v ? parseInt(v) : null })}
           size="small"
@@ -765,7 +766,7 @@
         <label for="config-target-status" class="block text-xs font-medium mb-1">{t('actions.config.targetStatus')}</label>
         <Select
           id="config-target-status"
-          options={[{ value: '', label: t('actions.config.selectStatus') }, ...statuses.map(s => ({ value: s.id, label: s.name }))]}
+          options={[{ value: '', label: t('actions.config.selectStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
           value={selectedNode.data?.config?.status_id || ''}
           onchange={(v) => store.updateNodeConfig(selectedNode.id, { status_id: parseInt(v) })}
           size="small"
@@ -1163,7 +1164,7 @@
           <label for="config-transition-status" class="block text-xs font-medium mb-1">{t('actions.config.targetStatus')}</label>
           <Select
             id="config-transition-status"
-            options={[{ value: '', label: t('actions.config.selectStatus') }, ...statuses.map(s => ({ value: s.id, label: s.name }))]}
+            options={[{ value: '', label: t('actions.config.selectStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
             value={target.status_id || ''}
             onchange={(v) => store.updateNodeConfig(selectedNode.id, { target: { ...target, status_id: v ? parseInt(v) : 0 } })}
             size="small"

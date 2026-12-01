@@ -8,6 +8,7 @@
   import { errorToast } from '../stores/toasts.svelte.js';
   import Input from '../components/Input.svelte';
   import ItemTypeIcon from '../components/ItemTypeIcon.svelte';
+  import { objectDisplayName } from '../utils/systemLabels.js';
 
   let {
     fieldId,
@@ -146,7 +147,7 @@
         type: link.source_type,
         typeIcon: link.source_item_type_icon,
         typeColor: link.source_item_type_color,
-        typeName: link.source_item_type_name,
+        typeName: objectDisplayName({ id: link.source_item_type_id, name: link.source_item_type_name }, 'item_type'),
         workspaceId: link.source_workspace_id
       };
     }
@@ -156,7 +157,7 @@
       type: link.target_type,
       typeIcon: link.target_item_type_icon,
       typeColor: link.target_item_type_color,
-      typeName: link.target_item_type_name,
+      typeName: objectDisplayName({ id: link.target_item_type_id, name: link.target_item_type_name }, 'item_type'),
       workspaceId: link.target_workspace_id
     };
   }

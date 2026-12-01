@@ -39,6 +39,7 @@
   import { notificationActions } from '../../stores/notifications.js';
   import { agentRuns } from '../../stores/agentRuns.svelte.js';
   import { onWorkItemRefresh } from '../../stores/workItemRefresh.js';
+  import { objectDisplayName } from '../../utils/systemLabels.js';
   import {
     registerContextCommands,
     unregisterContextCommands,
@@ -434,7 +435,11 @@ import NativeSelect from '../../components/NativeSelect.svelte';
     // A move whose transition carries a screen opens the modal first; the
     // modal's confirm submits the collected fields with the transition.
     if (field === 'status_id' && screen) {
-      transitionScreen = { statusId: value, screen, statusName };
+      transitionScreen = {
+        statusId: value,
+        screen,
+        statusName: objectDisplayName({ id: value, name: statusName }, 'status'),
+      };
       showTransitionScreen = true;
       return;
     }
@@ -1619,7 +1624,7 @@ import NativeSelect from '../../components/NativeSelect.svelte';
       <div>
         <h2 class="text-lg font-semibold">Map status for item type change</h2>
         <p class="text-sm mt-1" style="color: var(--ds-text-subtle);">
-          Changing from {typeChangeAnalysis.current_item_type_name || 'current type'} to {typeChangeAnalysis.target_item_type_name} requires choosing a status in the target workflow.
+          Changing from {objectDisplayName({ id: typeChangeAnalysis.current_item_type_id, name: typeChangeAnalysis.current_item_type_name }, 'item_type') || 'current type'} to {objectDisplayName({ id: typeChangeAnalysis.target_item_type_id, name: typeChangeAnalysis.target_item_type_name }, 'item_type')} requires choosing a status in the target workflow.
         </p>
       </div>
 
@@ -1631,13 +1636,13 @@ import NativeSelect from '../../components/NativeSelect.svelte';
 
       <div class="rounded p-3" style="background-color: var(--ds-surface-raised);">
         <div class="text-sm mb-2" style="color: var(--ds-text-subtle);">
-          Current status: <span class="font-medium" style="color: var(--ds-text);">{typeChangeAnalysis.current_status_name || 'None'}</span>
+          Current status: <span class="font-medium" style="color: var(--ds-text);">{objectDisplayName({ id: typeChangeAnalysis.current_status_id, name: typeChangeAnalysis.current_status_name }, 'status') || 'None'}</span>
         </div>
         <label class="block text-sm font-medium mb-1" for="type-change-status">Target status</label>
         <NativeSelect
           id="type-change-status"
           bind:value={selectedTypeChangeStatusId}
-          options={(typeChangeAnalysis.available_statuses || []).map((status) => ({ value: status.id, label: status.name }))}
+          options={(typeChangeAnalysis.available_statuses || []).map((status) => ({ value: status.id, label: objectDisplayName(status, 'status') }))}
           placeholder="Select target status…"
           size="small"
         />
