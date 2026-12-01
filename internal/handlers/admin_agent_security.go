@@ -10,11 +10,7 @@ import (
 	"windshift/internal/services"
 )
 
-// AgentSecurityHandler hosts the global-admin Security Settings surface
-// for the coding-agent harness's acting-identity gate (WI-87 / WI-83 §7).
-// All write paths emit audit-log entries via logger.LogAudit; the
-// repository is the single source of truth for both the master flag and
-// the per-user-and-workspace allowlist.
+// AgentSecurityHandler serves the system-admin acting-identity settings.
 type AgentSecurityHandler struct {
 	repo              *repository.AgentSecurityRepository
 	userSvc           *services.UserReadService
@@ -22,11 +18,6 @@ type AgentSecurityHandler struct {
 	auditor           *logger.Auditor
 }
 
-// NewAgentSecurityHandler wires the handler to its repo + user-classification
-// service + auth + audit dependencies. permissionService.IsSystemAdmin gates
-// every endpoint; the auditor records both flag flips and allowlist mutations
-// with the actor and a required reason; userSvc.IsCentralizedServiceUser
-// keeps non-service users off the allowlist at the boundary.
 func NewAgentSecurityHandler(
 	repo *repository.AgentSecurityRepository,
 	userSvc *services.UserReadService,
@@ -41,9 +32,6 @@ func NewAgentSecurityHandler(
 	}
 }
 
-// flagResponse is what GET /admin/agent-security/settings returns and what
-// PUT echoes back. Kept as its own type so the JSON shape stays stable
-// independent of repository internals.
 type agentSecurityFlagResponse struct {
 	AllowCentralizedServiceUsers bool `json:"allow_centralized_service_users"`
 }
@@ -53,7 +41,6 @@ type agentSecurityFlagUpdate struct {
 	Reason                       string `json:"reason"`
 }
 
-// GetSettings returns the current state of the master flag.
 func (h *AgentSecurityHandler) GetSettings(w http.ResponseWriter, r *http.Request) {
 	user, ok := RequireAuth(w, r)
 	if !ok {
@@ -70,9 +57,7 @@ func (h *AgentSecurityHandler) GetSettings(w http.ResponseWriter, r *http.Reques
 	respondJSON(w, http.StatusOK, agentSecurityFlagResponse{AllowCentralizedServiceUsers: enabled})
 }
 
-// UpdateSettings writes the master flag. A non-empty reason is required so
-// the audit trail always carries operator justification — "for testing" is
-// fine, "<empty>" is not.
+// UpdateSettings requires an operator reason for the audit trail.
 func (h *AgentSecurityHandler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	user, ok := RequireAuth(w, r)
 	if !ok {
@@ -110,17 +95,12 @@ type allowlistEntryResponse struct {
 	CreatedAt       string `json:"created_at"`
 }
 
-// allowlistCreateRequest is the payload for POST
-// /admin/agent-security/allowlist. workspace_ids is the canonical shape:
-// an empty/missing array means a single "any workspace" grant, a
-// non-empty array creates one grant per id atomically.
 type allowlistCreateRequest struct {
 	UserID       int    `json:"user_id"`
 	WorkspaceIDs []int  `json:"workspace_ids,omitempty"`
 	Reason       string `json:"reason"`
 }
 
-// ListAllowlist returns every (user, workspace?) grant.
 func (h *AgentSecurityHandler) ListAllowlist(w http.ResponseWriter, r *http.Request) {
 	user, ok := RequireAuth(w, r)
 	if !ok {
@@ -147,8 +127,7 @@ func (h *AgentSecurityHandler) ListAllowlist(w http.ResponseWriter, r *http.Requ
 	respondJSON(w, http.StatusOK, out)
 }
 
-// AddAllowlist inserts a new grant. user_id is required; workspace_id is
-// optional (omit / null = any workspace). A non-empty reason is required.
+// AddAllowlist creates a batch of grants. Empty workspace_ids grants all workspaces.
 func (h *AgentSecurityHandler) AddAllowlist(w http.ResponseWriter, r *http.Request) {
 	user, ok := RequireAuth(w, r)
 	if !ok {
@@ -171,11 +150,6 @@ func (h *AgentSecurityHandler) AddAllowlist(w http.ResponseWriter, r *http.Reque
 		respondBadRequest(w, r, "reason is required")
 		return
 	}
-	// Only centralized service users (is_agent=true, no owner) belong on
-	// the allowlist. Owned agents reach bindings through the WI-87
-	// chokepoint without needing a grant, and regular humans must never
-	// be impersonated by the harness. Classification lives in the user
-	// service so the same rules apply wherever it's checked.
 	isService, err := h.userSvc.IsCentralizedServiceUser(r.Context(), body.UserID)
 	if err != nil {
 		respondInternalError(w, r, err)
@@ -194,9 +168,6 @@ func (h *AgentSecurityHandler) AddAllowlist(w http.ResponseWriter, r *http.Reque
 		"reason":        body.Reason,
 	})
 
-	// Echo the created grants back. An empty WorkspaceIDs slice yields
-	// a single any-workspace response row (matching the persisted
-	// shape).
 	out := make([]allowlistEntryResponse, 0, max(1, len(body.WorkspaceIDs)))
 	if len(body.WorkspaceIDs) == 0 {
 		out = append(out, allowlistEntryResponse{
@@ -216,9 +187,7 @@ func (h *AgentSecurityHandler) AddAllowlist(w http.ResponseWriter, r *http.Reque
 	respondJSON(w, http.StatusCreated, out)
 }
 
-// RemoveAllowlist deletes a grant. user_id comes from the path; workspace_id
-// is an optional query param (omit for the any-workspace grant). A reason
-// query param is required so the audit trail captures intent.
+// RemoveAllowlist deletes exactly one scope; omission selects the global grant.
 func (h *AgentSecurityHandler) RemoveAllowlist(w http.ResponseWriter, r *http.Request) {
 	user, ok := RequireAuth(w, r)
 	if !ok {

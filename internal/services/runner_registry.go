@@ -16,30 +16,15 @@ import (
 	"windshift/internal/repository"
 )
 
-// RunnerRegistryService owns the remote-runner control-plane credential
-// lifecycle (Initiative WI-141): minting pool registration tokens, exchanging
-// them for per-instance runner credentials, authenticating runner calls, and
-// revocation.
-//
-// Hashing note: registration tokens and runner credentials are high-entropy
-// (256-bit) machine secrets, not user passwords, so they are stored as a
-// plain SHA-256 hash and looked up deterministically by that hash. bcrypt
-// (used elsewhere for low-entropy user tokens) would add cost without
-// security here and would force a prefix-then-verify scan; SHA-256 matches
-// the UNIQUE hash columns the schema declares. Plaintext is returned to its
-// holder exactly once at creation.
+// RunnerRegistryService manages remote runner credentials and pool assignment.
 type RunnerRegistryService struct {
 	repo *repository.RunnerRepository
 	now  func() time.Time
 
-	// nextRunner cursor: pool → offset into the live-runner list. Guards the
-	// round-robin assignment (WI-514) so every live runner gets a turn before
-	// any is offered work twice. Read/modified under nextRunnerMu.
 	nextRunnerMu sync.Mutex
 	nextRunner   map[int]int
 }
 
-// NewRunnerRegistryService constructs the service.
 func NewRunnerRegistryService(repo *repository.RunnerRepository, now func() time.Time) *RunnerRegistryService {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -48,9 +33,9 @@ func NewRunnerRegistryService(repo *repository.RunnerRepository, now func() time
 }
 
 const (
-	runnerRegistrationTokenPrefix = "wsrt_" // windshift runner registration token
-	runnerCredentialPrefix        = "wsrc_" // windshift runner credential
-	runnerTokenBodyBytes          = 32      // 256 bits of entropy
+	runnerRegistrationTokenPrefix = "wsrt_"
+	runnerCredentialPrefix        = "wsrc_"
+	runnerTokenBodyBytes          = 32
 )
 
 // ErrInvalidRegistrationToken is returned when a presented registration token
@@ -65,11 +50,8 @@ var ErrRunnerPoolUnavailable = errors.New("runner registry: runner pool is unava
 // does not match an active runner instance.
 var ErrRunnerUnauthenticated = errors.New("runner registry: unauthenticated runner")
 
-// MintRegistrationToken creates a single-use, pool-scoped registration token
-// (consumed on the first successful registration; see Register). The plaintext
-// is returned exactly once; only its hash is persisted. ttl<=0 mints a
-// non-expiring token, but the handler applies a default TTL so tokens expire by
-// default (WI-238 security Phase 6).
+// MintRegistrationToken returns a single-use pool token whose plaintext is not
+// stored. A nonpositive TTL means the token does not expire.
 func (s *RunnerRegistryService) MintRegistrationToken(ctx context.Context, poolID int, createdBy *int, description string, ttl time.Duration) (string, *models.RunnerRegistrationToken, error) {
 	enabled, err := s.repo.IsEnabledRunnerPool(ctx, poolID)
 	if err != nil {
@@ -103,17 +85,7 @@ func (s *RunnerRegistryService) MintRegistrationToken(ctx context.Context, poolI
 	}, nil
 }
 
-// Register exchanges a valid registration token for a fresh per-instance
-// runner credential bound to the token's pool. The plaintext credential is
-// returned exactly once. Returns ErrInvalidRegistrationToken if the token is
-// not currently valid.
-//
-// Registration tokens are single-use (WI-238 security Phase 6): the token is
-// consumed (revoked) atomically as part of registering, so a leaked or shared
-// token cannot be replayed to register additional instances. A runner reuses
-// its per-instance credential across restarts, so it never needs the token
-// again; scaling a fleet means one token per runner, or injecting credentials
-// directly.
+// Register exchanges a single-use pool token for an instance credential.
 func (s *RunnerRegistryService) Register(ctx context.Context, registrationToken, name string) (string, *models.RunnerInstance, error) {
 	if !strings.HasPrefix(registrationToken, runnerRegistrationTokenPrefix) {
 		return "", nil, ErrInvalidRegistrationToken
@@ -133,9 +105,6 @@ func (s *RunnerRegistryService) Register(ctx context.Context, registrationToken,
 		return "", nil, ErrRunnerPoolUnavailable
 	}
 
-	// Claim the token single-use before minting anything. If we didn't win the
-	// claim (already used / concurrent registration), reject — the token is
-	// spent.
 	consumed, err := s.repo.ConsumeRegistrationToken(ctx, tok.ID, s.now())
 	if err != nil {
 		return "", nil, fmt.Errorf("register runner: consume token: %w", err)
@@ -162,9 +131,7 @@ func (s *RunnerRegistryService) Register(ctx context.Context, registrationToken,
 	}, nil
 }
 
-// Authenticate resolves a presented runner credential to its active instance,
-// or returns ErrRunnerUnauthenticated. Callers use the returned instance's
-// PoolCapabilityID to scope claims and the ID to stamp runs / heartbeats.
+// Authenticate resolves a credential to its active runner instance.
 func (s *RunnerRegistryService) Authenticate(ctx context.Context, credential string) (*models.RunnerInstance, error) {
 	if !strings.HasPrefix(credential, runnerCredentialPrefix) {
 		return nil, ErrRunnerUnauthenticated
@@ -179,7 +146,6 @@ func (s *RunnerRegistryService) Authenticate(ctx context.Context, credential str
 	return inst, nil
 }
 
-// Heartbeat records liveness for a runner instance.
 func (s *RunnerRegistryService) Heartbeat(ctx context.Context, instanceID int) error {
 	return s.repo.TouchHeartbeat(ctx, instanceID, s.now())
 }
@@ -202,14 +168,10 @@ func (s *RunnerRegistryService) RevokeRegistrationToken(ctx context.Context, id 
 	return s.repo.RevokeRegistrationToken(ctx, id, s.now())
 }
 
-// RevokeInstance evicts a single runner.
 func (s *RunnerRegistryService) RevokeInstance(ctx context.Context, id int) error {
 	return s.repo.RevokeInstance(ctx, id, s.now())
 }
 
-// generateRunnerToken mints a prefixed, high-entropy token and returns the
-// full plaintext, its SHA-256 hash (for storage/lookup), and a short display
-// prefix (for admin identification only).
 func generateRunnerToken(prefix string) (full, hash, displayPrefix string, err error) {
 	b := make([]byte, runnerTokenBodyBytes)
 	if _, err = rand.Read(b); err != nil {
@@ -221,19 +183,12 @@ func generateRunnerToken(prefix string) (full, hash, displayPrefix string, err e
 	return full, hash, displayPrefix, nil
 }
 
-// hashRunnerToken returns the hex SHA-256 of a runner token/credential.
 func hashRunnerToken(full string) string {
 	sum := sha256.Sum256([]byte(full))
 	return hex.EncodeToString(sum[:])
 }
 
-// NextRunner picks the live runner in poolID whose turn it is under round-robin
-// (WI-514) and rotates the cursor so the next call yields a different one.
-// Candidates are the pool's live runners (fresh heartbeat); offset indexes
-// into them oldest-registered-first (ListLiveInstancesForPool), so the turn
-// order is stable across calls: A, B, A, B, …. Returns ErrNoLiveRunner when no
-// live runner is registered for the pool. The lock scope is deliberately
-// tiny (query + cursor advance): it serializes cursor rotation, not the claim.
+// NextRunner rotates through the pool's currently live runners.
 func (s *RunnerRegistryService) NextRunner(ctx context.Context, poolID int) (*models.RunnerInstance, error) {
 	freshSince := s.now().Add(-models.RunnerLivenessWindow)
 	live, err := s.repo.ListLiveInstancesForPool(ctx, poolID, freshSince)

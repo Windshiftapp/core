@@ -35,10 +35,6 @@ func main() {
 		die("convert to OpenAPI 3.0: %v", err)
 	}
 
-	// openapi2conv only emits a `servers` entry when the source spec set
-	// `host`. swag doesn't emit one, so the converted doc has no servers
-	// and routers like kin-openapi/legacy refuse to match anything. Inject
-	// a relative-URL server using the basePath so request matching works.
 	if len(v3.Servers) == 0 && v2.BasePath != "" {
 		v3.AddServer(&openapi3.Server{URL: v2.BasePath})
 	}

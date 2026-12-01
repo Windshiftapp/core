@@ -11,19 +11,7 @@ import (
 	"windshift/internal/repository"
 )
 
-// RunnerLeaseReaper is the liveness backstop for remote agent runs
-// (Initiative WI-141). A remote runner heartbeats on an interval; if it dies
-// mid-run its heartbeat goes stale and its in-flight runs would otherwise
-// hang in 'running' forever. On each tick this sweeper fails those runs.
-//
-// Stale runner instances are intentionally NOT auto-revoked (WI-545): an idle
-// runner host may be stopped for longer than the liveness window, then restart
-// with its persisted per-instance credential. Auto-revoking would force a new
-// one-time registration token and make otherwise healthy pools stall after
-// inactivity. Manual admin revocation remains the eviction path.
-//
-// It mirrors the other in-process schedulers' lifecycle: Start/Stop are wired
-// into server.go alongside cfvCleanupScheduler et al.
+// RunnerLeaseReaper fails stuck runs without revoking runner credentials.
 type RunnerLeaseReaper struct {
 	runs    *repository.AgentRunRepository
 	runners *repository.RunnerRepository
@@ -34,9 +22,9 @@ type RunnerLeaseReaper struct {
 	running  bool
 
 	interval         time.Duration
-	staleAfter       time.Duration // a runner with no heartbeat for this long is dead
-	queuedStallAfter time.Duration // a remote run queued unclaimed for this long is flagged
-	maxRunDuration   time.Duration // a run 'running' for this long is failed regardless of heartbeat
+	staleAfter       time.Duration
+	queuedStallAfter time.Duration
+	maxRunDuration   time.Duration
 	now              func() time.Time
 }
 
@@ -44,16 +32,11 @@ const (
 	defaultReaperInterval   = 60 * time.Second
 	defaultReaperStaleAfter = models.RunnerLivenessWindow
 
-	// Remote claims normally arrive in seconds; longer queues indicate no runner,
-	// exhausted capacity, or a dead pool.
 	defaultQueuedStallAfter = 3 * time.Minute
 
-	// Fail long-running phantom runs even with heartbeats, freeing capacity and
-	// per-item dedup when terminal reports are lost.
 	defaultMaxRunDuration = 8 * time.Hour
 )
 
-// NewRunnerLeaseReaper builds a reaper for server lifecycle wiring.
 func NewRunnerLeaseReaper(runs *repository.AgentRunRepository, runners *repository.RunnerRepository) *RunnerLeaseReaper {
 	return &RunnerLeaseReaper{
 		runs:             runs,
@@ -120,10 +103,7 @@ func (s *RunnerLeaseReaper) tick() {
 	}
 }
 
-// Sweep runs one reap pass: fail runs of stale runners, fail runs that have
-// exceeded the max-run-duration backstop, then flag remote runs that have sat
-// queued past the stall threshold. Exported for testing. The revokedInstances
-// return is kept for API/log compatibility and is always 0.
+// Sweep fails stale or overdue runs and checks for stalled remote claims.
 func (s *RunnerLeaseReaper) Sweep(ctx context.Context) (reapedRuns, revokedInstances int, err error) {
 	now := s.now()
 	staleBefore := now.Add(-s.staleAfter)
@@ -131,9 +111,6 @@ func (s *RunnerLeaseReaper) Sweep(ctx context.Context) (reapedRuns, revokedInsta
 	if err != nil {
 		return reapedRuns, 0, err
 	}
-	// Duration backstop (WI-331): a healthy runner whose terminal report was
-	// lost keeps the run 'running' indefinitely — heartbeat staleness never
-	// triggers, so an absolute bound on time-in-running is the only way out.
 	overdue, err := s.runs.ReapOverdueRuns(ctx, now.Add(-s.maxRunDuration), now)
 	if err != nil {
 		return reapedRuns, 0, err
@@ -143,20 +120,11 @@ func (s *RunnerLeaseReaper) Sweep(ctx context.Context) (reapedRuns, revokedInsta
 			"count", overdue, "max_run_duration", s.maxRunDuration)
 	}
 	reapedRuns += overdue
-	// Do not revoke stale runner instances automatically (WI-545). ReapStaleRuns
-	// above is enough to free pool capacity for any in-flight work owned by a
-	// dead runner, while preserving the runner's persisted credential so an idle
-	// host can come back without minting a fresh registration token.
 	revokedInstances = 0
 	s.flagStalledQueuedRuns(ctx, now, staleBefore)
 	return reapedRuns, revokedInstances, nil
 }
 
-// flagStalledQueuedRuns surfaces remote-pool runs nobody has claimed: a
-// recurring WARN per sweep keeps the signal alive in the server log while
-// the stall persists, and a one-time "warning" event lands in the run's own
-// event stream so the stall is visible in the UI next to the queued event.
-// Best-effort: diagnostics must never fail the sweep.
 func (s *RunnerLeaseReaper) flagStalledQueuedRuns(ctx context.Context, now, staleBefore time.Time) {
 	stalled, err := s.runs.ListStaleQueuedPoolRuns(ctx, now.Add(-s.queuedStallAfter))
 	if err != nil {

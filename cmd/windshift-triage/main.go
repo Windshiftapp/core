@@ -1,6 +1,4 @@
 // Command windshift-triage prepares and pushes runner checkouts.
-// It emits JSON for both subcommands and is the only process that accesses the
-// clone cache or SCM credentials; agent containers never execute it.
 package main
 
 import (
@@ -78,7 +76,6 @@ func runPrepare(args []string) error {
 	if err := chownCheckoutForAgent(pr.Path); err != nil {
 		return fmt.Errorf("chown checkout for agent uid: %w", err)
 	}
-	// Multi-repo runs also need their workspace parent owned by the agent.
 	if *destDir != "" {
 		if err := chownDirForAgent(filepath.Dir(*destDir)); err != nil {
 			return fmt.Errorf("chown workspace parent for agent uid: %w", err)
@@ -91,8 +88,6 @@ func runPrepare(args []string) error {
 	})
 }
 
-// chownDirForAgent makes a workspace directory traversable by the agent user.
-// Local non-root runners keep ownership because their agent uses the same UID.
 func chownDirForAgent(dir string) error {
 	const agentUID, agentGID = 1000, 1000
 	if err := os.Lchown(dir, agentUID, agentGID); err != nil {
@@ -130,12 +125,6 @@ func chownCheckoutForAgent(checkout string) error {
 	})
 }
 
-// verifyCheckoutReadable guards the not-root chown skip: skipping is only
-// safe when the agent uid can still traverse the checkout (same-uid local
-// dev, or world-readable modes from a normal umask). A non-root runner with
-// a restrictive umask would otherwise hand the agent a tree it cannot even
-// read, and the run burns its budget flailing on in-container EACCES
-// instead of failing here with one clear line.
 func verifyCheckoutReadable(checkout string, uid, gid int) error {
 	info, err := os.Stat(checkout)
 	if err != nil {
@@ -143,7 +132,7 @@ func verifyCheckoutReadable(checkout string, uid, gid int) error {
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return nil // non-unix stat: nothing to verify
+		return nil
 	}
 	mode := info.Mode().Perm()
 	switch {
@@ -177,9 +166,6 @@ func runPush(args []string) error {
 		return err
 	}
 
-	// PushBranch never trusts origin from the agent-mutated checkout; every
-	// transport must provide a trusted target URL. Proxy transport uses the
-	// git-proxy, which enforces the single granted ref server-side.
 	remoteOverride := *remoteURL
 	if *transport == "proxy" {
 		if *proxyURL == "" {
@@ -200,9 +186,6 @@ func runPush(args []string) error {
 		SkipIfHeadEquals: *skipIfHead,
 	})
 	if errors.Is(err, repoprep.ErrNoNewCommits) {
-		// A commit-less run is a success with nothing to deliver — report
-		// the skip instead of failing, so the runner can finish the run
-		// without a branch (and without a PR).
 		return emit(map[string]any{"head_sha": "", "skipped": true})
 	}
 	if err != nil {
@@ -218,14 +201,10 @@ func requireTransport(t string) error {
 	return nil
 }
 
-// readToken reads and trims the token file. An empty path yields no token
-// (ambient/none) — never an error, so callers can omit it.
 func readToken(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	// The token-file path is supplied by the orchestrator/runner, not by any
-	// user-controlled input, and is read once into memory.
 	b, err := os.ReadFile(path) //nolint:gosec // G304: operator/orchestrator-supplied path
 	if err != nil {
 		return "", fmt.Errorf("read token file: %w", err)

@@ -14,25 +14,12 @@ import (
 	"windshift/internal/models"
 )
 
-// TriageRunner is the remote runner's repo-prep wrapper (WI-215). It owns git
-// on the runner host so the untrusted agent container never does: for a run
-// carrying a JobRepo it execs the windshift-triage binary to prepare a per-run
-// checkout, runs the inner Runner against it, then pushes the run branch back
-// through the git-proxy — all without the agent ever holding an SCM credential.
-//
-// Reads (clone/fetch) and the final push both go through the git-proxy at
-// {APIBase}/git-proxy/{ws}/{owner}/{repo}, authenticated by the per-run token
-// (WS_TOKEN). The proxy injects the real SCM credential server-side and gates
-// the push to the single granted ref (WI-168).
-//
-// For a run WITHOUT a JobRepo (local runs, where the orchestrator already
-// prepared WorkspacePath, and non-repo container jobs) TriageRunner is a pass-
-// through to the inner Runner.
+// TriageRunner wraps remote execution with checkout preparation and delivery.
 type TriageRunner struct {
-	Inner     Runner // the real execution (DockerAgentRunner)
-	TriageBin string // path to the windshift-triage binary
-	CacheRoot string // --root for the bare-clone cache
-	APIBase   string // orchestrator base incl. API prefix (for the git-proxy URL)
+	Inner     Runner
+	TriageBin string
+	CacheRoot string
+	APIBase   string // Orchestrator URL including the API prefix.
 	Logger    *log.Logger
 }
 
@@ -44,13 +31,9 @@ type triagePrepareOut struct {
 
 // Run implements Runner.
 func (t *TriageRunner) Run(ctx context.Context, input RunInput, emit EventSink) RunnerResult {
-	// Multi-repo run (WI-449): each bound repo is prepared as a sibling dir
-	// under a shared workspace root and pushed independently. Handled in a
-	// dedicated path so the single-repo flow below stays byte-identical.
 	if len(input.Repos) > 1 {
 		return t.runMulti(ctx, input, emit)
 	}
-	// Normalize a one-element Repos to the single Repo field the path below uses.
 	if input.Repo == nil && len(input.Repos) == 1 {
 		input.Repo = &input.Repos[0]
 	}
@@ -66,10 +49,6 @@ func (t *TriageRunner) Run(ctx context.Context, input RunInput, emit EventSink) 
 		return RunnerResult{Status: models.AgentRunStatusFailed, Error: fmt.Sprintf("triage runner: bad repo slug %q", input.Repo.Slug)}
 	}
 
-	// The git-proxy URL is the tokenless remote both clone and push target;
-	// the token authenticates via askpass/Basic and the proxy injects the SCM
-	// credential. {ws} is cosmetic to the proxy (it authorizes by token) but
-	// the route requires it.
 	proxyURL := fmt.Sprintf("%s/git-proxy/%d/%s/%s",
 		strings.TrimRight(t.APIBase, "/"), input.Repo.WorkspaceID, owner, repo)
 
@@ -83,7 +62,6 @@ func (t *TriageRunner) Run(ctx context.Context, input RunInput, emit EventSink) 
 	if err != nil {
 		return RunnerResult{Status: models.AgentRunStatusFailed, Error: fmt.Sprintf("triage prepare: %v", err)}
 	}
-	// The checkout is throwaway; reclaim it whatever happens.
 	defer func() {
 		if rmErr := os.RemoveAll(prep.CheckoutPath); rmErr != nil {
 			t.logf("triage runner: cleanup %s: %v", prep.CheckoutPath, rmErr)
@@ -100,12 +78,6 @@ func (t *TriageRunner) Run(ctx context.Context, input RunInput, emit EventSink) 
 
 	result := t.Inner.Run(ctx, input, emit)
 
-	// Push the agent's commits only on success. A run that didn't succeed has
-	// nothing the post-run PR hook should act on, and pushing a half-built
-	// branch through the ref-gated proxy adds no value. A commit-less success
-	// (head still at base) skips the push: nothing to deliver, no branch on
-	// the remote, no PR. Only an actual push stamps Branch/BaseCommit on the
-	// result — that is what the orchestrator's PR hook keys on.
 	if result.Status == models.AgentRunStatusSucceeded {
 		head, skipped, perr := t.push(ctx, prep, proxyURL, tokenFile)
 		switch {
@@ -123,11 +95,6 @@ func (t *TriageRunner) Run(ctx context.Context, input RunInput, emit EventSink) 
 	return result
 }
 
-// runMulti prepares every bound repo as a sibling dir under a shared per-run
-// workspace root, runs the agent against that root, then pushes each repo's run
-// branch through the git-proxy independently (WI-449). Mirrors the local
-// run_service multi-repo path; the broker authorizes each push against that
-// repo's grant.
 func (t *TriageRunner) runMulti(ctx context.Context, input RunInput, emit EventSink) RunnerResult {
 	token, err := t.repoRunToken(input)
 	if err != nil {
@@ -183,10 +150,6 @@ func (t *TriageRunner) runMulti(ctx context.Context, input RunInput, emit EventS
 		return result
 	}
 
-	// Push each repo independently. A push error fails the whole run (a
-	// half-delivered multi-repo change is worse than a visible failure); a
-	// commit-less repo is skipped (no_changes). Only pushed repos carry a
-	// branch in the reported result, which is what the PR hook keys on.
 	for _, p := range preps {
 		head, skipped, perr := t.push(ctx, p.out, p.proxyURL, tokenFile)
 		switch {
@@ -201,7 +164,6 @@ func (t *TriageRunner) runMulti(ctx context.Context, input RunInput, emit EventS
 			result.Repos = append(result.Repos, RunnerRepoResult{RepoSlug: p.jr.Slug, Branch: p.out.Branch, BaseCommit: p.out.BaseCommit})
 		}
 	}
-	// Mirror the primary (index 0) onto the scalar fields for back-compat.
 	if len(result.Repos) > 0 {
 		result.Branch = result.Repos[0].Branch
 		result.BaseCommit = result.Repos[0].BaseCommit
@@ -209,8 +171,6 @@ func (t *TriageRunner) runMulti(ctx context.Context, input RunInput, emit EventS
 	return result
 }
 
-// triageDirNames mirrors repoDirNames for the remote runner: a unique sibling
-// dir name per repo (last slug segment, numeric-suffixed on collision).
 func triageDirNames(repos []JobRepo) []string {
 	slugs := make([]string, len(repos))
 	for i, repo := range repos {
@@ -240,12 +200,9 @@ func (t *TriageRunner) prepare(ctx context.Context, jr JobRepo, runID int, proxy
 		"--run-id", fmt.Sprintf("%d", runID),
 		"--token-file", tokenFile,
 	}
-	// Continuation: check out + push back to this existing PR head branch
-	// instead of cutting a fresh per-run branch from --base-ref.
 	if jr.ContinueBranch != "" {
 		args = append(args, "--continue-branch", jr.ContinueBranch)
 	}
-	// Multi-repo: place this checkout at the chosen sibling dir (WI-449).
 	if destDir != "" {
 		args = append(args, "--dest-dir", destDir)
 	}
@@ -283,8 +240,6 @@ func (t *TriageRunner) push(ctx context.Context, prep triagePrepareOut, proxyURL
 	return p.HeadSHA, p.Skipped, nil
 }
 
-// execTriage runs the triage binary and returns its stdout. stderr is folded
-// into the error (scrubbed) so a credential can't leak into logs.
 func (t *TriageRunner) execTriage(ctx context.Context, sub string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, t.TriageBin, append([]string{sub}, args...)...) //nolint:gosec // G204: args are orchestrator-derived
 	var stdout, stderr strings.Builder
@@ -302,8 +257,6 @@ func (t *TriageRunner) logf(format string, args ...any) {
 	}
 }
 
-// splitSlug splits "owner/repo" into its parts. Both must be non-empty and
-// neither may contain a slash (a multi-segment path is rejected).
 func splitSlug(slug string) (owner, repo string, ok bool) {
 	owner, repo, found := strings.Cut(slug, "/")
 	if !found || owner == "" || repo == "" || strings.Contains(repo, "/") {
@@ -312,8 +265,6 @@ func splitSlug(slug string) (owner, repo string, ok bool) {
 	return owner, repo, true
 }
 
-// writeTokenFile writes the per-run token to a 0600 temp file for triage's
-// --token-file, returning the path plus a cleanup func.
 func writeTokenFile(token string, runID int) (path string, cleanup func(), err error) {
 	f, err := os.CreateTemp("", fmt.Sprintf("windshift-runtoken-%d-*", runID))
 	if err != nil {

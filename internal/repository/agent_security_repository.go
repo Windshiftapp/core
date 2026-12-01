@@ -10,14 +10,10 @@ import (
 	"windshift/internal/database"
 )
 
-// FlagAgentsAllowCentralizedServiceUsers is the system_settings.key the
-// global-admin Security Settings toggle is stored under. Centralizing the
-// constant means tests, repo, handler, and service all agree on the row.
+// FlagAgentsAllowCentralizedServiceUsers is the centralized identity settings key.
 const FlagAgentsAllowCentralizedServiceUsers = "agents.allow_centralized_service_users"
 
-// AllowlistEntry is one row of global_agent_acting_user_allowlist. A nil
-// WorkspaceID means the user is allowed across every workspace; a concrete
-// WorkspaceID grants the user only when binding into that workspace.
+// AllowlistEntry grants one workspace, or all workspaces if WorkspaceID is nil.
 type AllowlistEntry struct {
 	UserID          int
 	WorkspaceID     *int
@@ -26,21 +22,16 @@ type AllowlistEntry struct {
 	CreatedAt       string
 }
 
-// AgentSecurityRepository wraps the system_settings flag and the acting-
-// identity allowlist that gate workspace admins from picking centralized
-// service users as a binding's acting identity (WI-87).
+// AgentSecurityRepository persists centralized identity policy.
 type AgentSecurityRepository struct {
 	db database.Database
 }
 
-// NewAgentSecurityRepository constructs a new repository.
 func NewAgentSecurityRepository(db database.Database) *AgentSecurityRepository {
 	return &AgentSecurityRepository{db: db}
 }
 
-// GetAllowCentralizedServiceUsers returns the current value of the master
-// flag. Returns false on the row not existing (defensive: a fresh DB will
-// have the seed row, but a manually wiped settings row should not crash).
+// GetAllowCentralizedServiceUsers defaults to disabled when the row is missing.
 func (r *AgentSecurityRepository) GetAllowCentralizedServiceUsers(ctx context.Context) (bool, error) {
 	var raw string
 	err := r.db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = ?`, FlagAgentsAllowCentralizedServiceUsers).Scan(&raw)
@@ -53,9 +44,6 @@ func (r *AgentSecurityRepository) GetAllowCentralizedServiceUsers(ctx context.Co
 	return strings.EqualFold(strings.TrimSpace(raw), "true"), nil
 }
 
-// SetAllowCentralizedServiceUsers writes the flag. The handler layer is
-// responsible for audit-logging the change (it has the actor and the
-// reason); the repo just persists the value.
 func (r *AgentSecurityRepository) SetAllowCentralizedServiceUsers(ctx context.Context, enabled bool) error {
 	value := "false"
 	if enabled {
@@ -72,11 +60,8 @@ func (r *AgentSecurityRepository) SetAllowCentralizedServiceUsers(ctx context.Co
 	return nil
 }
 
-// AddAllowlistEntries inserts a batch of (user, workspace?) grants
-// atomically: either every row lands or none do. Empty workspaceIDs is
-// interpreted as a single "any workspace" grant (workspace_id NULL); a
-// non-empty slice creates one grant per id. The single-row variant
-// stays for the few call sites (and tests) that still need it.
+// AddAllowlistEntries inserts a batch atomically. An empty workspace list
+// inserts one global grant.
 func (r *AgentSecurityRepository) AddAllowlistEntries(ctx context.Context, userID int, workspaceIDs []int, createdByUserID *int, reason string) error {
 	if userID <= 0 {
 		return errors.New("agent security: user_id is required")
@@ -107,10 +92,7 @@ func (r *AgentSecurityRepository) AddAllowlistEntries(ctx context.Context, userI
 	})
 }
 
-// AddAllowlistEntry inserts a (user, workspace?) grant. The unique index
-// on (user_id, COALESCE(workspace_id, 0)) means re-inserting the same pair
-// returns a constraint violation; callers should treat that as "already
-// allowed" rather than an error if idempotency matters.
+// AddAllowlistEntry returns a constraint error for a duplicate grant.
 func (r *AgentSecurityRepository) AddAllowlistEntry(ctx context.Context, userID int, workspaceID, createdByUserID *int, reason string) error {
 	if userID <= 0 {
 		return errors.New("agent security: user_id is required")
@@ -125,9 +107,7 @@ func (r *AgentSecurityRepository) AddAllowlistEntry(ctx context.Context, userID 
 	return nil
 }
 
-// RemoveAllowlistEntry deletes the matching (user, workspace?) grant.
-// Returns the number of rows removed so callers can distinguish "deleted"
-// from "no such entry" without a separate Get.
+// RemoveAllowlistEntry matches exactly one scope and returns the deletion count.
 func (r *AgentSecurityRepository) RemoveAllowlistEntry(ctx context.Context, userID int, workspaceID *int) (int64, error) {
 	var (
 		res sql.Result
@@ -151,9 +131,7 @@ func (r *AgentSecurityRepository) RemoveAllowlistEntry(ctx context.Context, user
 	return n, nil
 }
 
-// ListAllowlist returns every grant, newest first. Used by the global-
-// admin Security Settings panel; expected to be small (single-digit to
-// tens of rows).
+// ListAllowlist returns grants newest first.
 func (r *AgentSecurityRepository) ListAllowlist(ctx context.Context) ([]AllowlistEntry, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT user_id, workspace_id, reason, created_by_user_id, created_at
@@ -189,11 +167,7 @@ func (r *AgentSecurityRepository) ListAllowlist(ctx context.Context) ([]Allowlis
 	return out, nil
 }
 
-// IsAllowed answers: "is this user an allowed acting identity for runs in
-// this workspace?" Matches an explicit (user_id, workspace_id) grant or a
-// workspace_id IS NULL ("any-workspace") grant. Does *not* consult the
-// master flag — the caller (AgentActingIdentityService) decides whether
-// to even ask in the first place.
+// IsAllowed checks for a matching grant without consulting the enable flag.
 func (r *AgentSecurityRepository) IsAllowed(ctx context.Context, userID, workspaceID int) (bool, error) {
 	var n int
 	err := r.db.QueryRowContext(ctx, `

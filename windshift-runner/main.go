@@ -69,42 +69,21 @@ func main() {
 		logger.Println("warning: WSRUNNER_IMAGE is unset; claimed jobs will fail until it is configured")
 	}
 
-	// Graceful shutdown: SIGINT/SIGTERM cancels ctx; RunWorker returns after
-	// the current job (if any) reports.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Boot-time sanity check on WS_API_URL (WI-310): a definitively wrong URL
-	// (bare host, missing /api) fails fast with guidance instead of surfacing
-	// later as an opaque registration or claim error.
 	preflightAPIURL(ctx, logger, baseURL)
 
-	// Ensure the agent egress network exists (WI-311) so the very first
-	// claimed job doesn't fail with "network coding-agent-egress not found"
-	// on a fresh host. Creation is a plain bridge and warns loudly that
-	// egress is unfiltered.
 	services.EnsureAgentNetwork(ctx, logger.Printf, dockerBin, "")
 
-	// Validate the agent image carries the contract label (WI-312) BEFORE the
-	// first claim. A wrong image (e.g. the ws-carrier, whose entrypoint is the
-	// ws CLI) exits 0 without speaking the JSONL contract and would otherwise
-	// report as a successful no-change run.
 	preflightAgentImage(ctx, logger, dockerBin, image)
 
-	// Resolve an authenticated client without re-registering on every restart
-	// (WI-238 security Phase 6): reuse an injected (WSRUNNER_CREDENTIAL) or
-	// persisted per-instance credential, and only fall back to registering with
-	// the pool token when no usable credential exists. So the registration token
-	// is needed only at first bootstrap and can be single-use.
 	client := loadOrRegister(ctx, logger, baseURL, credFile, name)
 	client.PollInterval = pollInterval
 	client.Logger = logger
 
 	go heartbeatLoop(ctx, client, heartbeatInterval, logger)
 
-	// Kind-dispatching runner (WI-146): coding_agent jobs run the windshift-agent
-	// harness; action_container / ci_task jobs run the job's admin image as a
-	// plain container. Both receive the same sandbox tunables.
 	kindRunner := &services.KindDispatchRunner{
 		CodingAgent: &services.DockerAgentRunner{
 			Image:               image,
@@ -116,11 +95,6 @@ func main() {
 		Container: &services.ContainerImageRunner{DockerBinary: dockerBin},
 	}
 
-	// On a remote host the runner — never the agent — owns git (WI-215): for a
-	// job carrying a JobRepo, TriageRunner execs windshift-triage to prepare a
-	// per-run checkout and to push the run branch through the git-proxy, so the
-	// agent container holds no SCM credential. Jobs without a JobRepo pass
-	// straight through to the kind runner.
 	runner := &services.TriageRunner{
 		Inner:     kindRunner,
 		TriageBin: triageBin,
@@ -139,7 +113,6 @@ func configuredPollInterval(logger *log.Logger) time.Duration {
 	return envDuration(logger, "WSRUNNER_POLL_INTERVAL", services.DefaultRunnerPollInterval)
 }
 
-// heartbeatLoop renews the runner's lease on an interval until ctx is done.
 func heartbeatLoop(ctx context.Context, client *services.HTTPOrchestratorClient, interval time.Duration, logger *log.Logger) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -155,10 +128,6 @@ func heartbeatLoop(ctx context.Context, client *services.HTTPOrchestratorClient,
 	}
 }
 
-// requireHTTPS rejects a plaintext control-plane URL unless the operator
-// explicitly opts into insecure transport for local development (WI-238
-// security Phase 6). Runner credentials and per-run tokens ride this
-// connection, so HTTP would expose them on the wire.
 func requireHTTPS(logger *log.Logger, baseURL string) {
 	if strings.HasPrefix(strings.ToLower(baseURL), "https://") {
 		return
@@ -170,16 +139,6 @@ func requireHTTPS(logger *log.Logger, baseURL string) {
 	logger.Fatalf("WS_API_URL must be https:// (got %q); set WSRUNNER_ALLOW_INSECURE=1 to override in development", baseURL)
 }
 
-// loadOrRegister returns an authenticated orchestrator client without
-// re-registering on every restart (WI-238 security Phase 6). It tries, in
-// order: a credential injected via WSRUNNER_CREDENTIAL (for immutable
-// deployments that bootstrap out of band), then the persisted credential file.
-// Only when neither yields a usable credential does it register with the pool
-// token — so WSRUNNER_REGISTRATION_TOKEN is required just at first bootstrap and
-// may be single-use. A reused credential is probed with one heartbeat: a
-// definitive 401/403 means it is stale and triggers a re-register; a transient
-// failure is trusted (the worker loop retries) so a boot-time blip never burns
-// the registration token.
 func loadOrRegister(ctx context.Context, logger *log.Logger, baseURL, credFile, name string) *services.HTTPOrchestratorClient {
 	if injected := strings.TrimSpace(os.Getenv("WSRUNNER_CREDENTIAL")); injected != "" {
 		if client, ok := useCredential(ctx, logger, baseURL, injected, "WSRUNNER_CREDENTIAL"); ok {
@@ -192,11 +151,6 @@ func loadOrRegister(ctx context.Context, logger *log.Logger, baseURL, credFile, 
 		}
 	}
 
-	// No usable credential — register. Only here is the registration token
-	// needed. Probe the credential path FIRST (WI-310): the token is
-	// single-use and the credential is persisted only after a successful
-	// exchange, so registering against an unwritable path would consume the
-	// token and lose the credential on the next restart.
 	if err := probeCredentialPath(credFile); err != nil {
 		logger.Fatalf("credential path %s is not writable (%v); refusing to register so the single-use "+
 			"registration token is not consumed and lost. Fix the path and restart. On Fedora/RHEL this is "+
@@ -211,19 +165,12 @@ func loadOrRegister(ctx context.Context, logger *log.Logger, baseURL, credFile, 
 	}
 	logger.Printf("registered as instance %d in pool %d (name %q)", reg.InstanceID, reg.PoolID, name)
 	if err := writeCredential(credFile, reg.Credential); err != nil {
-		// The preflight probe makes this near-impossible, but if it happens the
-		// situation is urgent: the registration token was just consumed, so the
-		// next restart cannot re-register with it.
 		logger.Printf("ERROR: could not persist credential to %s: %v — the registration token is now consumed; "+
 			"this runner works until restarted, then needs a NEW token. Fix the path before restarting.", credFile, err)
 	}
 	return services.NewHTTPOrchestratorClient(baseURL, reg.Credential, nil)
 }
 
-// useCredential probes a candidate credential with one heartbeat. It returns
-// (client, true) when the credential works or the control plane is only
-// transiently unreachable (trust it; the worker retries), and (nil, false) when
-// the orchestrator definitively rejected it (stale → caller re-registers).
 func useCredential(ctx context.Context, logger *log.Logger, baseURL, credential, source string) (*services.HTTPOrchestratorClient, bool) {
 	client := services.NewHTTPOrchestratorClient(baseURL, credential, nil)
 	err := client.Heartbeat(ctx, 0)
@@ -240,12 +187,6 @@ func useCredential(ctx context.Context, logger *log.Logger, baseURL, credential,
 	}
 }
 
-// probeCredentialPath verifies the credential file's directory is writable by
-// creating the parent and write+deleting a sibling probe file (WI-310). Run
-// BEFORE consuming the single-use registration token: an unwritable path
-// (commonly an SELinux denial on the mounted volume) would otherwise let
-// registration succeed, the credential write fail, and the next restart 401
-// with the token already spent.
 func probeCredentialPath(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -257,13 +198,6 @@ func probeCredentialPath(path string) error {
 	return os.Remove(probe)
 }
 
-// preflightAPIURL sanity-checks WS_API_URL shape and reachability at boot
-// (WI-310). GET <base>/version is public and returns the orchestrator's build
-// metadata, so it doubles as a shape check: a bare host or a /rest/api/v1 URL
-// serves HTML or 404 instead of the version document, which is a definitive
-// misconfiguration → fail fast with guidance. A transport error is only a
-// warning: the control plane may simply not be up yet, and the worker loop
-// retries.
 func preflightAPIURL(ctx context.Context, logger *log.Logger, baseURL string) {
 	parsed, err := url.Parse(baseURL)
 	if err != nil || parsed.Host == "" {
@@ -301,27 +235,15 @@ func preflightAPIURL(ctx context.Context, logger *log.Logger, baseURL string) {
 	logger.Printf("control plane ok: %s (server version %s)", baseURL, doc.Version)
 }
 
-// Agent-contract image label (WI-312). The windshift-agent image stamps
-// LABEL org.windshift.agent-contract=v1; the runner refuses to start with an
-// image that lacks it, because a non-agent image "succeeds" silently (exit 0,
-// no JSONL events, reported as no_changes).
 const (
 	agentContractLabel   = services.AgentContractLabel
 	agentContractVersion = services.AgentContractVersion
 )
 
-// preflightAgentImage inspects WSRUNNER_IMAGE for the agent-contract label
-// before the first claim (WI-312), pulling the image first when it is not
-// present locally (docker run would pull it on the first claim anyway — at
-// boot the pull doubles as validation). Missing or mismatched label is fatal
-// unless WSRUNNER_ALLOW_UNLABELED_IMAGE=1 (escape hatch for agent images
-// built before the label existed). An unpullable image only warns: registry
-// hiccups at boot must not kill a runner that can retry on claim.
 func preflightAgentImage(ctx context.Context, logger *log.Logger, dockerBin, image string) {
 	if image == "" {
-		return // already warned at startup; claims fail visibly without an image
+		return
 	}
-	// dockerBin + image are operator config, not user-supplied data.
 	inspect := func() (string, error) {
 		out, err := exec.CommandContext(ctx, dockerBin, "image", "inspect", //nolint:gosec // G204: operator-controlled argv
 			"--format", `{{index .Config.Labels "`+agentContractLabel+`"}}`, image).Output()
@@ -355,10 +277,7 @@ func preflightAgentImage(ctx context.Context, logger *log.Logger, dockerBin, ima
 	}
 }
 
-// readCredential returns the trimmed credential stored at path, or "" if the
-// file is absent or empty.
 func readCredential(path string) string {
-	// path is operator config (WSRUNNER_CREDENTIAL_FILE), not user-supplied.
 	b, err := os.ReadFile(path) //nolint:gosec // G304: operator-controlled path
 
 	if err != nil {
@@ -367,8 +286,6 @@ func readCredential(path string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// writeCredential persists the credential with 0600 permissions, creating the
-// parent directory if needed.
 func writeCredential(path, credential string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

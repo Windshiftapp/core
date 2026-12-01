@@ -57,17 +57,13 @@ type Options struct {
 	ActionService          *services.ActionService
 	PageApplicationService *services.PageApplicationService
 	PageDiagramService     *services.PageDiagramService
-	// ItemApplication and TimeWorklogService are the shared mutation
-	// pipelines the tools call. They must be installed before Resume starts a
-	// queued run, so agent writes match the HTTP surfaces.
-	ItemApplication    *services.ItemApplicationService
-	TimeWorklogService *services.TimeWorklogService
-	Registry           *aitools.Registry
-	RunTimeout         time.Duration
+	ItemApplication        *services.ItemApplicationService
+	TimeWorklogService     *services.TimeWorklogService
+	Registry               *aitools.Registry
+	RunTimeout             time.Duration
 }
 
-// ProfileSnapshot is deliberately limited to non-secret execution inputs.
-// A queued run does not silently adopt later profile edits.
+// ProfileSnapshot freezes the execution inputs admitted with a queued run.
 type ProfileSnapshot struct {
 	BindingID        int      `json:"binding_id"`
 	ProfileVersion   int      `json:"profile_version"`
@@ -114,7 +110,7 @@ func New(opts Options) (*Dispatcher, error) {
 	}, nil
 }
 
-// Resume repairs interrupted in-process calls and starts every durable queue.
+// Resume reconciles persisted running rows and restarts queued work.
 func (d *Dispatcher) Resume(ctx context.Context) error {
 	now := time.Now().UTC()
 	orphaned, err := d.opts.Runs.ListRunningStandard(ctx)
@@ -232,9 +228,7 @@ func (d *Dispatcher) StartItemRun(ctx context.Context, binding *models.Workspace
 	return nil
 }
 
-// RunPrivateTest exercises the same LLM loop and canonical adapter as a real
-// Standard run, but exposes only read tools and persists no conversation,
-// comment, or work-item mutation. It may run while a profile is still Draft.
+// RunPrivateTest exercises the read-only tool surface, including for Draft profiles.
 func (d *Dispatcher) RunPrivateTest(ctx context.Context, binding *models.WorkspaceAgentBinding, workspaceID, triggeredByUserID int, prompt string) (*services.StandardPrivateTestResult, error) {
 	if binding == nil || binding.ProfileType != models.AgentProfileStandard ||
 		binding.WorkspaceID != workspaceID || binding.Lifecycle == models.AgentLifecycleArchived {
@@ -378,9 +372,6 @@ func (d *Dispatcher) drain(key repository.StandardQueueKey) {
 		if closed {
 			return
 		}
-		// Close the enqueue-vs-worker-exit race without polling or sleeps.
-		// The existence check targets this queue's key so a worker exit costs a
-		// pointed index lookup, not a whole-table DISTINCT.
 		queued, err := d.opts.Runs.HasQueuedStandardRun(d.ctx, key.BindingID, key.ItemID)
 		if err != nil {
 			slog.Error("failed to recheck Standard queue", "binding_id", key.BindingID, "item_id", key.ItemID, "error", err)
@@ -557,9 +548,6 @@ func (d *Dispatcher) execute(run *models.AgentRun) {
 	}))
 }
 
-// maxOutputTokens sizes the run's per-request output cap from the connection's
-// resolved model limit, mirroring the coding-agent broker. The fallback keeps a
-// run usable when the resolver cannot name a limit.
 func (d *Dispatcher) maxOutputTokens(connectionID int) int {
 	if limit := d.opts.LLMs.MaxOutputTokens(connectionID); limit > 0 {
 		return limit
@@ -602,9 +590,6 @@ func (d *Dispatcher) notifyFailure(rootID, workspaceID, itemID, actingID int, ti
 	}
 }
 
-// stopReasonError turns a non-clean agent result into an actionable error.
-// Returns nil only when the loop produced a real final answer. The messages are
-// safe to persist because this package constructs them.
 func stopReasonError(result *llm.AgentResult) error {
 	if result.StopReason == llm.StopReasonDone && strings.TrimSpace(result.Answer) != "" {
 		return nil
@@ -625,19 +610,13 @@ func stopReasonError(result *llm.AgentResult) error {
 	}
 }
 
-// runCauseError is a failure whose message is safe to persist on the run row.
-// Only messages this package constructs use it. Arbitrary provider errors may
-// embed secrets, so runFailureMessage classifies those instead of echoing them.
+// runCauseError carries a controlled message safe for the run record.
 type runCauseError struct{ msg string }
 
 func (e *runCauseError) Error() string { return e.msg }
 
 func newRunCauseError(msg string) error { return &runCauseError{msg: msg} }
 
-// runFailureMessage turns a run's cause into the message persisted on the run
-// row. Operators need an actionable reason, but the field is user-visible, so
-// uncontrolled provider errors are mapped to a safe category instead of being
-// echoed verbatim.
 func runFailureMessage(cause error) string {
 	var controlled *runCauseError
 	switch {
@@ -693,7 +672,7 @@ func (d *Dispatcher) userDisplayName(ctx context.Context, userID int) string {
 	return username.String
 }
 
-// CancelForBinding cancels queued work durably and signals active LLM calls.
+// CancelForBinding cancels queued work and signals locally tracked calls.
 func (d *Dispatcher) CancelForBinding(ctx context.Context, bindingID int) error {
 	ids, err := d.opts.Runs.ListActiveStandardIDsForBinding(ctx, bindingID)
 	if err != nil {

@@ -1,23 +1,5 @@
-// Command plane-import loads a Plane export contract (JSONL produced from the
-// Plane database) into a Windshift workspace, preserving item numbers,
-// authors, and timestamps. See internal/planeimport for the fidelity contract.
-//
-// Usage:
-//
-//	plane-import --connection "$POSTGRES_CONNECTION_STRING" \
-//	  --workspace VECTIS --contract vectis.jsonl --users users.json \
-//	  --alias hakerx1@gmail.com=oskars_germovs@inbox.lv [--dry-run] [--batch 200]
-//
-// By default the command runs the Windshift migration catalog first (that is
-// how plane_import_mappings gets created). --skip-migrate skips it when the
-// target schema is already managed by the application deployment.
-//
-// The JSON report goes to stdout; progress lines to stderr. The run is
-// idempotent and CONVERGING: rows already mapped since the previous run are
-// repaired onto the contract's state/priority/labels when nobody edited them
-// since import (proof: updated_at still equals the contract value), left
-// alone when someone did, and any number collision the importer does not own
-// fails loudly.
+// Command plane-import loads a Plane export into a Windshift workspace.
+// See tools/plane-import/README.md for the runbook and import contract.
 package main
 
 import (
@@ -92,11 +74,6 @@ func run() error {
 		return fmt.Errorf("open windshift database: %w", err)
 	}
 	if !*skipMig {
-		// Initialize() applies every catalog migration (including this
-		// importer's plane_import_mappings). Against a live deployment that
-		// means the schema moves to this binary's version — forward-only, the
-		// same upgrade the app itself runs at boot. --skip-migrate instead
-		// requires the operator to have applied those migrations already.
 		if err := db.Initialize(); err != nil {
 			return fmt.Errorf("initialize windshift database: %w", err)
 		}
