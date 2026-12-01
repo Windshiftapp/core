@@ -210,15 +210,16 @@
     return [field];
   }
 
-  // Apply an edit (or a date change, with no field): resolve the pair and write
-  // only the derived value.
+  // Apply an edit (or a date change, with no field) and show the resolution: the
+  // derived value is written and a clock the pair no longer owns is cleared, so
+  // the form never displays an entry the payload would not save. The raw
+  // duration text stays with the user while it is the value they supplied.
   function applyInterval(field = null) {
     if (field) supplied = nextSupplied(field);
     resolution = resolveInterval();
-    const { error, derived } = resolution;
-    if (error == null && derived) {
-      formData[FIELD_VALUES[derived]] = resolution[derived];
-    }
+    formData.start_time = resolution.start;
+    formData.end_time = resolution.end;
+    if (!supplied.includes('duration')) formData.duration = resolution.duration;
   }
 
   function onStartTimeChange() {
@@ -288,7 +289,11 @@
     durationTouched && resolution.error === 'invalid-duration' ? t('time.invalidDuration') : ''
   );
   const intervalNotice = $derived(
-    resolution.error === 'unrepresentable' ? t('time.splitDuration') : ''
+    resolution.error === 'unrepresentable' || resolution.error === 'out-of-range'
+      ? t('time.splitDuration')
+      : resolution.error === 'invalid-clock'
+        ? t('time.invalidClock')
+        : ''
   );
   const isFormValid = $derived(
     !!formData.project_id &&
