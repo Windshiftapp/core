@@ -6,11 +6,7 @@
   import Label from '../components/Label.svelte';
   import StatusPill from '../components/StatusPill.svelte';
   import ModalHeader from './ModalHeader.svelte';
-  import {
-    createDurationSync,
-    durationToString,
-    parseDuration
-  } from '../utils/timeUtils.js';
+  import { createDurationSync, durationToString, parseWholeMinutes } from '../utils/timeUtils.js';
   import Modal from './Modal.svelte';
   import DialogFooter from './DialogFooter.svelte';
   import { t } from '../stores/i18n.svelte.js';
@@ -179,8 +175,10 @@
   // the saved interval disagrees with the displayed clocks.
   const MAX_DURATION_MINUTES = 24 * 60;
 
+  // Null when the string cannot become stored minutes; the value is never used
+  // to move a clock or enable a save in that case.
   function parsedDurationMinutes() {
-    return parseDuration(formData.duration);
+    return parseWholeMinutes(formData.duration);
   }
 
   function shiftClock(clock, minutes) {
@@ -205,7 +203,7 @@
 
   function placeEndFromDuration() {
     const minutes = parsedDurationMinutes();
-    if (!formData.start_time || minutes <= 0) return false;
+    if (!formData.start_time || minutes == null || minutes <= 0) return false;
     const end = shiftClock(formData.start_time, minutes);
     if (!end) return false;
     formData.end_time = end;
@@ -215,7 +213,7 @@
 
   function placeStartFromDuration() {
     const minutes = parsedDurationMinutes();
-    if (!formData.end_time || minutes <= 0) return false;
+    if (!formData.end_time || minutes == null || minutes <= 0) return false;
     const start = shiftClock(formData.end_time, -minutes);
     if (!start) return false;
     formData.start_time = start;
@@ -242,7 +240,7 @@
     durationSync.guard(() => {
       const minutes = parsedDurationMinutes();
       // An unusable duration leaves the clocks alone instead of being dropped.
-      if (minutes <= 0 || minutes > MAX_DURATION_MINUTES) return;
+      if (minutes == null || minutes <= 0 || minutes > MAX_DURATION_MINUTES) return;
       if (durationAnchor === 'start') {
         placeStartFromDuration();
       } else if (durationAnchor === 'end') {
@@ -283,7 +281,7 @@
     // distinct clocks so the displayed span stays honest. An unusable duration
     // is never replaced here: the form stays invalid instead.
     const minutes = parsedDurationMinutes();
-    if (minutes > 0 && minutes <= MAX_DURATION_MINUTES) {
+    if (minutes != null && minutes > 0 && minutes <= MAX_DURATION_MINUTES) {
       if (formData.start_time && !formData.end_time) placeEndFromDuration();
       else if (!formData.start_time && formData.end_time) placeStartFromDuration();
     } else if (!formData.duration) {
@@ -336,7 +334,9 @@
   // placed).
   const durationIsValid = $derived(
     !formData.duration ||
-      (parsedDurationMinutes() > 0 && parsedDurationMinutes() <= MAX_DURATION_MINUTES)
+      (parsedDurationMinutes() != null &&
+        parsedDurationMinutes() > 0 &&
+        parsedDurationMinutes() <= MAX_DURATION_MINUTES)
   );
   const durationError = $derived(
     durationTouched && !durationIsValid ? t('time.invalidDuration') : ''

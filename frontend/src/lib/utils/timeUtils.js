@@ -57,6 +57,35 @@ export function parseDuration(durationStr, hoursPerDay = 8) {
 }
 
 /**
+ * Strict duration parse for values that become stored worklog minutes: the
+ * whole trimmed string has to be a sequence of `number unit` tokens (d = 8h by
+ * default, h, m) resolving to a whole number of minutes. Returns null for the
+ * partial and sub-minute shapes the lenient parser would round away — "90ms"
+ * (a stray "s") and "0.5m" (thirty seconds) are rejected, "0.5h" is 30 minutes.
+ */
+export function parseWholeMinutes(durationStr, hoursPerDay = 8) {
+  const compact = String(durationStr ?? '')
+    .toLowerCase()
+    .replace(/\s+/g, '');
+  if (!compact) return null;
+
+  const token = /(\d+(?:\.\d+)?)([dhm])/g;
+  let totalMinutes = 0;
+  let offset = 0;
+  for (const match of compact.matchAll(token)) {
+    // A gap between tokens ("2h!30m") is a partial match, not a duration.
+    if (match.index !== offset) return null;
+    offset += match[0].length;
+    const value = Number(match[1]);
+    const unitMinutes = match[2] === 'd' ? hoursPerDay * 60 : match[2] === 'h' ? 60 : 1;
+    totalMinutes += value * unitMinutes;
+  }
+  // Anything left over ("90ms", "2h!") means the string only partly matched.
+  if (offset !== compact.length) return null;
+  return Number.isInteger(totalMinutes) ? totalMinutes : null;
+}
+
+/**
  * Add minutes to an HH:MM time string and return the resulting HH:MM.
  */
 export function addMinutesToTime(timeStr, minutes) {
