@@ -491,6 +491,8 @@ export default {
     savedFilterFieldUnavailable: '此字段已不再可用。请替换该字段或删除此行。',
     savedFilterOperatorUnsupported: '此字段不再支持“{operator}”比较。请选择受支持的比较或删除此行。',
     savedFilterInvalid: '此保存的筛选器使用了当前字段不再支持的选项。请在应用前修复或删除受影响的行。',
+    savedFilterMeaningChanged: '恢复此行会改变筛选条件。请重新选择值或删除此行。',
+    savedFilterValidationPending: '正在验证此保存的筛选器。验证完成前，应用和保存将保持禁用。',
     clearSearch: '清除搜索',
     query: '查询',
     queryLanguage: '查询语言',

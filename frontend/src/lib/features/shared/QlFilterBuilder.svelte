@@ -7,7 +7,10 @@
   import { QLBuilder } from '../../utils/ql.js';
   import {
     completionFieldToFilterField,
+    filterRowsBlocking,
+    filterRowsPending,
     resolveQlFilterRow,
+    validateFilterRow,
   } from '../../utils/qlCompletion.js';
   import Button from '../../components/Button.svelte';
   import DynamicFieldFilter from '../items/DynamicFieldFilter.svelte';
@@ -30,10 +33,12 @@
   let hydrationFailed = $state(false);
   let initializing = $state(true);
   let catalog = $state(null);
+  let catalogError = $state(false);
   let disposed = false;
+  let loadGeneration = 0;
 
   const builtQl = $derived(QLBuilder.buildQuery({ dynamicFields: filters }));
-  const hasInvalidRows = $derived(filters.some((filter) => filter.invalid === true));
+  const hasInvalidRows = $derived(filterRowsBlocking(filters));
 
   onDestroy(() => {
     disposed = true;
@@ -51,22 +56,24 @@
     rawQl = qlQuery ?? '';
     const state = parseFilterState(filterState);
     if (state?.dynamicFields?.length) {
+      const generation = ++loadGeneration;
       const resolved = await ensureCatalog();
-      if (disposed) return;
+      if (disposed || generation !== loadGeneration) return;
       // Saved rows can carry a completion snapshot from an older catalog.
       // Refresh the field metadata, but keep the exact predicate. Invalid
       // rows stay visible for an explicit repair; nothing is substituted.
       filters = state.dynamicFields.map((filter) => resolveQlFilterRow(resolved, filter));
       mode = 'builder';
       initializing = false;
-      // Publish the same query plus the invalid flag so the parent can block
-      // saving/executing until the user repairs the row.
+      // Publish the refreshed query plus the validation state so the parent
+      // can block saving/executing until every row is usable.
       emit();
       return;
     }
     if (rawQl.trim()) {
+      const generation = ++loadGeneration;
       const hydrated = await hydrateFromQl(rawQl);
-      if (disposed) return;
+      if (disposed || generation !== loadGeneration) return;
       mode = hydrated ? 'builder' : 'raw';
       initializing = false;
       return;
@@ -89,11 +96,22 @@
     if (catalog) return catalog;
     try {
       catalog = await queryLanguage.getCatalog();
+      catalogError = false;
     } catch (error) {
       console.warn('Failed to load QL catalog for builder hydration:', error);
       catalog = null;
+      catalogError = true;
     }
     return catalog;
+  }
+
+  // A failed catalog load leaves restored rows unvalidated. Re-run the load and
+  // republish once it succeeds so Apply/Save unblock without a reload.
+  async function retryValidation() {
+    if (initializing) return;
+    catalog = null;
+    catalogError = false;
+    await initialize();
   }
 
   async function hydrateFromQl(ql) {
@@ -146,12 +164,12 @@
 
   function addFilter() {
     if (initializing) return;
-    filters = [...filters, { field: null, operator: '=', value: '', values: [] }];
+    filters = [...filters, validateFilterRow({ field: null, operator: '=', value: '', values: [] })];
     emit();
   }
 
   function updateFilter(index, filter) {
-    filters = filters.map((current, i) => (i === index ? filter : current));
+    filters = filters.map((current, i) => (i === index ? validateFilterRow(filter) : current));
     emit();
   }
 
@@ -169,7 +187,14 @@
   function emit() {
     const ql = mode === 'raw' ? rawQl : builtQl;
     const state = mode === 'builder' ? JSON.stringify({ dynamicFields: filters }) : null;
-    onchange?.({ ql_query: ql, filter_state: state, mode, invalid: hasInvalidRows });
+    const validationPending = mode === 'builder' && filterRowsPending(filters);
+    onchange?.({
+      ql_query: ql,
+      filter_state: state,
+      mode,
+      invalid: hasInvalidRows,
+      validationPending,
+    });
   }
 
   function testId(suffix) {
@@ -250,6 +275,14 @@
         <p class="text-xs text-ds-text-subtle" data-testid={testId('initializing')}>
           {t('common.loading')}
         </p>
+      {/if}
+      {#if catalogError}
+        <div class="flex items-center gap-2" data-testid={testId('validation-failed')}>
+          <p class="text-xs text-ds-text-danger">{t('collections.savedFilterValidationPending')}</p>
+          <Button variant="ghost" size="sm" onclick={retryValidation} dataTestid={testId('validation-retry')}>
+            {t('common.retry')}
+          </Button>
+        </div>
       {/if}
     </div>
   {:else}

@@ -28,7 +28,7 @@
   import { workspacePermissions } from '../../stores/workspacePermissions.svelte.js';
   import { authStore } from '../../stores/auth.svelte.js';
   import { QLBuilder } from '../../utils/ql.js';
-  import { resolveQlFilterRow } from '../../utils/qlCompletion.js';
+  import { markFilterRowsPending, resolveQlFilterRow } from '../../utils/qlCompletion.js';
   import {
     addSavedFilter,
     normalizeSavedFilters,
@@ -306,13 +306,15 @@
     }
     const catalog = await savedFilterCatalog();
     let changed = false;
+    // A missing catalog must not let unvalidated saved rows run. Keep them
+    // pending and open the builder so the user can retry or repair.
     const resolved = catalog
       ? rows.map((row) => {
           const next = resolveQlFilterRow(catalog, row);
           if (next !== row) changed = true;
           return next;
         })
-      : rows;
+      : markFilterRowsPending(rows, 'validation_failed');
 
     // A filter that needs repair must not run, and dropping its row would
     // broaden the result set. Open the builder with the exact saved predicate

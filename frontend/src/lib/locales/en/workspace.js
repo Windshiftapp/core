@@ -775,6 +775,8 @@ export default {
     savedFilterFieldUnavailable: 'This field is no longer available. Replace it or remove the row.',
     savedFilterOperatorUnsupported: 'The "{operator}" comparison is no longer supported for this field. Choose a supported comparison or remove the row.',
     savedFilterInvalid: 'This saved filter uses an option the current field no longer supports. Repair or remove the affected row before applying.',
+    savedFilterMeaningChanged: 'Restoring this row would change what it filters. Re-select the value or remove the row.',
+    savedFilterValidationPending: 'Validating this saved filter. Apply and Save stay disabled until it finishes.',
     clearSearch: 'Clear search',
 
     // Query editor

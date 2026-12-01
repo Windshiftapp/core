@@ -1,3 +1,5 @@
+import { isMultiValueOperator, isNullOperator } from '../features/shared/filterOperators.js';
+
 function normalize(value) {
   return String(value ?? '').toLowerCase();
 }
@@ -26,14 +28,22 @@ export function qlFilterType(field) {
 export function resolveQlCompletionField(catalog, filterField) {
   if (!filterField || !catalog) return null;
   const fields = catalog.fields || [];
-  const stableIdentifiers = [];
+
+  // An explicit custom-field id pins the row to exactly one field. Legacy
+  // `cf_<name>` ids and display labels are not unique across custom fields, so
+  // a miss means unavailable, never a substitute with the same name.
   if (filterField.customFieldId != null) {
-    stableIdentifiers.push(`cfid_${filterField.customFieldId}`);
+    const wanted = `cfid_${filterField.customFieldId}`;
+    const match = fields.find((field) => normalize(field.name) === normalize(wanted));
+    return match ? withFilterType(match) : null;
   }
+
+  const stableIdentifiers = [];
   if (filterField.id != null) stableIdentifiers.push(String(filterField.id));
 
-  // Stable names first, then aliases, so a cfid_<id> never loses to a built-in
-  // field whose display label happens to match. The label is last resort.
+  // Stable names first, then aliases, so a legacy alias never loses to a
+  // built-in field whose display label happens to match. The label is last
+  // resort and only for rows without an explicit id.
   let match = fields.find((field) =>
     stableIdentifiers.some((identifier) => normalize(field.name) === normalize(identifier))
   );
@@ -44,16 +54,106 @@ export function resolveQlCompletionField(catalog, filterField) {
       )
     );
   }
-  // Only rows without a stable id may fall back to a display label. A saved
-  // cfid_<id> must never resolve to a different built-in field with the same
-  // label.
   if (!match && stableIdentifiers.length === 0 && filterField.name) {
     match = fields.find((field) => matchesField(field, filterField.name));
   }
-  if (!match) return null;
+  return match ? withFilterType(match) : null;
+}
+
+function withFilterType(match) {
   const resolved = completionFieldToFilterField(match);
   resolved.type = qlFilterType(match);
   return resolved;
+}
+
+// A restored or edited row is exactly one of these states:
+//   empty        no field yet; ignored by Apply/Save
+//   ok           field, operator, and operand are present and supported
+//   incomplete   field chosen but the operand is missing
+//   needs_repair the saved field/operator no longer exists or would change meaning
+//   pending      the catalog needed to validate the row is loading or failed
+// Only `empty` and `ok` rows may be applied or saved.
+export const FILTER_ROW_STATE = {
+  EMPTY: 'empty',
+  OK: 'ok',
+  INCOMPLETE: 'incomplete',
+  NEEDS_REPAIR: 'needs_repair',
+  PENDING: 'pending',
+};
+
+const BLOCKING_STATES = new Set([
+  FILTER_ROW_STATE.INCOMPLETE,
+  FILTER_ROW_STATE.NEEDS_REPAIR,
+  FILTER_ROW_STATE.PENDING,
+]);
+
+function withFilterRowState(row, state, reason = null) {
+  return {
+    ...row,
+    validationState: state,
+    invalid: BLOCKING_STATES.has(state),
+    invalidReason: reason,
+  };
+}
+
+// Whether a row carries the operand its operator needs. Null operators take
+// none; IN/NOT IN take a list (or a comma-separated draft).
+export function filterRowHasOperand(row) {
+  if (!row) return false;
+  if (isNullOperator(row.operator)) return true;
+  if (isMultiValueOperator(row.operator)) {
+    return Boolean(row.values?.length) || String(row.value ?? '').trim() !== '';
+  }
+  return row.value !== '' && row.value !== null && row.value !== undefined;
+}
+
+// Mirrors the QL serializer's quoting decision: numbers and booleans emit bare,
+// everything else is quoted. A stored row whose field type would now serialize
+// the same operand differently has changed meaning (e.g. projectId "7" -> 7).
+function valueSerializedUnquoted(field) {
+  const type =
+    field?.type === 'user' || field?.type === 'reference'
+      ? field.type
+      : field?.valueType || field?.type;
+  return type === 'number' || type === 'boolean';
+}
+
+// Validate a row whose field is already resolved against the current catalog.
+// This is the single source of truth for Apply/Save gating.
+export function validateFilterRow(row) {
+  if (!row?.field) return withFilterRowState(row, FILTER_ROW_STATE.EMPTY);
+  if (row.fieldUnavailable) {
+    return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'field_unavailable');
+  }
+  const operators = row.field?.completion?.operators;
+  if (Array.isArray(operators) && operators.length > 0 && !operators.includes(row.operator)) {
+    return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'operator_unsupported');
+  }
+  if (row.invalidReason === 'value_type_changed') {
+    return withFilterRowState(row, FILTER_ROW_STATE.NEEDS_REPAIR, 'value_type_changed');
+  }
+  if (!filterRowHasOperand(row)) {
+    return withFilterRowState(row, FILTER_ROW_STATE.INCOMPLETE, 'value_required');
+  }
+  return withFilterRowState(row, FILTER_ROW_STATE.OK);
+}
+
+// Mark rows that cannot be validated yet (catalog loading or unavailable).
+// They block Apply/Save until a retry resolves them.
+export function markFilterRowsPending(rows, reason = 'validation_pending') {
+  return (rows || []).map((row) =>
+    row?.field
+      ? withFilterRowState(row, FILTER_ROW_STATE.PENDING, reason)
+      : withFilterRowState(row, FILTER_ROW_STATE.EMPTY)
+  );
+}
+
+export function filterRowsBlocking(rows) {
+  return (rows || []).some((row) => row?.invalid === true);
+}
+
+export function filterRowsPending(rows) {
+  return (rows || []).some((row) => row?.validationState === FILTER_ROW_STATE.PENDING);
 }
 
 // Refresh one saved filter row without rewriting it. A field that no longer
@@ -62,24 +162,25 @@ export function resolveQlCompletionField(catalog, filterField) {
 // substituting a different predicate.
 export function resolveQlFilterRow(catalog, row) {
   if (!row) return row;
+  if (!catalog) {
+    return row.field
+      ? withFilterRowState(row, FILTER_ROW_STATE.PENDING, 'validation_pending')
+      : withFilterRowState(row, FILTER_ROW_STATE.EMPTY);
+  }
   const field = resolveQlCompletionField(catalog, row.field);
   if (!field) {
-    return {
-      ...row,
-      fieldUnavailable: true,
-      invalid: true,
-      invalidReason: 'field_unavailable',
-    };
+    return validateFilterRow({ ...row, fieldUnavailable: true, invalidReason: null });
   }
-  const operators = field.completion?.operators || [];
-  const operatorUnsupported = operators.length > 0 && !operators.includes(row.operator);
-  return {
+  const meaningChanged =
+    row.field != null &&
+    valueSerializedUnquoted(row.field) !== valueSerializedUnquoted(field) &&
+    filterRowHasOperand(row);
+  return validateFilterRow({
     ...row,
     field,
     fieldUnavailable: false,
-    invalid: operatorUnsupported,
-    invalidReason: operatorUnsupported ? 'operator_unsupported' : null,
-  };
+    invalidReason: meaningChanged ? 'value_type_changed' : null,
+  });
 }
 
 // A saved filter can carry an old completion snapshot. When a current catalog

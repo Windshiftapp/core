@@ -519,8 +519,21 @@
     editorName = entry.name;
     editorQl = entry.ql;
     editorFilterState = entry.filter_state ?? null;
-    editorInvalid = false;
+    // Block Save until the builder validates saved rows; an unvalidated saved
+    // filter must not be re-saved unchanged. A raw-QL-only queue has no rows
+    // for the builder to validate.
+    editorInvalid = hasSavedFilterRows(entry.filter_state);
     editorOpen = true;
+  }
+
+  function hasSavedFilterRows(filterState) {
+    if (!filterState) return false;
+    try {
+      const parsed = typeof filterState === 'string' ? JSON.parse(filterState) : filterState;
+      return Array.isArray(parsed?.dynamicFields) && parsed.dynamicFields.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   function closeEditor() {
@@ -528,10 +541,10 @@
     editorOpen = false;
   }
 
-  function handleEditorChange({ ql_query, filter_state, invalid }) {
+  function handleEditorChange({ ql_query, filter_state, invalid, validationPending }) {
     if (typeof ql_query === 'string') editorQl = ql_query;
     editorFilterState = filter_state;
-    editorInvalid = invalid === true;
+    editorInvalid = invalid === true || validationPending === true;
   }
 
   async function saveEditor() {

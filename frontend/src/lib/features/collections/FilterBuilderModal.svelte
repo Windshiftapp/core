@@ -6,6 +6,7 @@
   import Modal from '../../dialogs/Modal.svelte';
   import DynamicFieldFilter from '../items/DynamicFieldFilter.svelte';
   import { isFilterRowActive } from '../shared/filterOperators.js';
+  import { filterRowsBlocking } from '../../utils/qlCompletion.js';
   import { t } from '../../stores/i18n.svelte.js';
 
   // The one place the dynamic filter builder lives. It is opened from the
@@ -29,7 +30,7 @@
   let busy = $state(false);
 
   const hasRows = $derived(draftRows.some(isFilterRowActive));
-  const hasInvalidRows = $derived(draftRows.some((row) => row.invalid === true));
+  const hasInvalidRows = $derived(filterRowsBlocking(draftRows));
 
   function blankRow() {
     return { field: null, operator: '=', value: '', values: [] };

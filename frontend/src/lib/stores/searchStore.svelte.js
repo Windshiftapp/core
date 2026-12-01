@@ -5,7 +5,13 @@ import { queryLanguage } from '../api/queryLanguage.js';
 import { statusCategories as statusCategoriesApi, statuses } from '../api/workflows.js';
 import { confirm } from '../composables/useConfirm.js';
 import { QLBuilder } from '../utils/ql.js';
-import { completionFieldToFilterField, resolveQlFilterRow } from '../utils/qlCompletion.js';
+import {
+  completionFieldToFilterField,
+  filterRowsBlocking,
+  filterRowsPending,
+  markFilterRowsPending,
+  resolveQlFilterRow,
+} from '../utils/qlCompletion.js';
 import { t } from './i18n.svelte.js';
 import { surfaceError, warningToast } from './toasts.svelte.js';
 import { workspacesStore } from './workspaces.svelte.js';
@@ -190,13 +196,25 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
   // Only the most recent request may update results, pagination, error, and
   // loading state; an earlier response that resolves late is discarded.
   let searchGeneration = 0;
+  // A URL restore may still be resolving the catalog when the user navigates
+  // again or edits a filter. Any newer action bumps this so the late response
+  // cannot overwrite the current state.
+  let urlRestoreGeneration = 0;
+
+  function invalidatePendingUrlRestore() {
+    urlRestoreGeneration += 1;
+  }
 
   async function executeSearch({ page = 1, limit = 50 } = {}) {
     const generation = ++searchGeneration;
-    if (get(dynamicFilters).some((filter) => filter.invalid === true)) {
+    if (filterRowsBlocking(get(dynamicFilters))) {
       workItems.set([]);
       pagination.set(null);
-      qlError.set(t('collections.savedFilterInvalid'));
+      qlError.set(
+        filterRowsPending(get(dynamicFilters))
+          ? t('collections.savedFilterValidationPending')
+          : t('collections.savedFilterInvalid')
+      );
       loadingItems.set(false);
       return;
     }
@@ -372,6 +390,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
   }
 
   async function restoreFromURL() {
+    const generation = ++urlRestoreGeneration;
     const params = new URLSearchParams(window.location.search);
 
     // A restore can happen more than once while SearchPage stays mounted
@@ -442,8 +461,11 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     if (dfParam) {
       try {
         const rows = JSON.parse(dfParam);
-        dynamicFilters.set(Array.isArray(rows) ? rows : []);
-        await resolveUrlDynamicFilters(Array.isArray(rows) ? rows : []);
+        const parsedRows = Array.isArray(rows) ? rows : [];
+        // Mark rows pending until the catalog validates them so a slow or
+        // failed load can never execute an unvalidated saved predicate.
+        dynamicFilters.set(markFilterRowsPending(parsedRows));
+        await resolveUrlDynamicFilters(parsedRows, generation);
       } catch (err) {
         surfaceError(err, { context: 'restoreDynamicFiltersFromURL', silent: true });
       }
@@ -452,13 +474,21 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
 
   // URL state can outlive the catalog that produced it. Refresh field metadata
   // and mark unsupported rows invalid before they are displayed or executed.
-  async function resolveUrlDynamicFilters(rows) {
+  // A newer navigation or edit discards the response.
+  async function resolveUrlDynamicFilters(rows, generation) {
     if (rows.length === 0) return;
     try {
       const catalog = await queryLanguage.getCatalog();
-      if (catalog) dynamicFilters.set(rows.map((row) => resolveQlFilterRow(catalog, row)));
+      if (generation !== urlRestoreGeneration) return;
+      if (!catalog) {
+        dynamicFilters.set(markFilterRowsPending(rows, 'validation_failed'));
+        return;
+      }
+      dynamicFilters.set(rows.map((row) => resolveQlFilterRow(catalog, row)));
     } catch (err) {
+      if (generation !== urlRestoreGeneration) return;
       surfaceError(err, { context: 'refreshUrlDynamicFilters', silent: true });
+      dynamicFilters.set(markFilterRowsPending(rows, 'validation_failed'));
     }
   }
 
@@ -466,19 +496,36 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     subscribe: combined.subscribe,
 
     // ===== Filter setters =====
-    setSearchQuery: (q) => searchQuery.set(q),
-    setSelectedWorkspaces: (ids) => selectedWorkspaces.set(ids),
-    setSelectedStatuses: (ids) => selectedStatuses.set(ids),
-    setSelectedPriorities: (ids) => selectedPriorities.set(ids),
-    setDynamicFilters: (filters) => dynamicFilters.set(filters),
+    setSearchQuery: (q) => {
+      invalidatePendingUrlRestore();
+      searchQuery.set(q);
+    },
+    setSelectedWorkspaces: (ids) => {
+      invalidatePendingUrlRestore();
+      selectedWorkspaces.set(ids);
+    },
+    setSelectedStatuses: (ids) => {
+      invalidatePendingUrlRestore();
+      selectedStatuses.set(ids);
+    },
+    setSelectedPriorities: (ids) => {
+      invalidatePendingUrlRestore();
+      selectedPriorities.set(ids);
+    },
+    setDynamicFilters: (filters) => {
+      invalidatePendingUrlRestore();
+      dynamicFilters.set(filters);
+    },
 
     addDynamicFilter() {
+      invalidatePendingUrlRestore();
       dynamicFilters.update((current) => [
         ...current,
         { field: null, operator: '=', value: '', values: [] },
       ]);
     },
     updateDynamicFilter(index, filter) {
+      invalidatePendingUrlRestore();
       dynamicFilters.update((current) => {
         const next = [...current];
         next[index] = filter;
@@ -486,6 +533,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
       });
     },
     removeDynamicFilter(index) {
+      invalidatePendingUrlRestore();
       dynamicFilters.update((current) => current.filter((_, i) => i !== index));
     },
 
@@ -506,6 +554,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
       rawQl = null,
     } = {}) {
       // Reset everything first so a hydrate is idempotent.
+      invalidatePendingUrlRestore();
       selectedWorkspaces.set([]);
       selectedStatuses.set([]);
       selectedPriorities.set([]);
@@ -539,6 +588,7 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
 
     // ===== Clear =====
     clearFilters() {
+      invalidatePendingUrlRestore();
       searchQuery.set('');
       selectedWorkspaces.set([]);
       selectedStatuses.set([]);

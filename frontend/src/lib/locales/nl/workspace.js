@@ -775,6 +775,8 @@ export default {
     savedFilterFieldUnavailable: 'Dit veld is niet meer beschikbaar. Vervang het of verwijder de rij.',
     savedFilterOperatorUnsupported: 'De vergelijking "{operator}" wordt niet meer ondersteund voor dit veld. Kies een ondersteunde vergelijking of verwijder de rij.',
     savedFilterInvalid: 'Dit opgeslagen filter gebruikt een optie die het huidige veld niet meer ondersteunt. Herstel of verwijder de betreffende rij voordat je het toepast.',
+    savedFilterMeaningChanged: 'Het herstellen van deze rij zou veranderen wat er wordt gefilterd. Selecteer de waarde opnieuw of verwijder de rij.',
+    savedFilterValidationPending: 'Dit opgeslagen filter wordt gevalideerd. Toepassen en Opslaan blijven uitgeschakeld totdat dit klaar is.',
     clearSearch: 'Zoekopdracht wissen',
 
     // Query editor

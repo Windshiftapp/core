@@ -14,7 +14,7 @@
   import { applyCollectionPrivacyToggle, buildCollectionAssociationUpdate } from './collectionService.js';
   import QlQueryBar from '../shared/QlQueryBar.svelte';
   import { createWorkItemSearchStore } from '../../stores/searchStore.svelte.js';
-  import { resolveQlFilterRow } from '../../utils/qlCompletion.js';
+  import { markFilterRowsPending, resolveQlFilterRow } from '../../utils/qlCompletion.js';
   import { createWorkItemSearchHandlers } from '../../composables/useWorkItemSearch.svelte.js';
   import {
     decorateWorkItems,
@@ -234,15 +234,17 @@
 
   // Saved filter_state can carry a completion snapshot from an older catalog.
   // Refresh both the field identity and its operator set before the rows are
-  // used for editing or execution.
+  // used for editing or execution. A catalog that is unavailable leaves the
+  // rows pending so nothing unvalidated can run.
   async function resolveSavedDynamicFilters(fields) {
     if (!Array.isArray(fields) || fields.length === 0) return [];
     try {
       const catalog = await queryLanguage.getCatalog();
+      if (!catalog) return markFilterRowsPending(fields, 'validation_failed');
       return fields.map((row) => resolveQlFilterRow(catalog, row));
     } catch (error) {
       surfaceError(error, { context: 'refreshSavedFilterMetadata', silent: true });
-      return fields;
+      return markFilterRowsPending(fields, 'validation_failed');
     }
   }
 
