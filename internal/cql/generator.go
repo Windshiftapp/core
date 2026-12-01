@@ -1993,6 +1993,10 @@ func (g *SQLGenerator) mapItemFieldName(fieldName string) (expr string, args []a
 		return CurrentCompletedAtExpr(prefix), nil, nil
 	case "due_date", "due-date", "duedate":
 		return prefix + "i.due_date", nil, nil
+	case "start_date", "start-date", "startdate":
+		return prefix + "i.start_date", nil, nil
+	case "end_date", "end-date", "enddate":
+		return prefix + "i.end_date", nil, nil
 
 	case "assignee", "assignee_id", "assigneeid":
 		return prefix + "i.assignee_id", nil, nil
