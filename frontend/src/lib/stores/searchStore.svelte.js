@@ -88,7 +88,9 @@ export function createWorkItemSearchStore({ allowEmptyQuery = false } = {}) {
     ],
     ([$ws, $st, $pr, $q, $df, $raw, $rawQl]) => {
       if ($raw) return $rawQl.trim().length > 0;
-      const hasDyn = $df.some(isFilterRowActive);
+      // A blocking row counts as an active filter so a search attempt surfaces
+      // the repair error instead of silently doing nothing.
+      const hasDyn = $df.some((row) => isFilterRowActive(row) || row.invalid === true);
       return $ws.length > 0 || $st.length > 0 || $pr.length > 0 || $q.trim().length > 0 || hasDyn;
     }
   );
