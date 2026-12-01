@@ -317,7 +317,9 @@
               } else if (isNullOperator(newOperator)) {
                 onchange?.(validateFilterRow({ ...filter, operator: newOperator, value: '', values: [], needsValueRepair: false, invalidReason: null }));
               } else {
-                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], needsValueRepair: false, invalidReason: null }));
+                // A scalar operator keeps the existing operand, so re-picking
+                // the operator must not certify a value that still needs repair.
+                onchange?.(validateFilterRow({ ...filter, operator: newOperator, values: [], invalidReason: null }));
               }
             }
           }}

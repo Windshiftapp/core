@@ -1,4 +1,4 @@
-import { filterRowHasOperand } from '../features/shared/filterOperators.js';
+import { filterRowHasOperand, isNullOperator } from '../features/shared/filterOperators.js';
 
 function normalize(value) {
   return String(value ?? '').toLowerCase();
@@ -174,21 +174,23 @@ export function resolveQlFilterRow(catalog, row) {
   // Keep an outstanding meaning change across resolves: the first resolve
   // rewrites the descriptor, so comparing it with itself would clear the flag
   // before the user has replaced the operand. The dedicated flag also survives
-  // a pending (catalog unavailable) pass, which rewrites invalidReason.
-  const alreadyNeedsValueRepair =
-    row.needsValueRepair === true || row.invalidReason === 'value_type_changed';
-  const meaningChanged =
-    alreadyNeedsValueRepair ||
-    (row.field != null &&
-      valueSerializedUnquoted(row.field) !== valueSerializedUnquoted(field) &&
-      filterRowHasOperand(row));
+  // a pending (catalog unavailable) pass, which rewrites invalidReason. Null
+  // checks have no operand, so their predicate is unchanged by a value-type
+  // shift.
+  const needsValueRepair =
+    !isNullOperator(row.operator) &&
+    (row.needsValueRepair === true ||
+      row.invalidReason === 'value_type_changed' ||
+      (row.field != null &&
+        valueSerializedUnquoted(row.field) !== valueSerializedUnquoted(field) &&
+        filterRowHasOperand(row)));
   return validateFilterRow({
     ...row,
     field,
     fieldStale: false,
     fieldUnavailable: false,
-    needsValueRepair: meaningChanged,
-    invalidReason: meaningChanged ? 'value_type_changed' : null,
+    needsValueRepair,
+    invalidReason: needsValueRepair ? 'value_type_changed' : null,
   });
 }
 

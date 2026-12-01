@@ -2283,7 +2283,7 @@ func (r *ItemRepository) GetCQLCustomFieldMapContext(ctx context.Context) (cql.C
 		if info.Kind == cql.CFKindLinking {
 			info.MirrorOfFieldID, info.AllowedTargetTypes = cql.LinkingFieldOptions(options)
 		}
-		cfMap[name] = info
+		cfMap.AddCustomField(name, info)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to iterate custom fields: %w", err)

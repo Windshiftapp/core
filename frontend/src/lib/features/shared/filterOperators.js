@@ -101,7 +101,14 @@ export function filterRowHasOperand(row) {
   if (!row) return false;
   if (isNullOperator(row.operator)) return true;
   if (isMultiValueOperator(row.operator)) {
-    return Boolean(row.values?.length) || String(row.value ?? '').trim() !== '';
+    if (row.values?.length) return true;
+    // Match the serializer's tokenization: a draft of "," has no values.
+    return (
+      String(row.value ?? '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean).length > 0
+    );
   }
   return row.value !== '' && row.value !== null && row.value !== undefined;
 }
