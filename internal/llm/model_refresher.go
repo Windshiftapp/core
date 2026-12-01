@@ -68,12 +68,13 @@ type openaiModelsResponse struct {
 	} `json:"data"`
 }
 
-// anthropicModelsResponse matches Anthropic's `/v1/models`. They use
-// `display_name` (not `name`) and don't expose context window in the list.
+// anthropicModelsResponse matches Anthropic's `/v1/models`.
 type anthropicModelsResponse struct {
 	Data []struct {
-		ID          string `json:"id"`
-		DisplayName string `json:"display_name"`
+		ID             string `json:"id"`
+		DisplayName    string `json:"display_name"`
+		MaxInputTokens int    `json:"max_input_tokens"`
+		MaxTokens      int    `json:"max_tokens"`
 	} `json:"data"`
 }
 
@@ -173,7 +174,12 @@ func setCatalogAuth(req *http.Request, scheme, apiKey string) {
 		if apiKey != "" {
 			req.Header.Set("x-api-key", apiKey)
 		}
-		req.Header.Set("anthropic-version", "2023-06-01")
+		// Keep the legacy version for Anthropic-compatible gateways.
+		version := "2023-06-01"
+		if req.URL.Hostname() == "api.anthropic.com" {
+			version = "2026-10-21"
+		}
+		req.Header.Set("anthropic-version", version)
 	case "google":
 		if apiKey != "" {
 			req.Header.Set("x-goog-api-key", apiKey)
@@ -255,7 +261,7 @@ func parseAnthropicModels(body []byte) ([]ModelInfo, error) {
 		if name == "" {
 			name = m.ID
 		}
-		out = append(out, ModelInfo{ID: m.ID, Name: name})
+		out = append(out, ModelInfo{ID: m.ID, Name: name, MaxTokens: m.MaxTokens, ContextWindow: m.MaxInputTokens})
 	}
 	return out, nil
 }

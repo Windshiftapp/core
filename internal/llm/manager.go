@@ -424,7 +424,8 @@ func (m *ConnectionManager) resolveModelLimits(providerType ProviderType, modelI
 		if entry, err := m.modelCache.Get(providerType); err == nil {
 			for _, mi := range entry.Models {
 				if mi.ID == modelID {
-					if mi.ContextWindow > 0 {
+					// Anthropic reports output and input limits independently.
+					if mi.ContextWindow > 0 || providerType == "anthropic" {
 						contextWindow = mi.ContextWindow
 						maxOutput = mi.MaxTokens
 					} else {

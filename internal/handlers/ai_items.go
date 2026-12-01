@@ -363,6 +363,14 @@ func (h *AIHandler) CatchMeUp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	briefing := resp.Choices[0].Message.Content
+	if strings.TrimSpace(briefing) == "" {
+		if resp.Choices[0].FinishReason == "length" {
+			respondServiceUnavailable(w, r, "AI service reached its output limit before returning a briefing.")
+			return
+		}
+		respondServiceUnavailable(w, r, "AI service returned no briefing text.")
+		return
+	}
 	respondJSONOK(w, CatchMeUpResponse{
 		Briefing: briefing,
 		ItemKey:  itemKey,

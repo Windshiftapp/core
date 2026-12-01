@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -237,15 +238,23 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	}
 	c.replay.set(replays, responseRequestOverrides(req, c.protocol))
 
-	maxTokens := int64(req.MaxTokens)
 	providerOptions, thinkingEnabled := c.callProviderOptions(req)
+	anthropicWithoutSampling := c.protocol == APIContractAnthropic && anthropicOmitsSampling(c.modelID)
+	maxTokens := int64(req.MaxTokens)
+	if maxTokens <= 0 && (thinkingEnabled || anthropicWithoutSampling) {
+		maxTokens = int64(ProviderConfigMaxOutputTokens(c.providerConfig))
+		if maxTokens <= 0 {
+			// Thinking and the visible answer share the same output budget.
+			maxTokens = 16_384
+		}
+	}
 	call := fantasy.Call{
 		Prompt:          prompt,
 		Tools:           toFantasyTools(req.Tools, req.EnablePromptCache),
 		ToolChoice:      toFantasyToolChoice(req.ToolChoice),
 		ProviderOptions: providerOptions,
 	}
-	if req.MaxTokens > 0 && (c.protocol != APIContractChatCompletions || c.completionTokens.useLegacy.Load()) {
+	if maxTokens > 0 && (c.protocol != APIContractChatCompletions || c.completionTokens.useLegacy.Load()) {
 		call.MaxOutputTokens = &maxTokens
 	}
 	if req.Temperature != 0 {
@@ -253,10 +262,7 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 		call.Temperature = &temperature
 	}
 	applyGenericCallOptions(&call, c.providerConfig)
-	if thinkingEnabled {
-		// Fantasy clears sampling parameters only on its explicit-budget
-		// thinking path. The effort path leaves them set, and Anthropic rejects
-		// temperature/top_p alongside thinking.
+	if thinkingEnabled || anthropicWithoutSampling {
 		call.Temperature = nil
 		call.TopP = nil
 	}
@@ -278,6 +284,26 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 		return nil, mapFantasyError(err)
 	}
 	return fromFantasyResponse(response)
+}
+
+// Claude Opus 4.7 and later Claude generations reject non-default sampling
+// parameters even without an explicit thinking configuration.
+func anthropicOmitsSampling(model string) bool {
+	switch model {
+	case "claude-opus-4-7", "claude-opus-4-8":
+		return true
+	}
+	parts := strings.SplitN(model, "-", 4)
+	if len(parts) < 3 || parts[0] != "claude" {
+		return false
+	}
+	switch parts[1] {
+	case "opus", "sonnet", "haiku", "fable", "mythos":
+	default:
+		return false
+	}
+	major, err := strconv.Atoi(parts[2])
+	return err == nil && major >= 5
 }
 
 // generate keeps Windshift's neutral endpoint request/response while allowing
