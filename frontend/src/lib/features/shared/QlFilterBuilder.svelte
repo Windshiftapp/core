@@ -7,7 +7,7 @@
   import { QLBuilder } from '../../utils/ql.js';
   import {
     completionFieldToFilterField,
-    resolveQlCompletionField,
+    resolveQlFilterRow,
   } from '../../utils/qlCompletion.js';
   import Button from '../../components/Button.svelte';
   import DynamicFieldFilter from '../items/DynamicFieldFilter.svelte';
@@ -28,6 +28,7 @@
   let filters = $state([]);
   let rawQl = $state('');
   let hydrationFailed = $state(false);
+  let initializing = $state(true);
   let catalog = $state(null);
 
   const builtQl = $derived(QLBuilder.buildQuery({ dynamicFields: filters }));
@@ -45,23 +46,23 @@
     const state = parseFilterState(filterState);
     if (state?.dynamicFields?.length) {
       const resolved = await ensureCatalog();
-      filters = state.dynamicFields.map((filter) => resolveRestoredFilter(filter, resolved));
+      // Saved rows can carry a completion snapshot from an older catalog.
+      // Refresh the field and operator set before the row is editable.
+      filters = state.dynamicFields.map((filter) => resolveQlFilterRow(resolved, filter));
       mode = 'builder';
+      initializing = false;
+      // Publish the refreshed rows so the parent stops holding a pre-upgrade
+      // query (for example one with an operator the backend removed).
+      emit();
       return;
     }
     if (rawQl.trim()) {
       mode = (await hydrateFromQl(rawQl)) ? 'builder' : 'raw';
+      initializing = false;
       return;
     }
     mode = 'builder';
-  }
-
-  // Saved rows can carry a completion snapshot from an older catalog. Resolve
-  // the field (and therefore its operator set) against the current catalog
-  // before the row can offer anything the backend has since removed.
-  function resolveRestoredFilter(filter, resolvedCatalog) {
-    const field = resolveQlCompletionField(resolvedCatalog, filter.field);
-    return field ? { ...filter, field } : filter;
+    initializing = false;
   }
 
   function parseFilterState(value) {
@@ -116,7 +117,7 @@
   }
 
   function selectBuilderMode() {
-    if (mode === 'builder') return;
+    if (initializing || mode === 'builder') return;
     void (async () => {
       if (await hydrateFromQl(rawQl)) {
         mode = 'builder';
@@ -126,7 +127,7 @@
   }
 
   function selectRawMode() {
-    if (mode === 'raw') return;
+    if (initializing || mode === 'raw') return;
     rawQl = builtQl;
     hydrationFailed = false;
     mode = 'raw';
@@ -134,6 +135,7 @@
   }
 
   function addFilter() {
+    if (initializing) return;
     filters = [...filters, { field: null, operator: '=', value: '', values: [] }];
     emit();
   }
@@ -149,6 +151,7 @@
   }
 
   function handleRawChange(value) {
+    if (initializing) return;
     rawQl = value;
     emit();
   }
@@ -228,10 +231,16 @@
         size="sm"
         icon={Plus}
         onclick={addFilter}
+        disabled={initializing}
         class="self-start"
       >
         {t('collections.addFieldFilter')}
       </Button>
+      {#if initializing}
+        <p class="text-xs text-ds-text-subtle" data-testid={testId('initializing')}>
+          {t('common.loading')}
+        </p>
+      {/if}
     </div>
   {:else}
     <div data-testid={testId('raw')}>

@@ -886,9 +886,13 @@ export class QLBuilder {
 
     // Wrap field ID in backticks to handle names with spaces (e.g. cf_Time Estimate)
     const fieldId = `\`${field.id}\``;
-    // The catalog value type decides literal quoting; the picker type only
-    // describes the UI control (for example an enum picker for projectId).
-    const valueType = field.valueType || field.type;
+    // User/reference values mix numeric IDs with named groups and usernames,
+    // so their formatter decides quoting per value. Other fields use the
+    // catalog value type (the enum picker for projectId is still numeric).
+    const valueType =
+      field.type === 'user' || field.type === 'reference'
+        ? field.type
+        : field.valueType || field.type;
 
     if (operator === 'IS NULL' || operator === 'IS NOT NULL') {
       return `${fieldId} ${operator}`;

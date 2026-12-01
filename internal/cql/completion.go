@@ -33,6 +33,9 @@ type CompletionField struct {
 }
 
 var (
+	// Ordered comparisons describe values (dates, rank, deadlines), not entity
+	// references. ID and user/team fields use equalityOperators even though
+	// their storage type is numeric.
 	equalityOperators = []string{"=", "!=", "IN", "NOT IN", "IS NULL", "IS NOT NULL"}
 	orderedOperators  = []string{"=", "!=", "<", "<=", ">", ">=", "IN", "NOT IN", "IS NULL", "IS NOT NULL"}
 	textOperators     = []string{"=", "!=", "~", "IN", "NOT IN", "IS NULL", "IS NOT NULL"}
@@ -41,13 +44,13 @@ var (
 	itemCompletionFields = []CompletionField{
 		{Name: "workspace", ValueType: "string", ValueSource: CompletionValuesWorkspaces, Operators: equalityOperators},
 		{Name: "workspaceKey", ValueType: "string", ValueSource: CompletionValuesWorkspaces, ValueField: "key", Operators: equalityOperators},
-		{Name: "workspaceId", Aliases: []string{"workspace_id"}, ValueType: "number", ValueSource: CompletionValuesWorkspaces, Operators: orderedOperators},
+		{Name: "workspaceId", Aliases: []string{"workspace_id"}, ValueType: "number", ValueSource: CompletionValuesWorkspaces, Operators: equalityOperators},
 		{Name: "status", ValueType: "string", ValueSource: CompletionValuesStatuses, Operators: equalityOperators},
-		{Name: "statusId", Aliases: []string{"status_id"}, ValueType: "number", ValueSource: CompletionValuesStatuses, Operators: orderedOperators},
+		{Name: "statusId", Aliases: []string{"status_id"}, ValueType: "number", ValueSource: CompletionValuesStatuses, Operators: equalityOperators},
 		{Name: "statusCategory", Aliases: []string{"status_category"}, ValueType: "string", ValueSource: CompletionValuesStatusCategories, Operators: equalityOperators},
 		{Name: "statusCompleted", Aliases: []string{"status_completed"}, ValueType: "boolean", Operators: booleanOperators},
 		{Name: "priority", ValueType: "string", ValueSource: CompletionValuesPriorities, Operators: equalityOperators},
-		{Name: "priorityId", Aliases: []string{"priority_id"}, ValueType: "number", ValueSource: CompletionValuesPriorities, Operators: orderedOperators},
+		{Name: "priorityId", Aliases: []string{"priority_id"}, ValueType: "number", ValueSource: CompletionValuesPriorities, Operators: equalityOperators},
 		{Name: "title", ValueType: "string", Operators: textOperators},
 		{Name: "description", ValueType: "string", Operators: textOperators},
 		{Name: "createdAt", Aliases: []string{"created", "created_at"}, ValueType: "date", Operators: orderedOperators},
@@ -64,15 +67,15 @@ var (
 		{Name: "milestoneId", Aliases: []string{"milestone_id"}, ValueType: "number", ValueSource: CompletionValuesMilestones, Operators: equalityOperators},
 		{Name: "milestoneName", ValueType: "string", ValueSource: CompletionValuesMilestones, Operators: textOperators},
 		{Name: "iteration", ValueType: "string", ValueSource: CompletionValuesIterations, Operators: equalityOperators},
-		{Name: "iterationId", Aliases: []string{"iteration_id"}, ValueType: "number", ValueSource: CompletionValuesIterations, Operators: orderedOperators},
+		{Name: "iterationId", Aliases: []string{"iteration_id"}, ValueType: "number", ValueSource: CompletionValuesIterations, Operators: equalityOperators},
 		{Name: "iterationName", ValueType: "string", ValueSource: CompletionValuesIterations, Operators: equalityOperators},
 		{Name: "project", ValueType: "string", ValueSource: CompletionValuesProjects, Operators: equalityOperators},
-		{Name: "projectId", Aliases: []string{"project_id"}, ValueType: "number", ValueSource: CompletionValuesProjects, Operators: orderedOperators},
+		{Name: "projectId", Aliases: []string{"project_id"}, ValueType: "number", ValueSource: CompletionValuesProjects, Operators: equalityOperators},
 		{Name: "projectName", ValueType: "string", ValueSource: CompletionValuesProjects, Operators: equalityOperators},
 		{Name: "timeProject", Aliases: []string{"timeProjectId", "time_project_id"}, ValueType: "string", Operators: equalityOperators},
 		{Name: "inheritProject", Aliases: []string{"inherit_project"}, ValueType: "boolean", Operators: booleanOperators},
 		{Name: "itemType", ValueType: "string", ValueSource: CompletionValuesItemTypes, Operators: equalityOperators},
-		{Name: "itemTypeId", Aliases: []string{"item_type_id"}, ValueType: "number", ValueSource: CompletionValuesItemTypes, Operators: orderedOperators},
+		{Name: "itemTypeId", Aliases: []string{"item_type_id"}, ValueType: "number", ValueSource: CompletionValuesItemTypes, Operators: equalityOperators},
 		{Name: "itemTypeName", ValueType: "string", ValueSource: CompletionValuesItemTypes, Operators: equalityOperators},
 		{Name: "type", ValueType: "string", ValueSource: CompletionValuesItemTypes, Operators: equalityOperators},
 		{Name: "requestType", Aliases: []string{"request_type"}, ValueType: "string", Operators: equalityOperators},
@@ -89,7 +92,7 @@ var (
 		{Name: "slaCompleted", Aliases: []string{"sla_completed"}, ValueType: "boolean", Operators: booleanOperators},
 		{Name: "slaDeadline", Aliases: []string{"sla_deadline"}, ValueType: "date", Operators: orderedOperators},
 		{Name: "rank", ValueType: "number", Operators: orderedOperators},
-		{Name: "id", ValueType: "number", Operators: orderedOperators},
+		{Name: "id", ValueType: "number", Operators: equalityOperators},
 		{Name: "key", ValueType: "string", Operators: equalityOperators},
 		{Name: "label", Aliases: []string{"labels"}, ValueType: "string", ValueSource: CompletionValuesLabels, Operators: textOperators},
 	}

@@ -13,16 +13,57 @@ function matchesField(field, identifier) {
   );
 }
 
+// The filter-row control type. Value sources that need a picker render as
+// enums/users while still keeping the backend value type for serialization.
+export function qlFilterType(field) {
+  const source = field?.value_help?.source;
+  if (source === 'users' || source === 'teams') return 'user';
+  if (source) return 'enum';
+  if (field?.value_type === 'string') return 'text';
+  return field?.value_type || field?.field_type || 'text';
+}
+
 export function resolveQlCompletionField(catalog, filterField) {
   if (!filterField || !catalog) return null;
-  const identifiers = [filterField.id, filterField.name];
+  const fields = catalog.fields || [];
+  const stableIdentifiers = [];
   if (filterField.customFieldId != null) {
-    identifiers.unshift(`cfid_${filterField.customFieldId}`);
+    stableIdentifiers.push(`cfid_${filterField.customFieldId}`);
   }
-  const match = (catalog.fields || []).find((field) =>
-    identifiers.some((identifier) => identifier && matchesField(field, identifier))
+  if (filterField.id != null) stableIdentifiers.push(String(filterField.id));
+
+  // Stable names first, then aliases, so a cfid_<id> never loses to a built-in
+  // field whose display label happens to match. The label is last resort.
+  let match = fields.find((field) =>
+    stableIdentifiers.some((identifier) => normalize(field.name) === normalize(identifier))
   );
-  return match ? completionFieldToFilterField(match) : null;
+  if (!match) {
+    match = fields.find((field) =>
+      stableIdentifiers.some((identifier) =>
+        (field.aliases || []).some((alias) => normalize(alias) === normalize(identifier))
+      )
+    );
+  }
+  if (!match && filterField.name) {
+    match = fields.find((field) => matchesField(field, filterField.name));
+  }
+  if (!match) return null;
+  const resolved = completionFieldToFilterField(match);
+  resolved.type = qlFilterType(match);
+  return resolved;
+}
+
+// Refresh one saved filter row. The current catalog wins for both the field
+// identity and its operator set; a removed operator falls back to the field's
+// first supported operator.
+export function resolveQlFilterRow(catalog, row) {
+  if (!row) return row;
+  const field = resolveQlCompletionField(catalog, row.field);
+  if (!field) return row;
+  const operators = field.completion?.operators || [];
+  const operator =
+    operators.length > 0 && !operators.includes(row.operator) ? operators[0] : row.operator;
+  return { ...row, field, operator };
 }
 
 // A saved filter can carry an old completion snapshot. When a current catalog

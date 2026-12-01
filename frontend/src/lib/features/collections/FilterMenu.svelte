@@ -19,14 +19,16 @@
   import FilterBuilderModal from './FilterBuilderModal.svelte';
   import { isFilterRowActive } from '../shared/filterOperators.js';
   import { queues } from '../../api/queues.js';
+  import { queryLanguage } from '../../api/queryLanguage.js';
   import { t } from '../../stores/i18n.svelte.js';
-  import { successToast, warningToast } from '../../stores/toasts.svelte.js';
+  import { successToast, surfaceError, warningToast } from '../../stores/toasts.svelte.js';
   import { collectionPreferences } from '../../stores/collectionPreferences.svelte.js';
   import { collectionStore } from '../../stores/collectionContext.svelte.js';
   import { workspaceDataStore } from '../../stores/workspaceDataStore.svelte.js';
   import { workspacePermissions } from '../../stores/workspacePermissions.svelte.js';
   import { authStore } from '../../stores/auth.svelte.js';
   import { QLBuilder } from '../../utils/ql.js';
+  import { resolveQlFilterRow } from '../../utils/qlCompletion.js';
   import {
     addSavedFilter,
     normalizeSavedFilters,
@@ -273,12 +275,48 @@
     open = false;
   }
 
-  function applyShared(view) {
-    applyRows(parseRows(view.filter_state), view.ql);
+  let catalogPromise = null;
+
+  function savedFilterCatalog() {
+    if (!catalogPromise) {
+      catalogPromise = queryLanguage.getCatalog().catch((error) => {
+        surfaceError(error, { context: 'refreshSavedFilterMetadata', silent: true });
+        catalogPromise = null;
+        return null;
+      });
+    }
+    return catalogPromise;
   }
 
-  function applyPersonal(entry) {
-    applyRows(entry.rows, entry.ql);
+  // Saved views can carry a completion snapshot from an older catalog. Refresh
+  // the field and operator set before applying them, and rebuild the query when
+  // anything changed so an operator the backend dropped never runs.
+  async function applySavedRows(rows, storedQl) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      applyRows(rows, storedQl);
+      return;
+    }
+    const catalog = await savedFilterCatalog();
+    let changed = false;
+    const resolved = catalog
+      ? rows.map((row) => {
+          const next = resolveQlFilterRow(catalog, row);
+          if (next !== row) changed = true;
+          return next;
+        })
+      : rows;
+    const ql = changed
+      ? QLBuilder.buildQuery({ dynamicFields: resolved }) || storedQl
+      : storedQl;
+    applyRows(resolved, ql);
+  }
+
+  async function applyShared(view) {
+    await applySavedRows(parseRows(view.filter_state), view.ql);
+  }
+
+  async function applyPersonal(entry) {
+    await applySavedRows(entry.rows, entry.ql);
   }
 
   function openBuilder(saveMode) {

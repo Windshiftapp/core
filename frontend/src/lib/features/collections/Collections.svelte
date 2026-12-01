@@ -1,9 +1,10 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { collections } from '../../api/collections.js';
+  import { queryLanguage } from '../../api/queryLanguage.js';
   import { navigate } from '../../router.js';
   import { t } from '../../stores/i18n.svelte.js';
-  import { errorToast, warningToast } from '../../stores/toasts.svelte.js';
+  import { errorToast, surfaceError, warningToast } from '../../stores/toasts.svelte.js';
   import Filter from '@tabler/icons-svelte-runes/icons/filter';
   import Search from '@tabler/icons-svelte-runes/icons/search';
   import Card from '../../components/Card.svelte';
@@ -13,6 +14,7 @@
   import { applyCollectionPrivacyToggle, buildCollectionAssociationUpdate } from './collectionService.js';
   import QlQueryBar from '../shared/QlQueryBar.svelte';
   import { createWorkItemSearchStore } from '../../stores/searchStore.svelte.js';
+  import { resolveQlFilterRow } from '../../utils/qlCompletion.js';
   import { createWorkItemSearchHandlers } from '../../composables/useWorkItemSearch.svelte.js';
   import {
     decorateWorkItems,
@@ -208,12 +210,15 @@
     const filterState = parseFilterState(collection.filter_state);
 
     if (filterState) {
+      const dynamicFields = await resolveSavedDynamicFilters(
+        Array.isArray(filterState.dynamicFields) ? filterState.dynamicFields : []
+      );
       store.hydrate({
         workspaces: Array.isArray(filterState.workspaces) ? filterState.workspaces : [],
         statuses: Array.isArray(filterState.statuses) ? filterState.statuses : [],
         priorities: Array.isArray(filterState.priorities) ? filterState.priorities : [],
         search: filterState.search || '',
-        dynamicFields: Array.isArray(filterState.dynamicFields) ? filterState.dynamicFields : [],
+        dynamicFields,
       });
     } else if (storedQl.trim()) {
       // Legacy collection with QL but no persisted builder state. Try to
@@ -224,6 +229,20 @@
       await store.tryHydrateFromQl(storedQl);
     } else {
       store.hydrate({});
+    }
+  }
+
+  // Saved filter_state can carry a completion snapshot from an older catalog.
+  // Refresh both the field identity and its operator set before the rows are
+  // used for editing or execution.
+  async function resolveSavedDynamicFilters(fields) {
+    if (!Array.isArray(fields) || fields.length === 0) return [];
+    try {
+      const catalog = await queryLanguage.getCatalog();
+      return fields.map((row) => resolveQlFilterRow(catalog, row));
+    } catch (error) {
+      surfaceError(error, { context: 'refreshSavedFilterMetadata', silent: true });
+      return fields;
     }
   }
 

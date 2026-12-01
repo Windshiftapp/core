@@ -7,7 +7,7 @@
   import { getBuiltinField, BUILTIN_FIELDS } from '../stores/fieldConfig.js';
   import BasePicker from './BasePicker.svelte';
   import { controlSizeClasses } from '../utils/controlSizes.js';
-  import { completionFieldToFilterField } from '../utils/qlCompletion.js';
+  import { completionFieldToFilterField, qlFilterType } from '../utils/qlCompletion.js';
 
   // 'ql-filter' is sourced from the backend query-language catalog; every
   // other context derives its choices from the shared built-in field catalog's
@@ -124,15 +124,6 @@
       .join(' ');
   }
 
-  // Normalize the QL value type to the vocabulary the filter rows render.
-  function catalogFilterType(field) {
-    const source = field.value_help?.source;
-    if (source === 'users' || source === 'teams') return 'user';
-    if (source) return 'enum';
-    if (field.value_type === 'string') return 'text';
-    return field.value_type || 'text';
-  }
-
   function builtinForCatalogField(field) {
     for (const name of [field.name, ...(field.aliases || [])]) {
       const builtin = getBuiltinField(name);
@@ -160,7 +151,7 @@
       descriptors.push({
         ...completionFieldToFilterField(field),
         name: qlFieldName(field, builtin),
-        type: catalogFilterType(field),
+        type: qlFilterType(field),
         category: builtin?.category || 'other',
       });
     }
