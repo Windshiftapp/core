@@ -120233,6 +120233,9 @@
             },
             "description": "List item SCM links response."
           },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequestError"
+          },
           "401": {
             "$ref": "#/components/responses/AuthenticationError"
           },

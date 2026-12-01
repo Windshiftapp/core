@@ -740,28 +740,28 @@ type ItemReference struct {
 	ItemNumber   int
 }
 
-// VisibleItemID resolves an item reference and returns the item id after
-// applying the canonical item-read contract: view permission or active
-// approver membership, plus workspace-admin authority when the workspace is
-// inactive. Missing and hidden items both return repository.ErrNotFound so
-// callers do not leak existence.
-func (s *ItemApplicationService) VisibleItemID(ctx context.Context, userID int, reference ItemReference) (int, error) {
-	itemID := reference.ID
+// VisibleItem resolves an item reference and returns the item id and owning
+// workspace id after applying the canonical item-read contract: view
+// permission or active approver membership, plus workspace-admin authority
+// when the workspace is inactive. Missing and hidden items both return
+// repository.ErrNotFound so callers do not leak existence.
+func (s *ItemApplicationService) VisibleItem(ctx context.Context, userID int, reference ItemReference) (itemID, workspaceID int, err error) {
+	itemID = reference.ID
 	if itemID == 0 {
-		id, err := s.items.FindIDByKeyAndNumber(reference.WorkspaceKey, reference.ItemNumber)
+		itemID, err = s.items.FindIDByKeyAndNumber(reference.WorkspaceKey, reference.ItemNumber)
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		itemID = id
 	}
-	workspaceID, workspaceActive, err := s.items.GetWorkspaceIDAndActive(itemID)
+	var workspaceActive bool
+	workspaceID, workspaceActive, err = s.items.GetWorkspaceIDAndActive(itemID)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err := s.requireItemVisible(ctx, userID, itemID, workspaceID, workspaceActive); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return itemID, nil
+	return itemID, workspaceID, nil
 }
 
 // requireItemVisible applies the item-read visibility contract to an item
