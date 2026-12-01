@@ -54,6 +54,8 @@ var (
 		{Name: "updatedAt", Aliases: []string{"updated", "updated_at"}, ValueType: "date", Operators: orderedOperators},
 		{Name: "completed_at", ValueType: "date", Operators: orderedOperators},
 		{Name: "dueDate", Aliases: []string{"due_date", "due-date"}, ValueType: "date", Operators: orderedOperators},
+		{Name: "startDate", Aliases: []string{"start_date", "start-date"}, ValueType: "date", Operators: orderedOperators},
+		{Name: "endDate", Aliases: []string{"end_date", "end-date"}, ValueType: "date", Operators: orderedOperators},
 		{Name: "assignee", Aliases: []string{"assigneeId", "assignee_id"}, ValueType: "number", ValueSource: CompletionValuesUsers, Operators: equalityOperators},
 		{Name: "team", Aliases: []string{"teamId", "team_id"}, ValueType: "number", ValueSource: CompletionValuesTeams, Operators: equalityOperators},
 		{Name: "creator", Aliases: []string{"creatorId", "creator_id"}, ValueType: "number", ValueSource: CompletionValuesUsers, Operators: equalityOperators},
