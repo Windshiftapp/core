@@ -152,7 +152,7 @@ func jiraIssueImportJQL(projectKey string, openIssuesOnly, rankOrdered bool) str
 		// locally. The remaining fields make unranked/tied results deterministic.
 		orderBy = "Rank ASC, created ASC, key ASC"
 	}
-	return fmt.Sprintf("project = %s%s ORDER BY %s", projectKey, statusClause, orderBy)
+	return fmt.Sprintf("project = %q%s ORDER BY %s", projectKey, statusClause, orderBy)
 }
 
 // getJiraIssueKeysInImportOrder lists a project's issue keys in Rank order and
