@@ -886,13 +886,16 @@ export class QLBuilder {
 
     // Wrap field ID in backticks to handle names with spaces (e.g. cf_Time Estimate)
     const fieldId = `\`${field.id}\``;
+    // The catalog value type decides literal quoting; the picker type only
+    // describes the UI control (for example an enum picker for projectId).
+    const valueType = field.valueType || field.type;
 
     if (operator === 'IS NULL' || operator === 'IS NOT NULL') {
       return `${fieldId} ${operator}`;
     }
 
     if ((operator === 'IN' || operator === 'NOT IN') && values && values.length > 0) {
-      const valuesList = values.map((v) => QLBuilder.formatValue(v, field.type)).join(', ');
+      const valuesList = values.map((v) => QLBuilder.formatValue(v, valueType)).join(', ');
       return `${fieldId} ${operator} (${valuesList})`;
     }
 
@@ -903,7 +906,7 @@ export class QLBuilder {
         .filter((v) => v);
       if (valueList.length > 0) {
         const formattedValues = valueList
-          .map((v) => QLBuilder.formatValue(v, field.type))
+          .map((v) => QLBuilder.formatValue(v, valueType))
           .join(', ');
         return `${fieldId} ${operator} (${formattedValues})`;
       }
@@ -912,7 +915,7 @@ export class QLBuilder {
 
     if (!value && value !== 0 && value !== false) return null;
 
-    const formattedValue = QLBuilder.formatValue(value, field.type);
+    const formattedValue = QLBuilder.formatValue(value, valueType);
 
     if (operator === '~') {
       return `${fieldId} ~ ${formattedValue}`;

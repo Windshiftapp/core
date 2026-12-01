@@ -5,7 +5,10 @@
   import { t } from '../../stores/i18n.svelte.js';
   import { queryLanguage } from '../../api/queryLanguage.js';
   import { QLBuilder } from '../../utils/ql.js';
-  import { completionFieldToFilterField } from '../../utils/qlCompletion.js';
+  import {
+    completionFieldToFilterField,
+    resolveQlCompletionField,
+  } from '../../utils/qlCompletion.js';
   import Button from '../../components/Button.svelte';
   import DynamicFieldFilter from '../items/DynamicFieldFilter.svelte';
   import QlQueryBar from './QlQueryBar.svelte';
@@ -41,7 +44,8 @@
     rawQl = qlQuery ?? '';
     const state = parseFilterState(filterState);
     if (state?.dynamicFields?.length) {
-      filters = state.dynamicFields;
+      const resolved = await ensureCatalog();
+      filters = state.dynamicFields.map((filter) => resolveRestoredFilter(filter, resolved));
       mode = 'builder';
       return;
     }
@@ -50,6 +54,14 @@
       return;
     }
     mode = 'builder';
+  }
+
+  // Saved rows can carry a completion snapshot from an older catalog. Resolve
+  // the field (and therefore its operator set) against the current catalog
+  // before the row can offer anything the backend has since removed.
+  function resolveRestoredFilter(filter, resolvedCatalog) {
+    const field = resolveQlCompletionField(resolvedCatalog, filter.field);
+    return field ? { ...filter, field } : filter;
   }
 
   function parseFilterState(value) {

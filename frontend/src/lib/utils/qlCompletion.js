@@ -13,7 +13,25 @@ function matchesField(field, identifier) {
   );
 }
 
+export function resolveQlCompletionField(catalog, filterField) {
+  if (!filterField || !catalog) return null;
+  const identifiers = [filterField.id, filterField.name];
+  if (filterField.customFieldId != null) {
+    identifiers.unshift(`cfid_${filterField.customFieldId}`);
+  }
+  const match = (catalog.fields || []).find((field) =>
+    identifiers.some((identifier) => identifier && matchesField(field, identifier))
+  );
+  return match ? completionFieldToFilterField(match) : null;
+}
+
+// A saved filter can carry an old completion snapshot. When a current catalog
+// is available it wins, so pickers never offer operators the backend dropped.
 export function findQlCompletionField(catalog, filterField) {
+  if (catalog) {
+    const resolved = resolveQlCompletionField(catalog, filterField);
+    if (resolved) return resolved.completion;
+  }
   if (filterField?.completion) return filterField.completion;
 
   const identifiers = [filterField?.id];
@@ -38,6 +56,9 @@ export function completionFieldToFilterField(field) {
     customFieldId: customFieldId ? Number(customFieldId) : undefined,
     name: field?.label || field?.name || '',
     type: field?.field_type || field?.value_type || 'text',
+    // Keep the backend value type separate from the display type so ID
+    // filters serialize unquoted even when their UI uses an enum picker.
+    valueType: field?.value_type || '',
     description: field?.description || '',
     isCustom: Boolean(customFieldId),
     completion: field,
