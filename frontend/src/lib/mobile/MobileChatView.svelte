@@ -1,10 +1,10 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import Send from '@lucide/svelte/icons/send';
   import IconMessageChatbot from '@tabler/icons-svelte-runes/icons/message-chatbot';
   import Loader from '@lucide/svelte/icons/loader';
-  import Trash2 from '@lucide/svelte/icons/trash-2';
+  import Plus from '@lucide/svelte/icons/plus';
   import { chatStore, preprocessItemKeys } from '../stores/chatStore.svelte.js';
   import { buildChatContext } from '../features/chat/chatContext.js';
   import { currentRoute, navigate } from '../router.js';
@@ -12,25 +12,23 @@
   import Textarea from '../components/Textarea.svelte';
   import { t } from '../stores/i18n.svelte.js';
 
-  let text = $state('');
   let scrollEl = $state(null);
 
-  const messages = $derived(chatStore.messages);
-  const loading = $derived(chatStore.loading);
-  const conversationLoading = $derived(chatStore.conversationLoading);
+  const isGeneral = $derived(chatStore.sessionType === 'general');
+  const messages = $derived(isGeneral ? chatStore.messages : []);
+  const loading = $derived(isGeneral && chatStore.loading);
+  const ready = $derived(isGeneral && chatStore.ready);
 
   function back() {
     if (window.history.length > 1) window.history.back();
     else navigate('/m');
   }
 
-  async function send() {
-    const t = text.trim();
-    if (!t || loading || conversationLoading) return;
-    text = '';
+  function send() {
+    if (!chatStore.draft.trim() || !ready) return;
     // Same global chatStore the desktop drives; context is derived from the
     // current route (general assistant on the mobile surface).
-    chatStore.sendMessage(t, buildChatContext($currentRoute));
+    void chatStore.sendMessage(chatStore.draft, buildChatContext($currentRoute));
   }
 
   function onKeydown(e) {
@@ -50,21 +48,25 @@
     });
   });
 
-  onMount(() => {
-    chatStore.loadConnections();
-    void chatStore.startNewGeneralChat();
+  $effect(() => {
+    if (!chatStore.identity) return;
+    // A pending Standard switch from the desktop can complete after we mount.
+    void chatStore.sessionType;
+    untrack(() => {
+      void chatStore.loadConnections();
+      void chatStore.loadGeneralHistory();
+    });
   });
+
+  onDestroy(() => void chatStore.flushDraft());
 </script>
 
 <div class="chat">
 <header class="chat-header" data-testid="mobile-chat-header">
   <button class="back" onclick={back} aria-label={t('common.back')} type="button"><ChevronLeft size={24} /></button>
   <span class="title"><IconMessageChatbot size={17} /> {t('mobile.chat.title')}</span>
-  {#if messages.length > 0}
-    <button class="clear" onclick={() => chatStore.clearHistory()} aria-label={t('mobile.chat.clear')} type="button"><Trash2 size={18} /></button>
-  {:else}
-    <span class="spacer"></span>
-  {/if}
+  <button class="new-chat" onclick={() => chatStore.startNewGeneralChat()} disabled={!ready}
+    aria-label={t('mobile.chat.newChat')} data-testid="agent-chat-new-general" type="button"><Plus size={20} /></button>
 </header>
 
 <div class="messages" bind:this={scrollEl} data-testid="mobile-chat-messages">
@@ -105,18 +107,22 @@
   {#if loading}
     <div class="msg assistant thinking" data-testid="chat-thinking"><Loader class="spin" size={16} /> {t('mobile.chat.thinking')}</div>
   {/if}
+  {#if chatStore.conversationError || chatStore.draftError}
+    <p class="err" role="alert">{chatStore.conversationError || t('mobile.chat.draftSaveFailed')}</p>
+  {/if}
 </div>
 
 <form class="composer" onsubmit={(e) => { e.preventDefault(); send(); }}>
   <Textarea
-    bind:value={text}
+    bind:value={() => chatStore.draft, chatStore.setDraft}
     onkeydown={onKeydown}
     placeholder={t('mobile.chat.placeholder')}
     rows={1}
     data-testid="chat-input"
     class="mobile-chat-input"
+    disabled={!ready}
   />
-  <button class="send" disabled={!text.trim() || loading || conversationLoading} data-testid="chat-send" aria-label={t('mobile.chat.send')} type="submit">
+  <button class="send" disabled={!chatStore.draft.trim() || !ready} data-testid="chat-send" aria-label={t('mobile.chat.send')} type="submit">
     <Send size={18} />
   </button>
 </form>
@@ -134,13 +140,13 @@
     padding-top: calc(env(safe-area-inset-top, 0px) + 0.5rem);
     background-color: var(--ds-surface); border-bottom: 1px solid var(--ds-border);
   }
-  .back, .clear {
+  .back, .new-chat {
     display: inline-flex; align-items: center; justify-content: center;
     width: 36px; height: 36px; border: none; background: transparent; color: var(--ds-text); cursor: pointer; flex-shrink: 0;
   }
   .back { margin-left: -6px; }
   .title { flex: 1; display: inline-flex; align-items: center; gap: 0.4rem; font-size: 1.0625rem; font-weight: var(--font-semibold, 600); color: var(--ds-text); }
-  .spacer { width: 36px; flex-shrink: 0; }
+  .new-chat:disabled { opacity: 0.5; }
 
   .messages {
     flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;

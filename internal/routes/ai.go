@@ -19,6 +19,8 @@ func RegisterAIRoutes(deps *Deps) {
 	api.HandleH("POST /ai/chat", auth(deps.AIRateLimiter.Limit(http.HandlerFunc(deps.AI.AI.Chat))))
 	api.HandleH("GET /ai/sessions", auth(http.HandlerFunc(deps.AI.AI.ListAgentSessions)))
 	api.HandleH("GET /ai/sessions/general", auth(http.HandlerFunc(deps.AI.AI.GetGeneralSession)))
+	api.HandleH("PUT /ai/sessions/general/{id}/draft", auth(http.HandlerFunc(deps.AI.AI.SaveGeneralDraft)))
+	api.HandleH("POST /ai/sessions/general/{id}/reset", auth(http.HandlerFunc(deps.AI.AI.ResetGeneralSession)))
 	api.HandleH("GET /ai/sessions/{id}/messages", auth(http.HandlerFunc(deps.AI.AI.ListAgentMessages)))
 	api.HandleH("POST /ai/sessions/{id}/archive", auth(http.HandlerFunc(deps.AI.AI.ArchiveAgentSession)))
 	api.HandleH("GET /workspaces/{workspaceId}/available-standard-agents", auth(http.HandlerFunc(deps.AI.AI.ListAvailableStandardAgents)))

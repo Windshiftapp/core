@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Assistente',
-      clear: 'Limpar conversa',
+      newChat: 'Nova conversa',
+      draftSaveFailed: 'Não foi possível salvar o rascunho.',
       intro: 'Pergunte sobre seu trabalho',
       help: 'O assistente pode pesquisar itens, resumir e ajudar você a planejar.',
       review: 'Esta resposta pode precisar de revisão.',

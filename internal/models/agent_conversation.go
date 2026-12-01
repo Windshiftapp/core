@@ -16,6 +16,7 @@ type AgentSession struct {
 	WorkspaceID    *int                      `json:"workspace_id,omitempty"`
 	AgentProfileID *int                      `json:"agent_profile_id,omitempty"`
 	Title          string                    `json:"title"`
+	DraftText      string                    `json:"-"`
 	ArchivedAt     *time.Time                `json:"archived_at,omitempty"`
 	CreatedAt      time.Time                 `json:"created_at"`
 	UpdatedAt      time.Time                 `json:"updated_at"`

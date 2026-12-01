@@ -19,23 +19,28 @@ export const ai = {
     ),
   acceptDependencies: (iterationId, suggestions) =>
     post(`/ai/iterations/${iterationId}/accept-dependencies`, { suggestions }),
-  chat: (message, connectionId, sessionId, context, historyAfterMessageId) =>
+  chat: (message, connectionId, sessionId, context) =>
     post('/ai/chat', {
       message,
       ...(connectionId ? { connection_id: connectionId } : {}),
       ...(sessionId ? { session_id: sessionId } : {}),
-      ...(historyAfterMessageId ? { history_after_message_id: historyAfterMessageId } : {}),
       ...(context && Object.keys(context).length ? { context } : {}),
     }),
-  getGeneralSession: () => get('/ai/sessions/general'),
-  listSessions: (includeArchived = false) =>
-    get(`/ai/sessions${includeArchived ? '?include_archived=true' : ''}`),
-  getSessionMessages: (sessionId) => get(`/ai/sessions/${sessionId}/messages`),
-  archiveSession: (sessionId) => post(`/ai/sessions/${sessionId}/archive`),
-  listAvailableStandardAgents: (workspaceId) =>
-    get(`/workspaces/${workspaceId}/available-standard-agents`),
-  createStandardSession: (workspaceId, data) =>
-    post(`/workspaces/${workspaceId}/agent-sessions`, data),
+  getGeneralSession: (options = {}) => get('/ai/sessions/general', options),
+  saveGeneralDraft: (sessionId, draft, options = {}) =>
+    put(`/ai/sessions/general/${sessionId}/draft`, { draft }, options),
+  resetGeneralSession: (sessionId, options = {}) =>
+    post(`/ai/sessions/general/${sessionId}/reset`, undefined, options),
+  listSessions: (includeArchived = false, options = {}) =>
+    get(`/ai/sessions${includeArchived ? '?include_archived=true' : ''}`, options),
+  getSessionMessages: (sessionId, options = {}) =>
+    get(`/ai/sessions/${sessionId}/messages`, options),
+  archiveSession: (sessionId, options = {}) =>
+    post(`/ai/sessions/${sessionId}/archive`, undefined, options),
+  listAvailableStandardAgents: (workspaceId, options = {}) =>
+    get(`/workspaces/${workspaceId}/available-standard-agents`, options),
+  createStandardSession: (workspaceId, data, options = {}) =>
+    post(`/workspaces/${workspaceId}/agent-sessions`, data, options),
   dailyBriefing: () => get('/ai/daily-briefing'),
 };
 
@@ -60,7 +65,7 @@ export const llmConnections = {
 
 export const llmProviders = {
   getProviders: () => get('/llm/providers'),
-  getEnabled: () => get('/llm/connections'),
+  getEnabled: (options = {}) => get('/llm/connections', options),
   refreshModels: (type, options = {}) =>
     post(`/admin/llm/providers/${encodeURIComponent(type)}/refresh-models`, options),
 };

@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Assistant',
-      clear: 'Effacer la conversation',
+      newChat: 'Nouvelle conversation',
+      draftSaveFailed: 'Impossible d’enregistrer le brouillon.',
       intro: 'Posez vos questions sur votre travail',
       help: 'L’assistant peut rechercher des éléments, résumer et vous aider à planifier.',
       review: 'Cette réponse peut nécessiter une vérification.',

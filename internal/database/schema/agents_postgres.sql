@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
     workspace_id INTEGER REFERENCES workspaces(id) ON DELETE CASCADE,
     agent_profile_id INTEGER, -- soft ref: archived profiles remain transcript-attributable
     title TEXT NOT NULL DEFAULT '',
+    draft_text TEXT NOT NULL DEFAULT '',
     archived_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -82,7 +83,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
     )
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_sessions_general_owner
-    ON agent_sessions(owner_user_id) WHERE session_type = 'general';
+    ON agent_sessions(owner_user_id) WHERE session_type = 'general' AND archived_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_agent_sessions_owner_updated
     ON agent_sessions(owner_user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_sessions_workspace

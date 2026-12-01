@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Assistant',
-      clear: 'Clear conversation',
+      newChat: 'New chat',
+      draftSaveFailed: 'Couldn’t save the draft.',
       intro: 'Ask about your work',
       help: 'The assistant can search items, summarize, and help you plan.',
       review: 'This answer may need review.',

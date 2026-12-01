@@ -22,6 +22,11 @@ type availableStandardAgent struct {
 	Purpose   string `json:"purpose,omitempty"`
 }
 
+type generalSessionResponse struct {
+	*models.AgentSession
+	Draft string `json:"draft"`
+}
+
 func (h *AIHandler) GetGeneralSession(w http.ResponseWriter, r *http.Request) {
 	user, ok := RequireAuth(w, r)
 	if !ok {
@@ -32,7 +37,62 @@ func (h *AIHandler) GetGeneralSession(w http.ResponseWriter, r *http.Request) {
 		respondInternalError(w, r, err)
 		return
 	}
-	respondJSONOK(w, session)
+	w.Header().Set("Cache-Control", "no-store")
+	respondJSONOK(w, generalSessionResponse{session, session.DraftText})
+}
+
+func (h *AIHandler) SaveGeneralDraft(w http.ResponseWriter, r *http.Request) {
+	user, ok := RequireAuth(w, r)
+	if !ok {
+		return
+	}
+	sessionID, ok := requireIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	req, ok := decodeJSON[struct {
+		Draft *string `json:"draft"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	if req.Draft == nil || len(*req.Draft) > maxChatMessageBytes {
+		respondBadRequest(w, r, "draft must be a string no longer than 256 KiB")
+		return
+	}
+	err := h.conversations.SaveGeneralDraft(r.Context(), sessionID, user.ID, *req.Draft)
+	if errors.Is(err, repository.ErrAgentSessionNotFound) {
+		respondNotFound(w, r, "active General session")
+		return
+	}
+	if err != nil {
+		respondInternalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *AIHandler) ResetGeneralSession(w http.ResponseWriter, r *http.Request) {
+	user, ok := RequireAuth(w, r)
+	if !ok {
+		return
+	}
+	sessionID, ok := requireIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	session, err := h.conversations.ResetGeneralSession(r.Context(), sessionID, user.ID)
+	switch {
+	case errors.Is(err, repository.ErrAgentSessionNotFound):
+		respondNotFound(w, r, "General session")
+	case errors.Is(err, repository.ErrAgentSessionBusy):
+		respondConflict(w, r, "agent session already has an active turn")
+	case err != nil:
+		respondInternalError(w, r, err)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		respondJSONOK(w, generalSessionResponse{session, session.DraftText})
+	}
 }
 
 func (h *AIHandler) ListAgentSessions(w http.ResponseWriter, r *http.Request) {
@@ -162,6 +222,7 @@ func (h *AIHandler) ListAgentMessages(w http.ResponseWriter, r *http.Request) {
 	if messages == nil {
 		messages = []models.AgentMessage{}
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	respondJSONOK(w, messages)
 }
 
@@ -200,6 +261,10 @@ func (h *AIHandler) requireCurrentAgentSessionAccess(w http.ResponseWriter, r *h
 		return false
 	}
 	if session.SessionType != models.AgentSessionStandard {
+		if session.ArchivedAt != nil {
+			respondNotFound(w, r, "agent session")
+			return false
+		}
 		return true
 	}
 	if session.WorkspaceID == nil {

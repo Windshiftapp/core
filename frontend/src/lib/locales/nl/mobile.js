@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Assistent',
-      clear: 'Gesprek wissen',
+      newChat: 'Nieuwe chat',
+      draftSaveFailed: 'Het concept kon niet worden opgeslagen.',
       intro: 'Vraag over je werk',
       help: 'De assistent kan items doorzoeken, samenvatten en je helpen plannen.',
       review: 'Dit antwoord moet mogelijk worden nagekeken.',

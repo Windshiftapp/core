@@ -40,7 +40,8 @@ export default {
     },
     chat: {
       title: 'Asistente',
-      clear: 'Borrar conversación',
+      newChat: 'Nuevo chat',
+      draftSaveFailed: 'No se pudo guardar el borrador.',
       intro: 'Pregunta sobre tu trabajo',
       help: 'El asistente puede buscar elementos, resumir y ayudarte a planificar.',
       review: 'Esta respuesta puede necesitar revisión.',
