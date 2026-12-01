@@ -127,6 +127,57 @@ export function splitWorklogMinutesByDay(startUnix, endUnix, timezone) {
 }
 
 /**
+ * Unix-seconds instant of a civil date key (YYYY-MM-DD) and HH:MM clock in the
+ * timezone, matching how the server resolves worklog clocks. Returns null for
+ * malformed input or an unknown timezone.
+ * @param {string} dateKey
+ * @param {string} clock
+ * @param {string} timezone
+ * @returns {number | null}
+ */
+export function instantForCivilClock(dateKey, clock, timezone) {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey ?? '');
+  const clockMatch = /^(\d{2}):(\d{2})/.exec(clock ?? '');
+  if (!dateMatch || !clockMatch) return null;
+  try {
+    return (
+      zonedTimeToUtcMs(
+        Number(dateMatch[1]),
+        Number(dateMatch[2]),
+        Number(dateMatch[3]),
+        Number(clockMatch[1]),
+        Number(clockMatch[2]),
+        timezone
+      ) / 1000
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Elapsed minutes between two civil clocks on a date in the timezone. An end at
+ * or before the start resolves on the following day, mirroring the server's
+ * overnight rule. Returns 0 for invalid input.
+ * @param {string} dateKey
+ * @param {string} startClock
+ * @param {string} endClock
+ * @param {string} timezone
+ * @returns {number}
+ */
+export function minutesBetweenCivilClocks(dateKey, startClock, endClock, timezone) {
+  const start = instantForCivilClock(dateKey, startClock, timezone);
+  if (start == null) return 0;
+  let end = instantForCivilClock(dateKey, endClock, timezone);
+  if (end == null) return 0;
+  if (end <= start) {
+    end = instantForCivilClock(addDaysToKey(dateKey, 1), endClock, timezone);
+  }
+  if (end == null || end <= start) return 0;
+  return Math.round((end - start) / 60);
+}
+
+/**
  * Month bounds (YYYY-MM-DD) of the calendar month containing an instant.
  * @param {string} timezone
  * @param {Date} [now]

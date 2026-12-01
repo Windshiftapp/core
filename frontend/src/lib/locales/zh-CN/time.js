@@ -42,6 +42,8 @@ export default {
     duration: '持续时间',
     durationHelperText:
       '输入开始时间 + 持续时间（2h）自动计算结束时间，或输入开始 + 结束时间自动计算持续时间。时间格式：1h、30m、1h30m、2h15m、1d（=8h）',
+    invalidDuration:
+      '请输入 1m 到 24h 之间的时长，例如 2h 或 1h30m。',
     timesheet: {
       title: '工时表',
       subtitle: '每周工时概览',
