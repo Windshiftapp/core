@@ -624,7 +624,6 @@
               readonly={!isEditing}
               disabled={!canEdit || !fieldEditable}
               renderRichText
-              allowImageUpload={false}
               {milestones}
               {iterations}
               itemId={item?.id}

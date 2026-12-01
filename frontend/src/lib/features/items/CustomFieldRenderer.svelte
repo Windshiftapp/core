@@ -80,13 +80,8 @@
     selfEditing = false,
     // Optional per-screen hint; overrides the field description as placeholder.
     hint = '',
-    // Deferred image uploads for create surfaces with no item yet: the editor
-    // emits each pasted image here instead of uploading immediately.
-    deferImageUploads = false,
-    onDeferredImageUpload = null,
-    // Whether the rich-text editor allows image uploads. Defaults to true;
-    // the sidebar passes false to keep its narrow column image-free.
-    allowImageUpload = true
+    // Create forms opt in by handling images until the item exists.
+    onDeferredImageUpload = null
   } = $props();
 
   const users = $derived(providedUsers ?? referenceDisplayCache.users);
@@ -1010,8 +1005,8 @@
       showToolbar={true}
       hideToolbarUntilFocus={true}
       compact={true}
-      {allowImageUpload}
-      {deferImageUploads}
+      allowImageUpload={!!onDeferredImageUpload}
+      deferImageUploads={!!onDeferredImageUpload}
       {onDeferredImageUpload}
       {workspaceId}
       testId={`custom-field-input-${field.id}`}
