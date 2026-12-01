@@ -208,10 +208,7 @@ function installWindowOpenTranslation() {
       originalAssign(typeof url === 'string' ? toExternal(url) : url);
     window.location.replace = (url) =>
       originalReplace(typeof url === 'string' ? toExternal(url) : url);
-  } catch {
-    // Some browsers expose Location methods as read-only. Direct call sites
-    // that navigate to logical root paths are handled explicitly.
-  }
+  } catch {}
 }
 
 export function installContextPathTranslation() {

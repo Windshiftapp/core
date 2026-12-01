@@ -8,13 +8,8 @@ import (
 	"windshift/internal/models"
 )
 
-// MaxOneHopLinksPerItem bounds each anchor's direct-link page. A future
-// traversal layer can call this primitive once per breadth-first frontier.
-// Kept at the batch anchor cap so dependency badges are not silently truncated
-// for realistic collections.
 const MaxOneHopLinksPerItem = 500
 
-// OneHopItemLinksPage contains one anchor item's direct visible links.
 type OneHopItemLinksPage struct {
 	Outgoing    []models.ItemLink
 	Incoming    []models.ItemLink
@@ -28,8 +23,6 @@ type itemLinkCandidate struct {
 	outgoing bool
 }
 
-// ListOneHopItemLinksPageWithChecks fills each anchor page with visible links.
-// Denied endpoints do not count toward the limit or continuation cursor.
 func (s *ItemLinkService) ListOneHopItemLinksPageWithChecks(
 	ctx context.Context,
 	userID int,

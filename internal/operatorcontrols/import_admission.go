@@ -11,15 +11,10 @@ import (
 
 var ErrAdmissionUnavailable = errors.New("operator import admission unavailable")
 
-// ImportAdmission is the application boundary for operator-controlled batch
-// capacity. Implementations must hold the permit until Release, including on
-// cancellation while the worker unwinds.
 type ImportAdmission interface {
 	Acquire(context.Context) (func(), error)
 }
 
-// ImportEstimate carries non-secret planning inputs to admission. Nil totals
-// mean readiness has not established an estimate, not zero-cost work.
 type ImportEstimate struct {
 	JobID                  string
 	Projects               int
@@ -42,8 +37,6 @@ func ImportEstimateFromContext(ctx context.Context) (ImportEstimate, bool) {
 	return estimate, ok
 }
 
-// FileImportAdmission coordinates isolated instances sharing one local host
-// directory. Locks release on process death. Cross-host fencing is external.
 type FileImportAdmission struct {
 	Directory string
 	Slots     int
@@ -108,8 +101,6 @@ func (c *Controls) WithImportPermit(ctx context.Context) context.Context {
 	return context.WithValue(ctx, importPermitKey{}, c)
 }
 
-// CheckImport keeps other bulk importers unavailable when only Jira admission is qualified.
-// Nested work in an admitted Jira import shares its existing permit.
 func (c *Controls) CheckImport(ctx context.Context, kind string) error {
 	if err := c.Check(Imports); err != nil {
 		return err

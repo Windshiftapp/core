@@ -1,7 +1,6 @@
 /**
- * Build a query string from a params object, filtering out null, undefined, and empty string values.
  * @param {Record<string, any>} params
- * @returns {string} Query string with leading '?' or empty string
+ * @returns {string}
  */
 export function buildQueryString(params) {
   const query = new URLSearchParams();

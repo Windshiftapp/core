@@ -34,9 +34,6 @@ export const statuses = {
 
 const workflowCRUD = createCrudClient('/workflows', { v2: true });
 
-// Flatten the v2 nested { from, to } status objects into the id/name fields
-// the settings editors and migration assistant read. from is null for both
-// initial transitions and from_all_statuses rows; from_all_statuses distinguishes them.
 function editableTransition(transition) {
   return {
     ...transition,

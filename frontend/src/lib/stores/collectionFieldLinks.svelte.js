@@ -17,7 +17,6 @@ function primaryField(fieldId, fieldOptions) {
   }
 }
 
-/** Batched, permission-filtered custom-field links for visible list rows. */
 export class CollectionFieldLinksStore {
   byItem = $state({});
 

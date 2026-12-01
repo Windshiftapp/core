@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// span is a half-open absolute instant range.
 type span struct {
 	start time.Time
 	end   time.Time
@@ -13,9 +12,6 @@ type span struct {
 
 func (s span) duration() time.Duration { return s.end.Sub(s.start) }
 
-// OpenIntervals returns the calendar's working intervals that intersect
-// [from, to), clipped to those bounds and ordered by start. Holidays and DST
-// are handled with the same rules as the other calendar operations.
 func (c *Calendar) OpenIntervals(from, to time.Time) []span {
 	if !to.After(from) {
 		return nil
@@ -53,17 +49,10 @@ func (c *Calendar) OpenIntervals(from, to time.Time) []span {
 	return spans
 }
 
-// ElapsedExclusive returns the time in base that is not also in exclude,
-// clipped to [from, to). Both calendars keep their own schedule semantics,
-// including holidays and DST.
 func ElapsedExclusive(base, exclude *Calendar, from, to time.Time) time.Duration {
 	return ElapsedExclusiveUnion(base, []*Calendar{exclude}, from, to)
 }
 
-// ElapsedExclusiveUnion returns the time in base not covered by any of the
-// excludes, clipped to [from, to). It is the multi-reference form of
-// ElapsedExclusive and implements the union semantics of "any bound team is
-// staffed".
 func ElapsedExclusiveUnion(base *Calendar, excludes []*Calendar, from, to time.Time) time.Duration {
 	baseSpans := base.OpenIntervals(from, to)
 	if len(baseSpans) == 0 {
@@ -84,8 +73,6 @@ func ElapsedExclusiveUnion(base *Calendar, excludes []*Calendar, from, to time.T
 	return total
 }
 
-// ElapsedUnion returns the time covered by any of the calendars in
-// [from, to). It is the union counterpart of ElapsedExclusiveUnion.
 func ElapsedUnion(calendars []*Calendar, from, to time.Time) time.Duration {
 	if len(calendars) == 0 {
 		return 0
@@ -97,8 +84,6 @@ func ElapsedUnion(calendars []*Calendar, from, to time.Time) time.Duration {
 	return sumSpans(mergeSpans(spans))
 }
 
-// ReferencesWithinCalendarHours reports whether any reference calendar is open
-// at instant. It is the union-equivalent of WithinCalendarHours.
 func ReferencesWithinCalendarHours(references []*Calendar, instant time.Time) bool {
 	for _, calendar := range references {
 		if calendar.WithinCalendarHours(instant) {
@@ -108,11 +93,6 @@ func ReferencesWithinCalendarHours(references []*Calendar, instant time.Time) bo
 	return false
 }
 
-// WeeklyCoverage compares base's nominal weekly schedule against the union of
-// the reference schedules. It returns the weekly duration of base, of the union
-// of references, and of their overlap. Holidays and DST are deliberately
-// ignored: this is a schedule-shape comparison, and timezone offsets are
-// ignored in the same way, so it is constant for a calendar set.
 func WeeklyCoverage(base *Calendar, references []*Calendar) (sla, team, overlap time.Duration) {
 	for day := 0; day < 7; day++ {
 		baseIntervals := base.weekly[day]
@@ -206,7 +186,6 @@ func mergeSpans(spans []span) []span {
 	return merged
 }
 
-// overlapDuration returns how much of target overlaps the merged spans.
 func overlapDuration(target span, merged []span) time.Duration {
 	var total time.Duration
 	for _, s := range merged {

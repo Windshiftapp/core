@@ -428,7 +428,6 @@ func (h *AttachmentHandler) kindPath(kind attachmentKind, entityID int, name str
 
 // Upload handles file upload to an item
 func (h *AttachmentHandler) Upload(w http.ResponseWriter, r *http.Request) {
-	// FIXME: split authorization from storage concerns.
 	slog.Debug("upload request received", slog.String("component", "attachments"))
 
 	if !h.IsEnabled() {

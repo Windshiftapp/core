@@ -12,8 +12,6 @@ import (
 	"windshift/internal/repository"
 )
 
-// resolveGoals matches each item against a metric's ordered goals in one
-// statement and selects the winning priority or fallback target.
 func (e *Engine) resolveGoals(ctx context.Context, queryer database.Tx, config *compiledConfig, metric *compiledMetric, itemIDs []int, effectiveAt time.Time) (map[int]goalTarget, error) {
 	resolved := make(map[int]goalTarget, len(itemIDs))
 	if len(itemIDs) == 0 {
@@ -77,8 +75,6 @@ func (e *Engine) resolveGoals(ctx context.Context, queryer database.Tx, config *
 	return resolved, rows.Err()
 }
 
-// firstTarget returns a goal's target. A goal has exactly one target; the
-// native API and the import expansion both guarantee that.
 func firstTarget(goal *compiledGoal) *models.SLAGoalTarget {
 	if len(goal.targets) == 0 {
 		return nil

@@ -49,7 +49,6 @@ func (tm *SCIMTokenManager) Close() error {
 }
 
 // NewSCIMTokenManager creates a new SCIM token manager
-// last review: ser
 func NewSCIMTokenManager(db database.Database, cacheSizeMB ...int) *SCIMTokenManager {
 	maxCacheMB := 4
 	if len(cacheSizeMB) > 0 && cacheSizeMB[0] > 0 {
@@ -73,14 +72,12 @@ func NewSCIMTokenManager(db database.Database, cacheSizeMB ...int) *SCIMTokenMan
 // GenerateToken creates a cryptographically secure SCIM token
 // last review: ser, 210426, OPTIMIZE: Token generation duplicates in various places
 func (tm *SCIMTokenManager) GenerateToken() (string, error) {
-	// Generate random bytes for the token body
 	tokenBytes := make([]byte, SCIMTokenBodyBytes)
 	_, err := rand.Read(tokenBytes)
 	if err != nil {
 		return "", fmt.Errorf("failed to generate random token: %w", err)
 	}
 
-	// Convert to hex and add prefix
 	tokenBody := hex.EncodeToString(tokenBytes)
 	fullToken := SCIMTokenPrefix + tokenBody
 
@@ -88,7 +85,6 @@ func (tm *SCIMTokenManager) GenerateToken() (string, error) {
 }
 
 // HashToken creates a bcrypt hash of the token for secure storage
-// last review: ser, 210426
 func (tm *SCIMTokenManager) HashToken(token string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(token), bcrypt.DefaultCost)
 	if err != nil {
@@ -106,9 +102,7 @@ func (tm *SCIMTokenManager) GetTokenPrefix(token string) string {
 }
 
 // ValidateToken checks if a SCIM token is valid and returns the token record
-// last review: ser, 210426, TODO: Remove inline sql
 func (tm *SCIMTokenManager) ValidateToken(token string) (*models.SCIMToken, error) {
-	// Check token format
 	if err := checkTokenFormat(token, SCIMTokenPrefix, 20); err != nil {
 		return nil, err
 	}
@@ -135,7 +129,6 @@ func (tm *SCIMTokenManager) ValidateToken(token string) (*models.SCIMToken, erro
 	// Extract token prefix for efficient database lookup
 	tokenPrefix := tm.GetTokenPrefix(token)
 
-	// Query tokens matching prefix
 	rows, err := tm.db.Query(`
 		SELECT t.id, t.name, t.token_hash, t.token_prefix, t.is_active,
 		       t.created_by, t.expires_at, t.last_used_at, t.created_at, t.updated_at,
@@ -163,9 +156,8 @@ func (tm *SCIMTokenManager) ValidateToken(token string) (*models.SCIMToken, erro
 			continue
 		}
 
-		// Check if token hash matches
 		if verifyTokenHash(tokenHash, token) != nil {
-			continue // Hash doesn't match, try next token
+			continue
 		}
 
 		if tm.cache != nil {
@@ -176,7 +168,6 @@ func (tm *SCIMTokenManager) ValidateToken(token string) (*models.SCIMToken, erro
 			}
 		}
 
-		// Update last used timestamp asynchronously
 		go tm.updateLastUsed(scimToken.ID)
 
 		return &scimToken, nil
@@ -195,24 +186,19 @@ func (tm *SCIMTokenManager) updateLastUsed(tokenID int) {
 }
 
 // CreateToken creates a new SCIM token
-// last review: ser, 210426, TODO: Remove inline sql
 func (tm *SCIMTokenManager) CreateToken(createdByUserID int, request models.SCIMTokenCreate) (*models.SCIMTokenResponse, error) {
-	// Generate token
 	token, err := tm.GenerateToken()
 	if err != nil {
 		return nil, err
 	}
 
-	// Hash token
 	tokenHash, err := tm.HashToken(token)
 	if err != nil {
 		return nil, err
 	}
 
-	// Get token prefix for identification
 	tokenPrefix := tm.GetTokenPrefix(token)
 
-	// Insert token into database
 	var tokenID int64
 	err = tm.db.QueryRowWrite(`
 		INSERT INTO scim_tokens (name, token_hash, token_prefix, is_active, created_by, expires_at)
@@ -223,7 +209,6 @@ func (tm *SCIMTokenManager) CreateToken(createdByUserID int, request models.SCIM
 		return nil, fmt.Errorf("failed to create token: %w", err)
 	}
 
-	// Get the created token details
 	scimToken, err := tm.GetTokenByID(int(tokenID))
 	if err != nil {
 		return nil, err

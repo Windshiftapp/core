@@ -16,8 +16,6 @@ func (db *controlledDatabase) InstanceID() uint64 {
 	return 0
 }
 
-// WithOperatorControls carries one instance's immutable deployment policy to
-// shared services, including services constructed by tools and background jobs.
 func WithOperatorControls(db Database, controls *operatorcontrols.Controls) Database {
 	return &controlledDatabase{Database: db, controls: controls}
 }

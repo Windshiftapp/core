@@ -12,8 +12,6 @@ import (
 	"windshift/internal/repository"
 )
 
-// MaxBatchLinkItems bounds one /links/batch anchor list. Restored to the
-// item-batch cap (500) that the frontend chunks against (200 per request).
 const MaxBatchLinkItems = 500
 
 type BatchItemLinks struct {

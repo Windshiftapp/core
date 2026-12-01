@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// BudgetStore must reserve atomically and persist reservations before effects.
-// A crashed or ambiguous operation keeps its reservation, never free credit.
 type BudgetStore interface {
 	Reserve(context.Context, string, int64, int64, int64) error
 	Refund(context.Context, string, int64, int64) error
@@ -18,8 +16,6 @@ type BudgetStore interface {
 
 var ErrBudgetUnavailable = errors.New("operator budget store unavailable")
 
-// Reserve charges a fixed UTC interval. Finish refunds only known unused units;
-// omitting it leaves the reservation charged across restarts.
 func (c *Controls) Reserve(ctx context.Context, resource string, amount, ceiling int64, interval time.Duration) (finish func(int64) error, err error) {
 	if c == nil || ceiling == 0 {
 		return func(int64) error { return nil }, ctx.Err()

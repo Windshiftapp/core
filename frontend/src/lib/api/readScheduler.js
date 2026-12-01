@@ -1,21 +1,8 @@
-// Shared per-tab read scheduler for opted-in API requests.
-//
-// GH #338: several independent hydration families (dependencies, assignee
-// hydration, SLA chunks, follow-up board pages) each launched their own
-// parallel fetches. A single per-tab budget keeps the combined fan-out below
-// the server's per-user concurrency limit instead of summing component-local
-// pools. The server limiter stays authoritative: these budgets are a chosen
-// starting point, not a guarantee against other tabs or deployments.
-//
-// A slot covers the whole physical attempt, including response-body
-// consumption, and is released exactly once for every outcome.
-
 export const READ_PRIORITY = Object.freeze({
   FOREGROUND: 'foreground',
   BACKGROUND: 'background',
 });
 
-// Reusable request-option presets for the two scheduler classes.
 export const FOREGROUND_READ = Object.freeze({
   readPolicy: { priority: READ_PRIORITY.FOREGROUND },
 });
@@ -26,9 +13,6 @@ export const BACKGROUND_READ = Object.freeze({
 export const MAX_ACTIVE_READS = 8;
 export const MAX_ACTIVE_BACKGROUND_READS = 2;
 export const MAX_PENDING_READS = 256;
-// Dispatch three foreground attempts for every background attempt while both
-// classes are ready, so background hydration cannot starve foreground loads
-// (and vice versa) when a queue backlog builds up.
 export const FOREGROUND_BURST = 3;
 
 /** @type {any[]} */
@@ -140,8 +124,6 @@ function drain() {
 }
 
 /**
- * Run an opted-in read under the shared budget.
- *
  * @param {'foreground'|'background'} priority
  * @param {AbortSignal|undefined|null} externalSignal
  * @param {(signal: AbortSignal) => Promise<any>} task
@@ -176,7 +158,6 @@ export function scheduleRead(priority, externalSignal, task) {
   const abortQueuedOrActive = () => {
     if (job.finished) return;
     if (job.dispatched) {
-      // Abort the owned physical attempt. Its task settles the job.
       controller.abort();
       return;
     }
@@ -210,11 +191,6 @@ export function scheduleRead(priority, externalSignal, task) {
   return promise;
 }
 
-/**
- * Cancel all queued and active opted-in work. Exposed for explicit teardown
- * and tests; the session layer intentionally does not call it, keeping the
- * scheduler independent of auth.
- */
 export function resetReadScheduler() {
   for (const job of [...foregroundQueue, ...backgroundQueue]) {
     if (job.finished) continue;
@@ -224,8 +200,6 @@ export function resetReadScheduler() {
   }
   foregroundQueue.length = 0;
   backgroundQueue.length = 0;
-  // Abandon active work immediately: abort its owned attempt and release the
-  // slot, even if the underlying task ignores the abort signal.
   for (const job of [...activeJobs]) {
     if (job.finished) continue;
     job.finished = true;
@@ -238,7 +212,6 @@ export function resetReadScheduler() {
   foregroundSinceBackground = 0;
 }
 
-/** Snapshot of scheduler occupancy for diagnostics and tests. */
 export function getReadSchedulerState() {
   return {
     active: activeJobs.size,

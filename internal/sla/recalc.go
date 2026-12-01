@@ -15,17 +15,14 @@ import (
 	"windshift/internal/repository"
 )
 
-// DefaultRecalcPageSize is the number of items reconciled per transaction.
 const DefaultRecalcPageSize = 200
 
-// RecalculateItem reconciles one item's SLA cycles with its current state.
 func (e *Engine) RecalculateItem(ctx context.Context, itemID int) error {
 	return database.WithTx(e.db, func(tx database.Tx) error {
 		return e.recalcItemTx(ctx, tx, itemID)
 	})
 }
 
-// EnqueueRecalculation arms a recalc_metric job due now.
 func (e *Engine) EnqueueRecalculation(ctx context.Context, metricID int) error {
 	return database.WithTx(e.db, func(tx database.Tx) error {
 		metric := metricID
@@ -33,8 +30,6 @@ func (e *Engine) EnqueueRecalculation(ctx context.Context, metricID int) error {
 	})
 }
 
-// BumpConfigGeneration advances a workspace's configuration generation in the
-// caller's transaction and returns the new value.
 func (e *Engine) BumpConfigGeneration(ctx context.Context, tx database.Tx, workspaceID int) (int, error) {
 	generation, err := e.repo.TouchWorkspaceState(ctx, tx, workspaceID)
 	if err == nil {
@@ -98,9 +93,6 @@ func (e *Engine) recalcItemTx(ctx context.Context, tx database.Tx, itemID int) e
 	return nil
 }
 
-// reconcileMetric brings one item's cycle for a metric in line with current
-// state. It is the same transition table as inline evaluation, driven by
-// current-state condition matching.
 func (e *Engine) reconcileMetric(ctx context.Context, tx database.Tx, config *compiledConfig, metric *compiledMetric, workspaceID, itemID int, snapshot itemevents.ItemSnapshot, cycle *models.ItemSLACycle, target goalTarget, effectiveAt time.Time) error {
 	stop := metric.matchPhaseCurrent(models.SLAPhaseStop, snapshot, config)
 	pause := metric.matchPhaseCurrent(models.SLAPhasePause, snapshot, config)
@@ -142,16 +134,12 @@ func (e *Engine) reconcileMetric(ctx context.Context, tx database.Tx, config *co
 	if err := e.repo.UpdateCycle(ctx, tx, cycle); err != nil {
 		return err
 	}
-	// Re-arm jobs so a threshold or goal edit picked up by the recalculation is
-	// reflected even when the matched goal did not change.
 	if !cycle.Paused {
 		return e.syncCycleJobs(ctx, tx, config, metric, cycle, effective)
 	}
 	return nil
 }
 
-// RecalculateMetric reconciles a page of open items for a metric. It returns
-// the cursor to resume from and whether the metric is fully reconciled.
 func (e *Engine) RecalculateMetric(ctx context.Context, metricID int, cursor string, pageSize int) (next string, done bool, err error) {
 	if pageSize <= 0 {
 		pageSize = DefaultRecalcPageSize
@@ -208,18 +196,12 @@ func (e *Engine) recalcMetricPageTx(ctx context.Context, tx database.Tx, metricI
 			return "", false, err
 		}
 	}
-	// Re-arm until a page comes back empty, so a short page still reconciles
-	// once more and a crash mid-metric resumes from the last full page.
 	if len(ids) == 0 {
 		return "", true, nil
 	}
 	return strconv.Itoa(ids[len(ids)-1]), false, nil
 }
 
-// recalcItemsForMetricTx reconciles one metric across a page of items in
-// batches: snapshots, cycle locks, and goal resolution each cost one query
-// for the whole page, and only the job's metric is evaluated instead of
-// every workspace metric per item (WI-1592).
 func (e *Engine) recalcItemsForMetricTx(ctx context.Context, tx database.Tx, metric *models.SLAMetric, itemIDs []int) error {
 	generations, err := e.repo.GenerationsForWorkspacesTx(ctx, tx, []int{metric.WorkspaceID})
 	if err != nil {
@@ -360,8 +342,6 @@ func loadItemSnapshotTx(ctx context.Context, tx database.Tx, itemID int) (itemev
 	return snapshot, nil
 }
 
-// loadItemSnapshotsTx loads current snapshots for a batch of items in one
-// query.
 func loadItemSnapshotsTx(ctx context.Context, tx database.Tx, itemIDs []int) (map[int]itemevents.ItemSnapshot, error) {
 	out := make(map[int]itemevents.ItemSnapshot, len(itemIDs))
 	if len(itemIDs) == 0 {

@@ -5,9 +5,6 @@ import { visualizer } from 'rollup-plugin-visualizer';
 import { defineConfig } from 'vite';
 import { excalidrawAssetsPlugin } from './scripts/excalidraw-assets.js';
 
-// When PLUGIN_DEV_PORTS is set (e.g. "ldap-config=5561,saml-config=5562,..."),
-// add proxy rules that route plugin asset requests to individual Vite dev servers
-// for HMR support. These rules are more specific than /api and take priority.
 const enableBundleAnalyzer = process.env.ANALYZE === 'true';
 const pluginProxies = {};
 if (process.env.PLUGIN_DEV_PORTS) {
@@ -23,14 +20,10 @@ if (process.env.PLUGIN_DEV_PORTS) {
   }
 }
 
-// https://vite.dev/config/
 export default defineConfig({
-  // Emit relative asset URLs. The Go server injects a <base> tag into
-  // index.html so both root deployments and context-path deployments resolve
-  // chunks/assets from the externally visible app root.
   base: './',
   plugins: [
-    svelte(), // Uses svelte.config.js for preprocessors
+    svelte(),
     svelteTesting(),
     tailwindcss(),
     excalidrawAssetsPlugin(),
@@ -47,22 +40,7 @@ export default defineConfig({
       : []),
   ],
   optimizeDeps: {
-    // Vite's default scan crawls every .html in the project, including
-    // design-system.html and the stale dist-design-system build. That pulls the
-    // entire design-system viewer and every icon library it compares into the
-    // dep graph, roughly tripling the pre-bundle and making dev-server startup
-    // crawl. This config owns only the app entry.
     entries: ['index.html'],
-    // The dev dependency scanner does not walk into route-level lazy-loaded
-    // Svelte components, so anything imported only from those must be listed
-    // here. Otherwise the first visit registers a missing import, re-runs the
-    // whole optimizer (~10 s), and reloads the page.
-    //
-    // `debug` and `extend` are CJS interop for the Milkdown tree. React +
-    // jsx-runtime are force-included so the dev optimizer emits all exports
-    // (Fragment, jsx, jsxs) needed by Excalidraw's auto-JSX output. The editor
-    // stacks stay pre-bundled: excluding them serves a large CJS tree from
-    // source and breaks the editors at runtime.
     include: [
       'react',
       'react-dom',
@@ -123,10 +101,6 @@ export default defineConfig({
       'shiki/themes/github-dark.mjs',
       'shiki/themes/github-light.mjs',
     ],
-    // Exclude deps that are only loaded via dynamic import() behind a runtime
-    // guard. Pre-bundling them wastes startup time and, when Vite's scanner
-    // misses one, the dep is discovered on the first hit and triggers a
-    // re-bundle plus full reload. Excluded deps load on demand.
     exclude: [
       '@tauri-apps/api',
       '@tauri-apps/api/path',
@@ -140,12 +114,6 @@ export default defineConfig({
   },
   server: {
     port: 5555,
-    // Pre-transform the app shell and the heaviest route roots right after
-    // "ready" so the first navigation does not pay the compile cost (WI-1760).
-    // Warmup follows static imports recursively and runs in the background,
-    // so startup itself is not delayed. Without it, the first item-detail
-    // load after a server restart transforms ~400 modules (~1.8 s); once
-    // warm the same walk is ~10 ms.
     warmup: {
       clientFiles: [
         'src/App.svelte',
@@ -175,19 +143,12 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
-              // Shared sanitizer consumers must not pull in the editor. Keep
-              // Milkdown's remaining dependency graph together: splitting it
-              // creates initialization-order failures in production.
               name: 'dompurify',
               test: /node_modules\/dompurify\//,
               priority: 10,
               includeDependenciesRecursively: false,
             },
             {
-              // `@floating-ui/dom` is shared by Milkdown's table controls and
-              // @melt-ui/svelte. Without its own group the recursive milkdown
-              // group absorbs it, so every melt-ui consumer statically pulls
-              // the whole lazy editor chunk into the app shell.
               name: 'floating-ui',
               test: /@floating-ui\//,
               priority: 20,
@@ -204,22 +165,6 @@ export default defineConfig({
               name: 'xterm',
               test: /@xterm/,
             },
-            // Excalidraw, mermaid and cytoscape are large optional editors.
-            // Each gets a stable named chunk so a deploy invalidates only the
-            // library that changed, instead of an opaque `chunk-*` shared with
-            // unrelated code.
-            //
-            // `includeDependenciesRecursively: false` keeps each group to the
-            // modules it names. With the default, Excalidraw would absorb
-            // mermaid (a dependency of @excalidraw/mermaid-to-excalidraw) and
-            // mermaid would absorb cytoscape, producing one multi-megabyte
-            // chunk per group.
-            //
-            // Excalidraw ships its own ~100 locale files, excluded here so they
-            // stay per-locale dynamic imports. The app's own locales and the
-            // shiki grammars are likewise deliberately left ungrouped: each is
-            // imported on demand, so one chunk per locale/language is the whole
-            // point (merging them would make the first switch load every one).
             {
               name: 'excalidraw',
               test: /@excalidraw\/(?!excalidraw\/dist\/(?:prod|dev)\/locales)/,

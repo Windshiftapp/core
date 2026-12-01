@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// Controls holds an immutable policy and the instance's admission state.
 type Controls struct {
 	policy Policy
 	mu     sync.Mutex
@@ -58,7 +57,6 @@ func (c *Controls) Check(capability Capability) error {
 	return nil
 }
 
-// NewWithClock supplies the interval clock before the controls are published.
 func NewWithClock(policy Policy, store BudgetStore, now func() time.Time) (*Controls, error) {
 	c, err := New(policy, store)
 	if err != nil {
@@ -136,7 +134,6 @@ func (c *Controls) AI() *AIPolicy {
 	return &ai
 }
 
-// Acquire never queues goroutines. A permit belongs to one operation, not a user.
 func (c *Controls) Acquire(ctx context.Context, resource string, ceiling int) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

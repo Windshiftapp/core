@@ -16,50 +16,29 @@ import (
 	"windshift/internal/repository"
 )
 
-// Optional interfaces are wired on ItemLinkService via With* methods.
-
-// AssetPermissionChecker is the minimal slice of the AssetHandler the link
-// orchestration needs. Held as an interface because the implementation
-// lives in the handlers package and a direct import would create a cycle.
-// nil ⇒ fail-closed (asset endpoints always 404).
 type AssetPermissionChecker interface {
 	HasAssetSetPermission(userID, setID int, permissionKey string) (bool, error)
 }
 
-// WorkspacePermissionChecker is the effective-permission surface link
-// authorization needs. Keeping it narrow makes targeted-scope behavior
-// testable without constructing the full permission service.
 type WorkspacePermissionChecker interface {
 	HasWorkspacePermission(userID, workspaceID int, permission string) (bool, error)
 	AccessibleWorkspaceIDs(userID int) ([]int, error)
 	AccessibleWorkspaceIDKeys(userID int) ([]repository.IDKey, error)
 }
 
-// PagePermissionChecker is satisfied by *PagePermissionService (and by
-// tests). nil ⇒ fail-closed (page endpoints always 404).
 type PagePermissionChecker interface {
 	Can(userID, workspaceID, pageID int, op string) (bool, error)
 	ListVisiblePageIDs(userID, workspaceID int, pageIDs []int) (map[int]bool, error)
 }
 
-// ItemLinkNotificationEmitter is the slot the orchestration uses to fire
-// "item linked" / "item unlinked" notifications. nil ⇒ no notifications
-// (the orchestration still succeeds).
 type ItemLinkNotificationEmitter interface {
 	EmitEvent(event *NotificationEvent)
 }
 
-// ItemLinkActionEmitter is the slot the orchestration uses to fire action
-// events for automation workflows. nil ⇒ no action events.
 type ItemLinkActionEmitter interface {
 	EmitActionEvent(event *models.ActionEvent)
 }
 
-// Sentinel errors map to HTTP status codes in the handlers.
-
-// EntityNotAccessibleError covers both "no such entity" and "no view/edit
-// permission" — they share an HTTP response (404, per the existence-leak
-// policy) so the orchestration collapses them into one error type.
 type EntityNotAccessibleError struct {
 	EntityType string
 	EntityID   int
@@ -75,68 +54,47 @@ func IsEntityNotAccessible(err error) bool {
 }
 
 var (
-	// ErrLinkSelfReference is returned when source and target identify the
-	// same entity. HTTP layer maps to 400.
 	ErrLinkSelfReference = errors.New("cannot create link to self")
 
-	// ErrLinkInvalidEntityType is returned when source_type or target_type
-	// is not one of {item, test_case, asset, page}. HTTP layer maps to 400.
 	ErrLinkInvalidEntityType = errors.New("invalid entity type (want item, test_case, asset, or page)")
 
-	// ErrLinkExists is returned when an equivalent link already exists in
-	// either direction. HTTP layer maps to 409.
 	ErrLinkExists = errors.New("link already exists")
 
-	// ErrLinkNotFound is returned by Delete / Get flows. HTTP layer maps
-	// to 404.
 	ErrLinkNotFound = errors.New("link not found")
 
-	// ErrLinkCrossWorkspacePage is returned when an item↔page link
-	// crosses workspaces. HTTP layer maps to 404 (kept opaque to match
-	// per-page ACL denial shape).
 	ErrLinkCrossWorkspacePage = errors.New("page link endpoints must share a workspace")
 )
-
-// Dependency setters.
 
 func (s *ItemLinkService) WithPermissionService(p WorkspacePermissionChecker) *ItemLinkService {
 	s.perm = p
 	return s
 }
 
-// WithPagePermissionChecker wires the page ACL checker; nil fails closed.
 func (s *ItemLinkService) WithPagePermissionChecker(p PagePermissionChecker) *ItemLinkService {
 	s.pagePerm = p
 	return s
 }
 
-// WithAssetPermissionChecker wires the asset-set permission checker.
 func (s *ItemLinkService) WithAssetPermissionChecker(c AssetPermissionChecker) *ItemLinkService {
 	s.assetPerm = c
 	return s
 }
 
-// WithNotificationEmitter wires optional item-link notifications.
 func (s *ItemLinkService) WithNotificationEmitter(e ItemLinkNotificationEmitter) *ItemLinkService {
 	s.notifications = e
 	return s
 }
 
-// WithActionEmitter wires optional automation events for item-source links.
 func (s *ItemLinkService) WithActionEmitter(e ItemLinkActionEmitter) *ItemLinkService {
 	s.actions = e
 	return s
 }
 
-// Public orchestration surface.
-
-// ListLinkTypes returns the active system and custom link types.
 func (s *ItemLinkService) ListLinkTypes(includeInactive bool) ([]models.LinkType, error) {
 	repo := repository.NewLinkTypeRepository(s.db)
 	return repo.List(includeInactive)
 }
 
-// ListLinksByCustomField returns links for a primary or mirror custom field.
 func (s *ItemLinkService) ListLinksByCustomField(fieldID, itemID int, mirror bool) ([]models.ItemLink, error) {
 	if mirror {
 		return s.getLinksWhere(
@@ -150,8 +108,6 @@ func (s *ItemLinkService) ListLinksByCustomField(fieldID, itemID int, mirror boo
 	)
 }
 
-// CreateLinkWithChecks validates, authorizes, and persists a link for both API
-// surfaces. Optional item-source notifications fire after persistence.
 func (s *ItemLinkService) CreateLinkWithChecks(userID int, params CreateItemLinkParams) (*models.ItemLink, error) {
 	if err := s.validateCreateLinkWithChecks(userID, params); err != nil {
 		return nil, err
@@ -166,7 +122,6 @@ func (s *ItemLinkService) CreateLinkWithChecks(userID int, params CreateItemLink
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Check both directions for an existing link inside the write transaction.
 	exists, err := itemLinkExists(tx, params)
 	if err != nil {
 		return nil, err
@@ -180,7 +135,6 @@ func (s *ItemLinkService) CreateLinkWithChecks(userID int, params CreateItemLink
 		return nil, err
 	}
 	if id == 0 {
-		// CreateLink returns 0 on INSERT OR IGNORE; treat as duplicate.
 		return nil, ErrLinkExists
 	}
 	now := time.Now()
@@ -203,7 +157,6 @@ func (s *ItemLinkService) CreateLinkWithChecks(userID int, params CreateItemLink
 	return s.finishCreatedLink(userID, params, id)
 }
 
-// ReplaceSingleValueFieldLinkWithChecks atomically replaces a non-multi field link.
 func (s *ItemLinkService) ReplaceSingleValueFieldLinkWithChecks(userID int, params CreateItemLinkParams) (*models.ItemLink, error) {
 	if params.CustomFieldID == nil {
 		return nil, fmt.Errorf("custom_field_id is required for single-value replacement")
@@ -339,7 +292,6 @@ func (s *ItemLinkService) validateCreateLinkWithChecks(userID int, params Create
 		return ErrLinkSelfReference
 	}
 
-	// Check permissions first so duplicate detection cannot reveal a link.
 	if err := s.CheckEntityPermission(userID, params.SourceType, params.SourceID, models.PermissionItemEdit, AssetPermissionKeyEdit); err != nil {
 		return err
 	}
@@ -347,7 +299,6 @@ func (s *ItemLinkService) validateCreateLinkWithChecks(userID int, params Create
 		return err
 	}
 
-	// Item↔page links must remain in one workspace; deny cross-workspace links opaquely.
 	if params.SourceType == "page" || params.TargetType == "page" {
 		ok, err := s.linkEndpointsShareWorkspace(params.SourceType, params.SourceID, params.TargetType, params.TargetID)
 		if err != nil {
@@ -389,26 +340,19 @@ func (s *ItemLinkService) finishCreatedLink(userID int, params CreateItemLinkPar
 }
 
 func (s *ItemLinkService) finishHydratedCreatedLink(userID int, params CreateItemLinkParams, link *models.ItemLink) *models.ItemLink {
-	// Emit optional item-source events without rolling back the link on failure.
 	if params.SourceType == "item" {
 		s.emitLinkedEvents(userID, params, link)
 	}
-	// Refresh both item endpoints because the UI renders links bidirectionally.
 	publishItemLinkChanges(params)
 	return link
 }
 
-// publishItemLinkChanges announces link changes to every affected endpoint that is a
-// work item (WI-483). The legacy notification path fires only for an item
-// source; an item that is merely the target (or whose link source is a page)
-// would otherwise never refresh its linked-items section.
 func publishItemLinkChanges(links ...CreateItemLinkParams) {
 	for _, itemID := range linkedItemIDs(links) {
 		PublishItemChange(itemID)
 	}
 }
 
-// DeleteLinkWithChecks authorizes and deletes a link, then emits an item event.
 func (s *ItemLinkService) DeleteLinkWithChecks(userID, linkID int) error {
 	link, err := s.getLinkByID(linkID)
 	if err != nil {
@@ -417,8 +361,6 @@ func (s *ItemLinkService) DeleteLinkWithChecks(userID, linkID int) error {
 	if link == nil {
 		return ErrLinkNotFound
 	}
-	// Rows with other endpoint types (milestone page links) are
-	// managed by their own routes; the generic route does not see them.
 	if !isValidLinkEntityType(link.SourceType) || !isValidLinkEntityType(link.TargetType) {
 		return ErrLinkNotFound
 	}
@@ -426,7 +368,6 @@ func (s *ItemLinkService) DeleteLinkWithChecks(userID, linkID int) error {
 	if err := s.CheckEntityPermission(userID, link.SourceType, link.SourceID, models.PermissionItemEdit, AssetPermissionKeyEdit); err != nil {
 		return err
 	}
-	// Require visibility of the other endpoint to prevent hidden-link deletion.
 	if err := s.CheckEntityPermission(userID, link.TargetType, link.TargetID, models.PermissionItemView, AssetPermissionKeyView); err != nil {
 		return err
 	}
@@ -465,7 +406,6 @@ func (s *ItemLinkService) DeleteLinkWithChecks(userID, linkID int) error {
 	if link.SourceType == "item" {
 		s.emitUnlinkedEvents(userID, link)
 	}
-	// Refresh both item endpoints after removal.
 	publishItemLinkChanges(CreateItemLinkParams{
 		SourceType: link.SourceType,
 		SourceID:   link.SourceID,
@@ -503,8 +443,6 @@ func linkedItemIDs(links []CreateItemLinkParams) []int {
 	return itemIDs
 }
 
-// ListLinksForEntityWithChecks returns visible outgoing and incoming links;
-// inaccessible endpoints are dropped. entityType is item, test_case, or page.
 func (s *ItemLinkService) ListLinksForEntityWithChecks(userID int, entityType string, entityID int) (outgoing, incoming []models.ItemLink, err error) {
 	if entityType != "item" && entityType != "test_case" && entityType != "page" {
 		return nil, nil, ErrLinkInvalidEntityType
@@ -532,13 +470,10 @@ type EntityLinks struct {
 	Incoming []models.ItemLink `json:"incoming"`
 }
 
-// ListLinksForItemsWithChecks batches visible links for many items. Every
-// requested ID is present, with empty slices for inaccessible or unlinked items.
 func (s *ItemLinkService) ListLinksForItemsWithChecks(userID int, itemIDs []int) (map[int]EntityLinks, error) {
 	return s.listLinksForItemsWithChecks(userID, itemIDs, false)
 }
 
-// ListLinksForItemsWithCustomFieldsAndChecks also includes custom-field links.
 func (s *ItemLinkService) ListLinksForItemsWithCustomFieldsAndChecks(userID int, itemIDs []int) (map[int]EntityLinks, error) {
 	return s.listLinksForItemsWithChecks(userID, itemIDs, true)
 }
@@ -628,8 +563,6 @@ type referencedLinkAccess struct {
 	scopeSQLQueries           int
 }
 
-// authorizeReferencedLinkScopes checks each referenced scope once and never
-// enumerates unrelated tenants or asset sets.
 func (s *ItemLinkService) authorizeReferencedLinkScopes(userID int, links []models.ItemLink) referencedLinkAccess {
 	access := referencedLinkAccess{
 		workspaceKeys:    map[string]bool{},
@@ -727,7 +660,6 @@ func referencedScopeQueryCount(links []models.ItemLink) int {
 	return len(types)
 }
 
-// dedupInts returns in with duplicates removed, preserving first-seen order.
 func dedupInts(in []int) []int {
 	seen := make(map[int]bool, len(in))
 	out := make([]int, 0, len(in))
@@ -740,8 +672,6 @@ func dedupInts(in []int) []int {
 	return out
 }
 
-// Internal helpers.
-
 func isValidLinkEntityType(s string) bool {
 	switch s {
 	case "item", "test_case", "asset", "page":
@@ -750,8 +680,6 @@ func isValidLinkEntityType(s string) bool {
 	return false
 }
 
-// pageOpForWorkspacePerm maps workspace permissions to page operations;
-// unknown values default to view.
 func pageOpForWorkspacePerm(workspacePerm string) string {
 	if workspacePerm == models.PermissionItemEdit || workspacePerm == models.PermissionItemDelete {
 		return PageOpEdit
@@ -759,8 +687,6 @@ func pageOpForWorkspacePerm(workspacePerm string) string {
 	return PageOpView
 }
 
-// ResolveEntityScope returns workspace_id or set_id without exposing lookup
-// failures through the found=false result.
 func (s *ItemLinkService) ResolveEntityScope(entityType string, entityID int) (wsID, setID int, found bool, err error) {
 	switch entityType {
 	case "item":
@@ -807,8 +733,6 @@ func (s *ItemLinkService) ResolveEntityScope(entityType string, entityID int) (w
 	}
 }
 
-// CheckEntityPermission returns an opaque not-accessible error for missing or
-// unauthorized endpoints.
 func (s *ItemLinkService) CheckEntityPermission(userID int, entityType string, entityID int, workspacePerm, assetPermKey string) error {
 	wsID, setID, found, err := s.ResolveEntityScope(entityType, entityID)
 	if err != nil {
@@ -934,8 +858,6 @@ func (s *ItemLinkService) AccessibleAssetSetIDs(userID int) map[int]bool {
 		_ = rows.Close()
 		return map[int]bool{}
 	}
-	// Release the cursor before checking permissions: holding it while the
-	// permission query runs deadlocks a one-connection read pool.
 	if err := rows.Close(); err != nil {
 		return out
 	}
@@ -968,15 +890,11 @@ func (s *ItemLinkService) EndpointVisible(entityType string, entityID int, works
 	return false
 }
 
-// FilterLinksByAccess resolves non-item scopes in batches, then drops links
-// whose endpoints are outside the user's allow-sets.
 func (s *ItemLinkService) FilterLinksByAccess(links []models.ItemLink, accessibleKeys map[string]bool, accessibleWs, accessibleSets map[int]bool) []models.ItemLink {
 	scopes := s.resolveEndpointScopes(links)
 	return s.filterLinksByAccessWithScopes(links, accessibleKeys, accessibleWs, accessibleWs, accessibleSets, scopes)
 }
 
-// FilterLinksForUser checks each endpoint in its own permission domain and
-// drops the whole link row when either endpoint is inaccessible.
 func (s *ItemLinkService) FilterLinksForUser(userID int, links []models.ItemLink) []models.ItemLink {
 	access := s.authorizeReferencedLinkScopes(userID, links)
 	visible := s.filterLinksByAccessWithScopes(links, access.workspaceKeys, access.workspaceIDs, access.testWorkspaceIDs, access.assetSetIDs, access.scopes)
@@ -1002,13 +920,11 @@ type scopeKey struct {
 	id  int
 }
 
-// endpointScope stores a batch-resolved workspace or asset-set ID.
 type endpointScope struct {
 	wsID  int
 	setID int
 }
 
-// resolveEndpointScopes batch-resolves scopes for non-item endpoints.
 func (s *ItemLinkService) resolveEndpointScopes(links []models.ItemLink) map[scopeKey]endpointScope {
 	testCaseIDs := map[int]bool{}
 	pageIDs := map[int]bool{}
@@ -1116,8 +1032,6 @@ func keysOf(set map[int]bool) []int {
 	return out
 }
 
-// FilterPageLinksByACL drops links hidden by page ACLs and fails closed when
-// the checker is unavailable.
 func (s *ItemLinkService) FilterPageLinksByACL(userID int, links []models.ItemLink) []models.ItemLink {
 	if len(links) == 0 {
 		return links
@@ -1143,7 +1057,6 @@ func (s *ItemLinkService) FilterPageLinksByACL(userID int, links []models.ItemLi
 		return out
 	}
 
-	// Bucket page IDs by workspace so ListVisiblePageIDs can batch.
 	bucket := map[int]map[int]struct{}{}
 	addPage := func(wsID *int, pageID int) {
 		if wsID == nil {
@@ -1195,7 +1108,6 @@ func (s *ItemLinkService) FilterPageLinksByACL(userID int, links []models.ItemLi
 	return out
 }
 
-// getLinksWhere is the shared joined projection for link list endpoints.
 func (s *ItemLinkService) getLinksWhere(whereClause string, args ...any) ([]models.ItemLink, error) {
 	return getLinksWhere(s.db, whereClause, args...)
 }
@@ -1317,7 +1229,6 @@ func getLinkByIDFrom(db itemLinkQuerier, id int) (*models.ItemLink, error) {
 	return &links[0], nil
 }
 
-// emitLinkedEvents publishes best-effort events for item-source links.
 func (s *ItemLinkService) emitLinkedEvents(actorUserID int, params CreateItemLinkParams, link *models.ItemLink) {
 	if s.notifications == nil && s.actions == nil {
 		return
@@ -1365,7 +1276,6 @@ func (s *ItemLinkService) emitLinkedEvents(actorUserID int, params CreateItemLin
 	}
 }
 
-// emitUnlinkedEvents publishes the best-effort item-source unlink event.
 func (s *ItemLinkService) emitUnlinkedEvents(actorUserID int, link *models.ItemLink) {
 	if s.notifications == nil {
 		return
@@ -1410,14 +1320,11 @@ func (s *ItemLinkService) notificationReferenceAccess(entityType string, entityI
 		return 0, "invalid"
 	}
 	if err != nil || !found {
-		// Keep the required permission populated with an invalid scope so the
-		// notification service drops every recipient fail-closed.
 		return 0, permission
 	}
 	return workspaceID, permission
 }
 
-// lookupActorUsername returns template data without blocking link creation.
 func (s *ItemLinkService) lookupActorUsername(userID int) string {
 	user, err := repository.NewUserRepository(s.db).GetByID(userID)
 	if err != nil || user == nil {
@@ -1426,7 +1333,6 @@ func (s *ItemLinkService) lookupActorUsername(userID int) string {
 	return user.Username
 }
 
-// CanonicalEntityType maps user-facing path segments to internal entity types.
 func CanonicalEntityType(pathSegment string) (string, bool) {
 	switch strings.ToLower(pathSegment) {
 	case "items", "item":

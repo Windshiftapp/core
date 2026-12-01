@@ -35,8 +35,6 @@ func NewOperatorControlsService(db database.Database, stores ...*blobstore.Store
 	return s
 }
 
-// Status projects non-secret deployment policy and migration blockers without
-// modifying persisted organization preferences or executable definitions.
 func (s *OperatorControlsService) Status(ctx context.Context) (OperatorControlsStatus, error) {
 	controls := operatorcontrols.From(s.db)
 	status := OperatorControlsStatus{Policy: controls.Snapshot(), Usage: map[string]int64{}, BlockedDefinitions: []OperatorBlockedDefinition{}}

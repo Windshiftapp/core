@@ -18,8 +18,6 @@ import (
 	"windshift/internal/repository"
 )
 
-// SLA lifecycle event types. They are appended in the source transaction and
-// subscribe nothing in this initiative.
 const (
 	eventCycleStarted = "sla.cycle_started"
 	eventPaused       = "sla.paused"
@@ -31,8 +29,6 @@ const (
 	eventBreached     = "sla.breached"
 )
 
-// Engine evaluates SLA state inline with item facts and repairs itself through
-// durable recalculation jobs.
 type Engine struct {
 	db    database.Database
 	repo  *repository.SLARepository
@@ -48,13 +44,10 @@ type Engine struct {
 	inlineObserver InlineObserver
 }
 
-// InlineObserver records the cost of inline evaluation for runtime guardrails.
-// Implementations must be safe for concurrent use.
 type InlineObserver interface {
 	ObserveSLAInlineDuration(time.Duration)
 }
 
-// NewEngine constructs an SLA engine.
 func NewEngine(db database.Database) *Engine {
 	return &Engine{
 		db:    db,
@@ -66,31 +59,24 @@ func NewEngine(db database.Database) *Engine {
 	}
 }
 
-// SetClock replaces the engine clock. Tests use it to control effective_at.
 func (e *Engine) SetClock(clock Clock) {
 	if clock != nil {
 		e.clock = clock
 	}
 }
 
-// SetNudge installs the due-work loop nudge. It is optional.
 func (e *Engine) SetNudge(nudge func(time.Time)) { e.nudge = nudge }
 
-// SetInlineObserver installs the inline-evaluation cost observer. It is
-// optional; nil disables the guardrail metric.
 func (e *Engine) SetInlineObserver(observer InlineObserver) { e.inlineObserver = observer }
 
-// Now returns the engine's current evaluation instant.
 func (e *Engine) Now() time.Time { return e.clock.Now() }
 
-// Wake nudges the due-work loop after new work is armed.
 func (e *Engine) Wake() {
 	if e.nudge != nil {
 		e.nudge(e.clock.Now())
 	}
 }
 
-// InvalidateWorkspace drops cached configuration for a workspace.
 func (e *Engine) InvalidateWorkspace(workspaceID int) { e.cache.invalidate(workspaceID) }
 
 type cycleKey struct {
@@ -98,7 +84,6 @@ type cycleKey struct {
 	metricID int
 }
 
-// ObserveItemFacts implements itemevents.FactObserver.
 func (e *Engine) ObserveItemFacts(ctx context.Context, tx database.Tx, facts []itemevents.RecordedFact) error {
 	started := time.Now()
 	evaluated := false
@@ -113,9 +98,6 @@ func (e *Engine) ObserveItemFacts(ctx context.Context, tx database.Tx, facts []i
 	byWorkspace := map[int][]itemevents.RecordedFact{}
 	var order []int
 	for _, fact := range facts {
-		// Import writes its SLA facts directly; synthetic evaluation would
-		// double-count imported cycles. SourceKind is checked too because some
-		// import paths stamp only that field.
 		if itemevents.IsImportOrigin(fact.Metadata.ActorKind, fact.Metadata.SourceKind) {
 			continue
 		}
@@ -130,7 +112,6 @@ func (e *Engine) ObserveItemFacts(ctx context.Context, tx database.Tx, facts []i
 
 	generations, err := e.repo.GenerationsForWorkspacesTx(ctx, tx, order)
 	if err != nil {
-		// Never block the item write on an SLA read failure.
 		slog.Warn("SLA workspace gate failed", slog.String("component", "sla"), slog.Any("error", err))
 		return nil
 	}
@@ -154,8 +135,6 @@ func (e *Engine) ObserveItemFacts(ctx context.Context, tx database.Tx, facts []i
 
 func (e *Engine) observeWorkspace(ctx context.Context, tx database.Tx, workspaceID, generation int, facts []itemevents.RecordedFact) error {
 	savepoint := "sla_observe_" + strconv.Itoa(workspaceID)
-	// A rollback to this savepoint must also release side-effect candidates
-	// staged inside it, not just the SQL suffix.
 	staging, _ := database.TxEffectsOf(tx).(database.TxEffectsStaging)
 	mark := 0
 	if staging != nil {
@@ -222,8 +201,6 @@ func (e *Engine) evaluateWorkspace(ctx context.Context, tx database.Tx, workspac
 			}
 		}
 	}
-	// Relevance is decided in memory before any per-cycle lock, so a rank drag
-	// or other irrelevant write costs only the workspace gate.
 	if len(relevantOrder) == 0 {
 		return nil
 	}
@@ -442,9 +419,6 @@ func (e *Engine) completeCycle(ctx context.Context, tx database.Tx, config *comp
 				if err := e.appendLifecycle(ctx, tx, workspaceID, cycle, eventBreached, breachedAt); err != nil {
 					return err
 				}
-				// A completion that crosses the deadline records the first
-				// breach, so it must request the same notification/action
-				// side effects a due breach job would have delivered.
 				if e.sideEffects != nil {
 					if err := e.sideEffects.EmitBreach(ctx, tx, cycle, workspaceID, breachedAt); err != nil {
 						return err
@@ -483,11 +457,6 @@ func (e *Engine) pauseCycle(ctx context.Context, tx database.Tx, workspaceID int
 	return e.appendLifecycle(ctx, tx, workspaceID, cycle, eventPaused, effective)
 }
 
-// recordOverdueBreach records an armed deadline that has already passed before
-// a pause or target change can clear it. It mirrors the breach job's
-// first-breach bookkeeping and side effects, so the original breach survives
-// whether the worker or the mutation wins the race. Both paths lock the cycle
-// row, and only a nil BreachedAt emits, so the side effects fire exactly once.
 func (e *Engine) recordOverdueBreach(ctx context.Context, tx database.Tx, workspaceID int, cycle *models.ItemSLACycle, effective time.Time) error {
 	if cycle.Status != models.SLACycleOngoing || cycle.Paused || cycle.GoalID == nil || cycle.GoalDurationMs <= 0 {
 		return nil
@@ -536,8 +505,6 @@ func (e *Engine) resumeCycle(ctx context.Context, tx database.Tx, config *compil
 	return e.appendLifecycle(ctx, tx, workspaceID, cycle, eventResumed, effective)
 }
 
-// reGoalCycle carries elapsed time into a newly matched goal and recomputes the
-// deadline ("freeze and forward"). Completed cycles are never regoaled.
 func (e *Engine) reGoalCycle(ctx context.Context, tx database.Tx, config *compiledConfig, metric *compiledMetric, workspaceID int, cycle *models.ItemSLACycle, target goalTarget, effective time.Time) error {
 	if err := e.recordOverdueBreach(ctx, tx, workspaceID, cycle, effective); err != nil {
 		return err
@@ -573,12 +540,6 @@ func (e *Engine) reGoalCycle(ctx context.Context, tx database.Tx, config *compil
 	return e.appendLifecycle(ctx, tx, workspaceID, cycle, eventGoalChanged, effective)
 }
 
-// applyTarget sets the cycle's goal, calendar, duration, remaining, and
-// deadline from a resolved target. breached_at is first-breach history: a
-// re-goal that grants fresh headroom (or drops the goal entirely) never
-// erases it, so compliance counts and lifecycle events stay consistent. The
-// fresh chance is the newly armed deadline; a second breach appends its own
-// lifecycle event.
 func (e *Engine) applyTarget(cycle *models.ItemSLACycle, config *compiledConfig, target goalTarget, effective time.Time) {
 	if !target.matched || target.target == nil {
 		cycle.GoalID = nil
@@ -607,7 +568,6 @@ func (e *Engine) applyTarget(cycle *models.ItemSLACycle, config *compiledConfig,
 	e.armDeadline(config, cycle, effective)
 }
 
-// armDeadline computes next_deadline_at from the remaining business time.
 func (e *Engine) armDeadline(config *compiledConfig, cycle *models.ItemSLACycle, effective time.Time) {
 	cycle.NextDeadlineAt = nil
 	cycle.BreachTime = nil
@@ -622,8 +582,6 @@ func (e *Engine) armDeadline(config *compiledConfig, cycle *models.ItemSLACycle,
 	cycle.RemainingMs = remaining.Milliseconds()
 	calendar, err := calendarForCycle(config, cycle)
 	if err != nil || calendar == nil {
-		// Without a usable calendar the deadline is the effective instant, so
-		// the breach still fires rather than silently disappearing.
 		deadline := effective
 		cycle.NextDeadlineAt = &deadline
 		cycle.BreachTime = &deadline
@@ -651,9 +609,6 @@ func (e *Engine) advanceCycle(config *compiledConfig, cycle *models.ItemSLACycle
 	if !effective.After(cycle.LastCalculatedAt) {
 		return nil
 	}
-	// A cycle without a matched goal carries the synthetic 24/7 snapshot. It has
-	// no target to measure against, so it must not accrue wall-clock time that a
-	// goal matched later would inherit and immediately breach.
 	if cycle.GoalDurationMs <= 0 {
 		cycle.LastCalculatedAt = effective
 		return nil
@@ -683,9 +638,6 @@ func (e *Engine) armBreachJob(ctx context.Context, tx database.Tx, cycle *models
 	})
 }
 
-// syncCycleJobs keeps the cycle's durable jobs in lockstep with its state:
-// a breach job at the deadline plus one warning job per configured threshold,
-// or nothing when the cycle is paused, closed, or has no goal.
 func (e *Engine) syncCycleJobs(ctx context.Context, tx database.Tx, config *compiledConfig, metric *compiledMetric, cycle *models.ItemSLACycle, effective time.Time) error {
 	if cycle.Status != models.SLACycleOngoing || cycle.Paused || cycle.GoalID == nil || cycle.NextDeadlineAt == nil {
 		return e.repo.DeleteJobsForCycle(ctx, tx, cycle.ID)
@@ -696,9 +648,6 @@ func (e *Engine) syncCycleJobs(ctx context.Context, tx database.Tx, config *comp
 	return e.armWarningJobs(ctx, tx, config, metric, cycle, effective)
 }
 
-// armWarningJobs replaces the cycle's warning jobs with the configured
-// thresholds. A warning is due when the configured percentage of the goal has
-// elapsed; warnings at or after the breach deadline are skipped.
 func (e *Engine) armWarningJobs(ctx context.Context, tx database.Tx, config *compiledConfig, metric *compiledMetric, cycle *models.ItemSLACycle, effective time.Time) error {
 	if err := e.repo.DeleteJobsForCycleKind(ctx, tx, cycle.ID, models.SLAJobWarning); err != nil {
 		return err
@@ -787,8 +736,6 @@ func (e *Engine) appendLifecycle(ctx context.Context, tx database.Tx, workspaceI
 	return nil
 }
 
-// workspaceForItemTx resolves an item's workspace for lifecycle events. A
-// missing item yields 0, which records the event without a workspace scope.
 func (e *Engine) workspaceForItemTx(ctx context.Context, tx database.Tx, itemID int) int {
 	var workspaceID int
 	if err := tx.QueryRowContext(ctx, `SELECT workspace_id FROM items WHERE id = ?`, itemID).Scan(&workspaceID); err != nil {

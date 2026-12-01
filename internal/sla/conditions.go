@@ -5,7 +5,6 @@ import (
 	"windshift/internal/models"
 )
 
-// matches reports whether a condition holds for a recorded fact.
 func (c *compiledCondition) matches(fact itemevents.RecordedFact, config *compiledConfig) bool {
 	switch c.typ {
 	case conditionCreated:
@@ -74,9 +73,6 @@ func (c *compiledCondition) categoryInSet(categoryID *int, set map[int]struct{})
 	return ok
 }
 
-// categoryOfStatus resolves the category for a status ID. The preferNew flag
-// is unused today but documents that entered conditions read the new status
-// while exited conditions read the old one.
 func categoryOfStatus(statusID *int, _ itemevents.RecordedFact, _ bool, config *compiledConfig) *int {
 	if statusID == nil {
 		return nil
@@ -89,7 +85,6 @@ func categoryOfStatus(statusID *int, _ itemevents.RecordedFact, _ bool, config *
 	return &categoryID
 }
 
-// matchPhase returns true when any condition in the phase holds.
 func (m *compiledMetric) matchPhase(phase string, fact itemevents.RecordedFact, config *compiledConfig) bool {
 	for _, condition := range m.conditions {
 		if condition.phase != phase {
@@ -102,9 +97,6 @@ func (m *compiledMetric) matchPhase(phase string, fact itemevents.RecordedFact, 
 	return false
 }
 
-// matchesCurrent reports whether a condition holds for an item's current
-// persisted state. Event-only conditions (comments) do not match; historical
-// conditions use the current status as the entered status.
 func (c *compiledCondition) matchesCurrent(snapshot itemevents.ItemSnapshot, config *compiledConfig) bool {
 	switch c.typ {
 	case conditionCreated:
@@ -133,9 +125,6 @@ func (c *compiledCondition) matchesCurrent(snapshot itemevents.ItemSnapshot, con
 	}
 }
 
-// pauseRelevant reports whether a fact can change whether a pause condition
-// holds. A paused cycle is only resumed by a fact that touches a pause input;
-// unrelated edits leave it paused.
 func (m *compiledMetric) pauseRelevant(fact itemevents.RecordedFact) bool {
 	for _, condition := range m.conditions {
 		if condition.phase != models.SLAPhasePause {
@@ -173,8 +162,6 @@ func (c *compiledCondition) relevantToFact(fact itemevents.RecordedFact) bool {
 	return false
 }
 
-// matchPhaseCurrent reports whether any condition in the phase holds for an
-// item's current state.
 func (m *compiledMetric) matchPhaseCurrent(phase string, snapshot itemevents.ItemSnapshot, config *compiledConfig) bool {
 	for _, condition := range m.conditions {
 		if condition.phase != phase {

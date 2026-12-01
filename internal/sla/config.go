@@ -18,15 +18,11 @@ type statusInfo struct {
 	completed  bool
 }
 
-// compiledConfig is the immutable, evaluated form of a workspace's SLA
-// configuration for one generation.
 type compiledConfig struct {
 	workspaceID int
 	generation  int
 
-	metrics []*compiledMetric
-	// inputAll is true when any metric has a construct the extractor could not
-	// understand; the whole workspace then evaluates every fact.
+	metrics  []*compiledMetric
 	inputAll bool
 
 	statuses    map[int]statusInfo
@@ -52,8 +48,6 @@ type compiledMetric struct {
 	conditions []*compiledCondition
 	goals      []*compiledGoal
 
-	// inputFields holds canonical item change fields referenced by conditions
-	// and goals. inputAll means every fact is relevant for this metric.
 	inputFields map[string]struct{}
 	inputAll    bool
 
@@ -76,9 +70,6 @@ type compiledGoal struct {
 	targets  []models.SLAGoalTarget
 }
 
-// compiledThreshold is an active warning threshold. key encodes the row and
-// percent so editing the percent is treated as a new threshold (and can fire
-// again for the same cycle), while an unchanged threshold stays once-per-cycle.
 type compiledThreshold struct {
 	key      string
 	percent  int
@@ -95,7 +86,6 @@ func (c *compiledConfig) thresholdsFor(metricID int) []compiledThreshold {
 	return out
 }
 
-// goalTarget is the target selected for one item under a metric's goals.
 type goalTarget struct {
 	goalID  int
 	target  *models.SLAGoalTarget
@@ -140,8 +130,6 @@ func (c *configCache) invalidate(workspaceID int) {
 	}
 }
 
-// loadConfig compiles a workspace's configuration. Calendars referenced by
-// targets are loaded eagerly so evaluation never touches the database per fact.
 func (e *Engine) loadConfig(ctx context.Context, workspaceID, generation int) (*compiledConfig, error) {
 	metrics, err := e.repo.ListMetrics(ctx, workspaceID)
 	if err != nil {
@@ -308,7 +296,6 @@ func compileCondition(condition models.SLACondition) (*compiledCondition, error)
 	}
 	switch condition.ConditionType {
 	case conditionStatusCategoryEntered, conditionStatusCategoryExited, conditionStatusCategoryCurrent, conditionResolutionSet:
-		// Category conditions carry no status IDs; clear any stray values.
 		compiled.statusIDs = map[int]struct{}{}
 	case conditionCommentByCustomer:
 		compiled.commentKind = "customer"
@@ -318,7 +305,6 @@ func compileCondition(condition models.SLACondition) (*compiledCondition, error)
 	return compiled, nil
 }
 
-// conditionInputFields returns the canonical item fields a condition depends on.
 func conditionInputFields(condition *compiledCondition) []string {
 	switch condition.typ {
 	case conditionCreated:
@@ -335,7 +321,6 @@ func conditionInputFields(condition *compiledCondition) []string {
 	return nil
 }
 
-// parseQLL parses a Windshift QL expression into an AST.
 func parseQLL(query string) (*cql.ASTNode, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
@@ -352,27 +337,16 @@ func parseQLL(query string) (*cql.ASTNode, error) {
 	return ast, nil
 }
 
-// ValidateGoalQuery reports whether an SLA goal QL expression compiles. The
-// metric service calls it before persisting a configuration so one malformed
-// native goal cannot disable workspace-wide SLA evaluation.
 func ValidateGoalQuery(query string) error {
 	_, err := parseQLL(query)
 	return err
 }
 
-// ValidateConditionConfig parses a condition's configuration with the same
-// decoder the engine uses at evaluation time. The metric service calls it
-// before persisting so one malformed condition shape cannot abort
-// workspace-wide configuration compilation later.
 func ValidateConditionConfig(condition models.SLACondition) error {
 	_, err := compileCondition(condition)
 	return err
 }
 
-// extractQLInputFields walks a goal AST and returns the canonical item change
-// fields the goal can depend on. The second result is true when the extractor
-// met a construct it does not understand and the metric must widen to every
-// field.
 func extractQLInputFields(node *cql.ASTNode, customFields cql.CustomFieldMap) (map[string]struct{}, bool) {
 	fields := map[string]struct{}{}
 	if node == nil {
@@ -400,8 +374,6 @@ func collectASTFields(node *cql.ASTNode, customFields cql.CustomFieldMap, fields
 	case cql.NodeNullCheck:
 		return collectFieldNode(node.Left, customFields, fields)
 	case cql.NodeFunction:
-		// now()/today() do not depend on item fields; every other function is
-		// treated conservatively.
 		switch strings.ToLower(node.Value) {
 		case "now", "today", "startofday", "endofday":
 			return false
@@ -440,9 +412,6 @@ func collectFieldNode(node *cql.ASTNode, customFields cql.CustomFieldMap, fields
 	return false
 }
 
-// canonicalChangeField maps a QL field identifier to the canonical change
-// field recorded in itemevents.FieldChange. ok is false when the field is not
-// tracked by change facts, which widens the metric to every field.
 func canonicalChangeField(field string, customFields cql.CustomFieldMap) (string, bool) {
 	lower := strings.ToLower(strings.TrimSpace(field))
 	if lower == "" {
@@ -492,9 +461,6 @@ func canonicalChangeField(field string, customFields cql.CustomFieldMap) (string
 	case "workspace", "workspace_id", "workspaceid":
 		return "workspace_id", true
 	case "labels", "components", "milestones", "links", "watchers", "comments":
-		// Collection-valued fields are not itemevents change facts yet, so
-		// they stay unextractable: metrics referencing them fall back to
-		// inputAll and evaluate every recorded fact (WI-1532).
 		return "", false
 	}
 	return "", false
@@ -507,7 +473,6 @@ func customFieldChangeField(name string, customFields cql.CustomFieldMap) string
 	return ""
 }
 
-// relevantForFact reports whether a metric needs evaluation for a fact.
 func (m *compiledMetric) relevantForFact(fact itemevents.RecordedFact) bool {
 	if m.inputAll {
 		return true
@@ -521,7 +486,6 @@ func (m *compiledMetric) relevantForFact(fact itemevents.RecordedFact) bool {
 		if _, ok := m.inputFields["status_id"]; ok {
 			return true
 		}
-		// A status change also carries any other changed fields.
 		return anyChangeRelevant(m.inputFields, fact.Changes)
 	case itemevents.Updated:
 		return anyChangeRelevant(m.inputFields, fact.Changes)
@@ -541,7 +505,6 @@ func anyChangeRelevant(inputFields map[string]struct{}, changes []itemevents.Fie
 	return false
 }
 
-// goalInputsChanged reports whether a fact can change the selected goal.
 func (m *compiledMetric) goalInputsChanged(fact itemevents.RecordedFact) bool {
 	if m.inputAll {
 		return true

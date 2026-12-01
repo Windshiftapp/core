@@ -4,7 +4,6 @@ import {
   workflows as workflowsApi,
 } from '../api/workflows.js';
 
-/** Load status catalogs and every workflow's transitions from the v2 catalog API. */
 export async function loadStatusManagerData() {
   const [statusCategories, statuses, workflows] = await Promise.all([
     statusCategoriesApi.getAll(),

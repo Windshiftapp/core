@@ -10,7 +10,6 @@ import (
 	"windshift/internal/models"
 )
 
-// Defaults for the due-work loop.
 const (
 	DefaultSafetyInterval = 15 * time.Minute
 	DefaultLease          = 2 * time.Minute
@@ -20,24 +19,19 @@ const (
 	baseBackoff           = 30 * time.Second
 )
 
-// Clock is the loop's time source. Tests inject a controllable clock.
 type Clock interface {
 	Now() time.Time
 }
 
-// SystemClock is the production clock.
 type SystemClock struct{}
 
-// Now returns the current wall-clock time.
 func (SystemClock) Now() time.Time { return time.Now() }
 
-// Timer abstracts time.Timer so tests can fire the loop's waits deterministically.
 type Timer interface {
 	Chan() <-chan time.Time
 	Stop()
 }
 
-// TimerFactory creates a Timer for a duration.
 type TimerFactory func(time.Duration) Timer
 
 type systemTimer struct{ timer *time.Timer }
@@ -45,33 +39,23 @@ type systemTimer struct{ timer *time.Timer }
 func (t systemTimer) Chan() <-chan time.Time { return t.timer.C }
 func (t systemTimer) Stop()                  { t.timer.Stop() }
 
-// SystemTimerFactory returns timers backed by time.Timer.
 func SystemTimerFactory(d time.Duration) Timer { return systemTimer{timer: time.NewTimer(d)} }
 
-// JobStore is the durable persistence the loop needs.
 type JobStore interface {
 	NextDueAt(ctx context.Context) (time.Time, bool, error)
 	ClaimDueJobs(ctx context.Context, now time.Time, lease time.Duration, owner string, limit int) ([]models.SLAJob, error)
-	// RenewJobsLease extends the lease of the given jobs and returns the ids
-	// this owner still holds; the rest were reclaimed or re-armed and must
-	// not run.
 	RenewJobsLease(ctx context.Context, jobIDs []int64, owner string, until time.Time) ([]int64, error)
 	RescheduleJob(ctx context.Context, jobID int64, dueAt time.Time, lastError string) error
 	FailJob(ctx context.Context, jobID int64, lastError string) error
-	// RescheduleOwnedJob and FailOwnedJob are the lease-fenced error paths
-	// for claimed jobs.
 	RescheduleOwnedJob(ctx context.Context, jobID int64, owner, lastError string, dueAt time.Time) error
 	FailOwnedJob(ctx context.Context, jobID int64, owner string, lastError string) error
 	HasConfiguration(ctx context.Context) (bool, error)
 }
 
-// JobRunner executes a single claimed job in its own transaction. A successful
-// run must delete or re-arm the job; the loop only reschedules on error.
 type JobRunner interface {
 	RunJob(ctx context.Context, job models.SLAJob) error
 }
 
-// LoopConfig configures the due-work loop.
 type LoopConfig struct {
 	SafetyInterval time.Duration
 	Lease          time.Duration
@@ -80,7 +64,6 @@ type LoopConfig struct {
 	Owner          string
 }
 
-// WithDefaults fills unset fields.
 func (c LoopConfig) WithDefaults() LoopConfig {
 	if c.SafetyInterval <= 0 {
 		c.SafetyInterval = DefaultSafetyInterval
@@ -100,9 +83,6 @@ func (c LoopConfig) WithDefaults() LoopConfig {
 	return c
 }
 
-// Loop is the single process-wide goroutine that fires deadline and
-// recalculation jobs. It is data-driven: it blocks until the earliest due_at,
-// a nudge, or the safety interval.
 type Loop struct {
 	store  JobStore
 	runner JobRunner
@@ -116,12 +96,9 @@ type Loop struct {
 	active      bool
 	checkConfig bool
 
-	// idleCh is a test seam: it is signaled after the loop goes idle with no
-	// configuration. Production leaves it nil.
 	idleCh chan struct{}
 }
 
-// NewLoop constructs a due-work loop.
 func NewLoop(store JobStore, runner JobRunner, clock Clock, timers TimerFactory, config LoopConfig) *Loop {
 	if clock == nil {
 		clock = SystemClock{}
@@ -130,19 +107,17 @@ func NewLoop(store JobStore, runner JobRunner, clock Clock, timers TimerFactory,
 		timers = SystemTimerFactory
 	}
 	return &Loop{
-		store:  store,
-		runner: runner,
-		clock:  clock,
-		timers: timers,
-		config: config.WithDefaults(),
-		nudge:  make(chan time.Time, 1),
-		// A restart must read the table immediately in case jobs survived a crash.
+		store:       store,
+		runner:      runner,
+		clock:       clock,
+		timers:      timers,
+		config:      config.WithDefaults(),
+		nudge:       make(chan time.Time, 1),
 		active:      true,
 		checkConfig: true,
 	}
 }
 
-// Nudge reports that work may have been armed at dueAt. It never blocks.
 func (l *Loop) Nudge(dueAt time.Time) {
 	l.mu.Lock()
 	l.active = true
@@ -154,8 +129,6 @@ func (l *Loop) Nudge(dueAt time.Time) {
 	}
 }
 
-// Owner returns the lease owner string this loop claims jobs under, so the
-// engine can fence claimed-job retirement to its own claims.
 func (l *Loop) Owner() string { return l.config.Owner }
 
 func (l *Loop) isActive() bool {
@@ -178,7 +151,6 @@ func (l *Loop) takeConfigCheck() bool {
 	return check
 }
 
-// Run drives the loop until ctx is canceled.
 func (l *Loop) Run(ctx context.Context) {
 	slog.Debug("SLA due-work loop started",
 		slog.String("component", "sla"),
@@ -208,8 +180,6 @@ func (l *Loop) Run(ctx context.Context) {
 			if wait <= 0 {
 				wait = 0
 			} else if wait > l.config.SafetyInterval {
-				// Never sleep past the safety interval: a replica crash or a
-				// host suspend must not defer a deadline indefinitely.
 				wait = l.config.SafetyInterval
 			}
 			if !l.wait(ctx, wait) {
@@ -221,8 +191,6 @@ func (l *Loop) Run(ctx context.Context) {
 			continue
 		}
 
-		// Re-check configuration only at startup and after a nudge, so the
-		// steady-state idle cost stays at one MIN read per safety interval.
 		if l.takeConfigCheck() {
 			configured, err := l.store.HasConfiguration(ctx)
 			if err != nil {
@@ -233,7 +201,6 @@ func (l *Loop) Run(ctx context.Context) {
 				continue
 			}
 			if !configured {
-				// No SLA anywhere: block on the nudge channel and issue no queries.
 				l.setActive(false)
 				if l.idleCh != nil {
 					select {
@@ -250,10 +217,6 @@ func (l *Loop) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce claims and runs one batch of due jobs. Every claimed job's lease
-// is renewed before it runs: a batch that waits behind slow siblings would
-// otherwise become reclaimable mid-batch, letting another instance run the
-// same job while this one still holds a stale claim.
 func (l *Loop) RunOnce(ctx context.Context) error {
 	now := l.clock.Now()
 	jobs, err := l.store.ClaimDueJobs(ctx, now, l.config.Lease, l.config.Owner, l.config.BatchSize)
@@ -268,8 +231,6 @@ func (l *Loop) RunOnce(ctx context.Context) error {
 		if !owned[job.ID] {
 			continue
 		}
-		// Renew everything this instance still expects to run, then drop the
-		// jobs whose lease was lost to another claim or an inline re-arm.
 		pending := make([]int64, 0, len(owned))
 		for _, candidate := range jobs {
 			if owned[candidate.ID] {
@@ -310,8 +271,6 @@ func (l *Loop) handleJobError(ctx context.Context, job models.SLAJob, runErr err
 	}
 }
 
-// Backoff returns the retry delay for a job that has already been attempted
-// attempts times, capped at five minutes.
 func Backoff(attempts int) time.Duration {
 	if attempts < 1 {
 		attempts = 1
@@ -329,9 +288,6 @@ func Backoff(attempts int) time.Duration {
 	return delay
 }
 
-// wait blocks for d, returning false when ctx is canceled. A nudge wakes it
-// early so an earlier deadline or a newly configured workspace is noticed
-// without waiting out the timer.
 func (l *Loop) wait(ctx context.Context, d time.Duration) bool {
 	if d < 0 {
 		d = 0
