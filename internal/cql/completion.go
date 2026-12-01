@@ -1,6 +1,9 @@
 package cql
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // CompletionValueSource identifies a catalog that can provide values for a QL field.
 type CompletionValueSource string
@@ -107,6 +110,25 @@ func ItemCompletionFields() []CompletionField {
 		fields[i] = field
 	}
 	return fields
+}
+
+// itemCompletionOperators returns the operators the work-item QL catalog
+// advertises for a field, matched case-insensitively by canonical name or
+// alias. The second result is false for identifiers the catalog does not
+// describe (custom fields and generator-only compatibility aliases).
+func itemCompletionOperators(fieldName string) ([]string, bool) {
+	wanted := strings.TrimSpace(fieldName)
+	for _, field := range itemCompletionFields {
+		if strings.EqualFold(field.Name, wanted) {
+			return field.Operators, true
+		}
+		for _, alias := range field.Aliases {
+			if strings.EqualFold(alias, wanted) {
+				return field.Operators, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // CustomFieldCompletion returns completion metadata for a custom-field type.

@@ -160,6 +160,11 @@ func (g *SQLGenerator) generateNode(node *ASTNode) (sql string, args []any, err 
 
 // generateNullCheck rewrites non-scalar custom fields as (NOT) EXISTS.
 func (g *SQLGenerator) generateNullCheck(node *ASTNode) (sql string, args []any, err error) {
+	if node.Left.Type == NodeIdentifier {
+		if err := g.validateFieldOperator(node.Left.Value, node.Operator); err != nil {
+			return "", nil, err
+		}
+	}
 	negated := strings.EqualFold(node.Operator, "IS NOT NULL")
 	if node.Left.Type == NodeIdentifier {
 		// Labels are an item join table, not a scalar column, so "has any
@@ -852,10 +857,59 @@ func (g *SQLGenerator) generateMilestoneInExpression(node *ASTNode) (sql string,
 	), args, nil
 }
 
+// fieldOperatorSupport returns the operators the QL catalog advertises for a
+// field, and whether the field is catalog-described at all. Work-item fields
+// come from the shared completion catalog; custom fields derive their set from
+// their declared type. Generator-only compatibility aliases and unknown fields
+// return ok=false so their existing behavior is preserved.
+func (g *SQLGenerator) fieldOperatorSupport(fieldName string) ([]string, bool) {
+	if g.entityType == EntityTypeItem {
+		if operators, ok := itemCompletionOperators(fieldName); ok {
+			return operators, true
+		}
+	}
+	if info, ok := g.lookupCustomFieldInfo(fieldName); ok && info.FieldType != "" {
+		_, operators := CustomFieldCompletion(info.FieldType)
+		return operators, true
+	}
+	return nil, false
+}
+
+// validateFieldOperator keeps the generator in step with the operator set the
+// QL picker offers. An operator the catalog does not advertise for a known
+// field is rejected instead of compiling to SQL the UI never produces.
+func (g *SQLGenerator) validateFieldOperator(fieldName, operator string) error {
+	operators, ok := g.fieldOperatorSupport(fieldName)
+	if !ok {
+		return nil
+	}
+	normalized := normalizeCatalogOperator(operator)
+	for _, candidate := range operators {
+		if normalizeCatalogOperator(candidate) == normalized {
+			return nil
+		}
+	}
+	return fmt.Errorf("operator %q is not supported for field %q", operator, fieldName)
+}
+
+// normalizeCatalogOperator folds the tokenizer's `<>` spelling into the
+// catalog's `!=` and normalizes word-operator case.
+func normalizeCatalogOperator(operator string) string {
+	if operator == "<>" {
+		return "!="
+	}
+	return strings.ToUpper(strings.TrimSpace(operator))
+}
+
 // generateComparison generates SQL for comparison operations
 func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any, err error) {
 	if err := validateRelativeComparison(node); err != nil {
 		return "", nil, err
+	}
+	if node.Left.Type == NodeIdentifier {
+		if err := g.validateFieldOperator(node.Left.Value, node.Operator); err != nil {
+			return "", nil, err
+		}
 	}
 	semantics := fieldSemantics{}
 	if node.Left.Type == NodeIdentifier {
@@ -1076,6 +1130,11 @@ func (g *SQLGenerator) generateComparison(node *ASTNode) (sql string, args []any
 
 // generateInExpression generates SQL for IN expressions
 func (g *SQLGenerator) generateInExpression(node *ASTNode) (sql string, args []any, err error) {
+	if node.Field.Type == NodeIdentifier {
+		if err := g.validateFieldOperator(node.Field.Value, node.Operator); err != nil {
+			return "", nil, err
+		}
+	}
 	semantics := fieldSemantics{}
 	if node.Field.Type == NodeIdentifier {
 		semantics = fieldSemanticsFor(g.entityType, node.Field.Value)
