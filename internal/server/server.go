@@ -2152,6 +2152,7 @@ func (s *Server) initialize() error {
 		MilestonePageLinks:           milestonePageLinkService,
 		MilestoneActivity:            milestoneActivityService,
 		Links:                        itemLinkService,
+		SCMItemLinks:                 services.NewSCMItemLinkService(itemApplication, scmWorkspaceRepo),
 		AgentRuns:                    agentRunApplication,
 		AgentSkills:                  services.NewAgentSkillApplicationService(s.db, permService),
 		ConditionSets:                services.NewConditionSetApplicationService(s.db, permService),

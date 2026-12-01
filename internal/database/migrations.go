@@ -4037,6 +4037,46 @@ END $$;
 		CheckPostgres: pgColumnCheck("workspaces", "restrict_assignees_to_members"),
 		SQLite:        `ALTER TABLE workspaces ADD COLUMN restrict_assignees_to_members BOOLEAN DEFAULT false`,
 		Postgres:      `ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS restrict_assignees_to_members BOOLEAN DEFAULT false`,
+	},
+	{
+		// Item workspace moves clear item SCM links, which used to be the only
+		// storage for the PR-body smart-commit marker. Keep the marker at PR
+		// level and backfill it from existing marked links so a retried sync
+		// cannot replay merged PR body actions.
+		Version:       "20261215_scm_pr_body_processing",
+		Name:          "Persist PR-body smart-commit markers independently of item links",
+		CheckSQLite:   sqliteTableCheck("scm_pr_body_processing"),
+		CheckPostgres: pgTableCheck("scm_pr_body_processing"),
+		SQLite: `
+			CREATE TABLE IF NOT EXISTS scm_pr_body_processing (
+				workspace_repository_id INTEGER NOT NULL,
+				pr_external_id TEXT NOT NULL,
+				applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				PRIMARY KEY (workspace_repository_id, pr_external_id),
+				FOREIGN KEY (workspace_repository_id) REFERENCES workspace_repositories(id) ON DELETE CASCADE
+			);
+			INSERT INTO scm_pr_body_processing (workspace_repository_id, pr_external_id, applied_at)
+			SELECT workspace_repository_id, external_id, MIN(smart_commits_applied_at)
+			FROM item_scm_links
+			WHERE link_type = 'pull_request' AND smart_commits_applied_at IS NOT NULL
+			GROUP BY workspace_repository_id, external_id
+			ON CONFLICT (workspace_repository_id, pr_external_id) DO NOTHING;
+		`,
+		Postgres: `
+			CREATE TABLE IF NOT EXISTS scm_pr_body_processing (
+				workspace_repository_id INTEGER NOT NULL,
+				pr_external_id TEXT NOT NULL,
+				applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				PRIMARY KEY (workspace_repository_id, pr_external_id),
+				FOREIGN KEY (workspace_repository_id) REFERENCES workspace_repositories(id) ON DELETE CASCADE
+			);
+			INSERT INTO scm_pr_body_processing (workspace_repository_id, pr_external_id, applied_at)
+			SELECT workspace_repository_id, external_id, MIN(smart_commits_applied_at)
+			FROM item_scm_links
+			WHERE link_type = 'pull_request' AND smart_commits_applied_at IS NOT NULL
+			GROUP BY workspace_repository_id, external_id
+			ON CONFLICT (workspace_repository_id, pr_external_id) DO NOTHING;
+		`,
 	}}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (

@@ -196,6 +196,18 @@ CREATE INDEX IF NOT EXISTS idx_item_scm_links_type ON item_scm_links(link_type);
 CREATE INDEX IF NOT EXISTS idx_item_scm_links_external ON item_scm_links(external_id);
 CREATE INDEX IF NOT EXISTS idx_item_scm_links_state ON item_scm_links(state);
 
+-- PR-body smart-commit markers. A PR may be linked to no item after an item
+-- workspace move clears its SCM links, but the merged PR body must not be
+-- processed twice on a retried sync. This table keys the "applied" fact by
+-- repository and PR instead of by item link.
+CREATE TABLE IF NOT EXISTS scm_pr_body_processing (
+	workspace_repository_id INTEGER NOT NULL,
+	pr_external_id TEXT NOT NULL,                 -- PR number as stored on item_scm_links.external_id
+	applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (workspace_repository_id, pr_external_id),
+	FOREIGN KEY (workspace_repository_id) REFERENCES workspace_repositories(id) ON DELETE CASCADE
+);
+
 -- PR comment cursors: per-PR high-water mark of the last SCM comment id the
 -- "@agent" continuation poller has processed, so each sync tick only looks at
 -- newer comments and never re-fires an old one (idempotency layer of the

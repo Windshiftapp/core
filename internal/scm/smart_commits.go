@@ -82,23 +82,47 @@ func (s *SyncService) smartCommitsEnabledForRepo(ctx context.Context, repoID int
 }
 
 func (s *SyncService) prBodyAlreadyApplied(ctx context.Context, repoID, prNumber int) bool {
-	var count int
+	prExternalID := strconv.Itoa(prNumber)
+	// The PR-level marker outlives item links, which a workspace move clears.
+	var applied bool
 	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM scm_pr_body_processing
+			WHERE workspace_repository_id = ? AND pr_external_id = ?
+		)
+	`, repoID, prExternalID).Scan(&applied)
+	if err == nil && applied {
+		return true
+	}
+	// Legacy rows written before the PR-level marker existed.
+	var count int
+	err = s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM item_scm_links
 		WHERE workspace_repository_id = ? AND link_type = 'pull_request'
 		  AND external_id = ? AND smart_commits_applied_at IS NOT NULL
-	`, repoID, strconv.Itoa(prNumber)).Scan(&count)
+	`, repoID, prExternalID).Scan(&count)
 	return err == nil && count > 0
 }
 
 func (s *SyncService) markPRBodyApplied(ctx context.Context, repoID, prNumber int) {
-	_, err := s.db.ExecWriteContext(ctx, `
+	prExternalID := strconv.Itoa(prNumber)
+	if _, err := s.db.ExecWriteContext(ctx, `
+		INSERT INTO scm_pr_body_processing (workspace_repository_id, pr_external_id, applied_at)
+		VALUES (?, ?, CURRENT_TIMESTAMP)
+		ON CONFLICT (workspace_repository_id, pr_external_id)
+		DO UPDATE SET applied_at = CURRENT_TIMESTAMP
+	`, repoID, prExternalID); err != nil {
+		slog.Warn("smart commits: failed to mark PR body applied",
+			slog.String("component", "scm"), slog.Int("repo_id", repoID),
+			slog.Int("pr", prNumber), slog.Any("error", err))
+	}
+	// Keep the link projection in sync for operators inspecting link state.
+	if _, err := s.db.ExecWriteContext(ctx, `
 		UPDATE item_scm_links SET smart_commits_applied_at = CURRENT_TIMESTAMP
 		WHERE workspace_repository_id = ? AND link_type = 'pull_request'
 		  AND external_id = ?
-	`, repoID, strconv.Itoa(prNumber))
-	if err != nil {
-		slog.Warn("smart commits: failed to mark PR body applied",
+	`, repoID, prExternalID); err != nil {
+		slog.Warn("smart commits: failed to mark linked PR rows applied",
 			slog.String("component", "scm"), slog.Int("repo_id", repoID),
 			slog.Int("pr", prNumber), slog.Any("error", err))
 	}

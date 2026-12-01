@@ -534,6 +534,23 @@ func (r *ItemRepository) GetWorkspaceID(itemID int) (int, error) {
 	return workspaceID, nil
 }
 
+// GetWorkspaceIDAndActive resolves an item's workspace and whether that
+// workspace is active in one read.
+func (r *ItemRepository) GetWorkspaceIDAndActive(itemID int) (workspaceID int, active bool, err error) {
+	err = r.db.QueryRow(`
+		SELECT w.id, w.active FROM items i
+		JOIN workspaces w ON w.id = i.workspace_id
+		WHERE i.id = ?
+	`, itemID).Scan(&workspaceID, &active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, ErrNotFound
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("get item workspace state: %w", err)
+	}
+	return workspaceID, active, nil
+}
+
 func (r *ItemRepository) GetWorkspaceIDCtx(ctx context.Context, itemID int) (int, error) {
 	var workspaceID int
 	err := r.db.QueryRowContext(ctx, "SELECT workspace_id FROM items WHERE id = ?", itemID).Scan(&workspaceID)

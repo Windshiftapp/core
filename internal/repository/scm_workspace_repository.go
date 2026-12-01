@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -58,6 +59,60 @@ func (r *SCMWorkspaceRepository) ListItemSCMLinkSummaries(itemID int) ([]ItemSCM
 		return nil, fmt.Errorf("iterate SCM links for item %d: %w", itemID, err)
 	}
 	return out, nil
+}
+
+// ListItemSCMLinks returns the stored SCM links attached to an item with the
+// repository and provider metadata API clients need to interpret them. Reads
+// are scoped to repositories in the item's current workspace. Workspace moves
+// clear item SCM links; this filter is the read-side guard that keeps any
+// stale row from leaking source-workspace repository, branch, or PR metadata
+// to destination-workspace readers. The read uses committed rows only: no
+// provider client is built and no OAuth refresh is scheduled.
+func (r *SCMWorkspaceRepository) ListItemSCMLinks(ctx context.Context, itemID, workspaceID int) ([]models.ItemSCMLink, error) {
+	rows, err := r.db.QueryReadContext(ctx, `
+		SELECT
+			isl.id, isl.item_id, isl.workspace_repository_id, isl.link_type,
+			isl.external_id, isl.external_url, isl.title, isl.state,
+			isl.author_external_id, isl.author_name, isl.detection_source,
+			isl.created_at, isl.updated_at,
+			wr.repository_name, wr.repository_url, sp.provider_type
+		FROM item_scm_links isl
+		JOIN workspace_repositories wr ON wr.id = isl.workspace_repository_id
+		JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
+		JOIN scm_providers sp ON sp.id = wsc.scm_provider_id
+		WHERE isl.item_id = ? AND wsc.workspace_id = ?
+		ORDER BY isl.created_at DESC, isl.id DESC
+	`, itemID, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list SCM links for item %d: %w", itemID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	links := []models.ItemSCMLink{}
+	for rows.Next() {
+		var link models.ItemSCMLink
+		var externalURL, title, state, authorExternalID, authorName, detectionSource sql.NullString
+		if err := rows.Scan(
+			&link.ID, &link.ItemID, &link.WorkspaceRepositoryID, &link.LinkType,
+			&link.ExternalID, &externalURL, &title, &state,
+			&authorExternalID, &authorName, &detectionSource,
+			&link.CreatedAt, &link.UpdatedAt,
+			&link.RepositoryName, &link.RepositoryURL, &link.ProviderType,
+		); err != nil {
+			return nil, fmt.Errorf("scan SCM link for item %d: %w", itemID, err)
+		}
+		link.ExternalURL = externalURL.String
+		link.Title = title.String
+		link.State = models.SCMLinkState(state.String)
+		link.AuthorExternalID = authorExternalID.String
+		link.AuthorName = authorName.String
+		link.DetectionSource = detectionSource.String
+		links = append(links, link)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate SCM links for item %d: %w", itemID, err)
+	}
+	return links, nil
 }
 
 // SCMWorkspaceConnection represents a workspace SCM connection joined with
