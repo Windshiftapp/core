@@ -37,11 +37,14 @@ export function isCreateRenderableCustomFieldType(fieldType) {
   return fieldType !== 'linking';
 }
 
-// Array-valued types start as arrays, booleans as false, everything else as an
-// empty string. Sending "" for an untouched multiselect makes the API reject the
-// item; keeping the value undefined breaks bound custom-field renderers.
+// Array-valued types start as arrays, booleans as false, selects as null
+// ("no option chosen"), everything else as an empty string. A select defaulting
+// to "" makes the API reject the item ("select option id must be an integer");
+// null is accepted as valid empty. Keeping the value undefined breaks bound
+// custom-field renderers.
 export function defaultCustomFieldValue(fieldType) {
   if (isBooleanCustomFieldType(fieldType)) return false;
+  if (fieldType === 'select') return null;
   if (fieldType === 'multiselect' || fieldType === 'multi_user' || fieldType === 'multi_milestone')
     return [];
   return '';

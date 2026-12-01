@@ -75,6 +75,10 @@ class WorkItemFormStore {
   selectedLabels = $state([]);
   validationErrors = $state([]);
   pendingDescriptionImages = $state([]);
+  // Images pasted into rich-text custom fields before the item exists, keyed by
+  // custom field id. Uploaded and reconciled after creation (mirrors the
+  // description's deferred-image flow).
+  pendingCustomFieldImages = $state({});
 
   // === Selection Context ===
   selectedWorkspace = $state(null);
@@ -953,6 +957,36 @@ class WorkItemFormStore {
     this.pendingDescriptionImages = [];
   }
 
+  /**
+   * Track an image pasted into a rich-text custom field before the item exists.
+   * Keyed by field id so each field's deferred images reconcile independently.
+   */
+  addPendingCustomFieldImage(fieldId, image) {
+    if (!image?.file || !image?.url || fieldId == null) return;
+    const existing = this.pendingCustomFieldImages[fieldId] || [];
+    this.pendingCustomFieldImages = {
+      ...this.pendingCustomFieldImages,
+      [fieldId]: [...existing, image],
+    };
+  }
+
+  /**
+   * Clear tracked pending custom-field images and optionally revoke their local
+   * preview URLs.
+   */
+  clearPendingCustomFieldImages(revokeUrls = true) {
+    if (revokeUrls && typeof URL !== 'undefined') {
+      for (const images of Object.values(this.pendingCustomFieldImages)) {
+        (images || []).forEach((image) => {
+          if (image?.url?.startsWith('blob:')) {
+            URL.revokeObjectURL(image.url);
+          }
+        });
+      }
+    }
+    this.pendingCustomFieldImages = {};
+  }
+
   // === Validation ===
 
   #getSystemFieldValue(identifier) {
@@ -1086,6 +1120,7 @@ class WorkItemFormStore {
     this.selectedLabels = [];
     this.validationErrors = [];
     this.clearPendingDescriptionImages();
+    this.clearPendingCustomFieldImages();
     this.selectedWorkspace = null;
     this.parentItem = null;
     this.restrictedItemTypes = null;

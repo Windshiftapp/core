@@ -21,6 +21,8 @@
     oncancel = undefined,
     // Optional per-screen hint; overrides the field description as placeholder.
     hint = '',
+    itemId = null,
+    onImageInsert = null,
   } = $props();
 
   const saveShortcut = getShortcut('description', 'save');
@@ -80,7 +82,12 @@
         {placeholder}
         readonly={false}
         showToolbar={true}
-        allowImageUpload={false}
+        hideToolbarUntilFocus={true}
+        allowImageUpload={true}
+        itemId={itemId}
+        entityType="item"
+        entityId={itemId}
+        onImageInsert={onImageInsert}
         {workspaceId}
         testId={`item-main-custom-field-input-${field.id}`}
       />

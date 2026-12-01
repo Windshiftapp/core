@@ -22,7 +22,7 @@
   "lib/dialogs/TimeLogModal.svelte": 1,
   "lib/dialogs/TimeProjectPermissionsModal.svelte": 1,
   "lib/editors/LazyMilkdownEditor.svelte": 1,
-  "lib/editors/MilkdownEditor.svelte": 9,
+  "lib/editors/MilkdownEditor.svelte": 10,
   "lib/editors/code-highlight.js": 1,
   "lib/features/actions/ActionFlowEditor.svelte": 11,
   "lib/features/actions/ActionLogs.svelte": 1,

@@ -393,6 +393,37 @@
     return updatedDescription;
   }
 
+  // Deferred images pasted into rich-text custom fields carry a temporary blob
+  // URL in the field's markdown. After the item exists, upload each image and
+  // rewrite the blob URL to the stored attachment URL, returning the updated
+  // markdown per field so the caller can persist custom_field_values.
+  async function uploadPendingCustomFieldImages(itemId) {
+    const pendingByField = workItemFormStore.pendingCustomFieldImages;
+    const updates = {};
+    for (const [fieldId, images] of Object.entries(pendingByField)) {
+      if (!images || images.length === 0) continue;
+      let value = workItemFormStore.customFieldValues[fieldId] || '';
+      const toUpload = images.filter((image) => value.includes(image.url));
+      if (toUpload.length === 0) continue;
+      const results = await runWithConcurrency(toUpload, async (image) => {
+        const attachment = await attachments.uploadToItem(itemId, image.file);
+        const attachmentId = attachment?.id;
+        if (!attachmentId) {
+          throw new Error('Image upload failed');
+        }
+        return { image, attachment };
+      });
+      for (const result of results) {
+        if (!result.ok) throw result.error;
+        const { image, attachment } = result.value;
+        const downloadUrl = attachments.getContentUrl(attachment.id);
+        value = value.split(image.url).join(downloadUrl);
+      }
+      updates[fieldId] = value;
+    }
+    return updates;
+  }
+
   async function handleSubmit() {
     if (submitting) return;
     submitting = true;
@@ -423,6 +454,18 @@
         if (updatedDescription !== originalDescription || reusingItem) {
           result = await items.update(result.id, { description: updatedDescription });
           formData.description = updatedDescription;
+        }
+
+        const customFieldImageUpdates = await uploadPendingCustomFieldImages(result.id);
+        if (Object.keys(customFieldImageUpdates).length > 0) {
+          result = await items.update(result.id, { custom_field_values: customFieldImageUpdates });
+          // Commit the rewritten (blob URL -> attachment URL) values only after
+          // persistence succeeds. A failed update leaves the blob URLs in the
+          // store so a retry (recoverableItemId) re-uploads and reconciles
+          // instead of submitting while the server keeps the temporary URL.
+          for (const [fieldId, value] of Object.entries(customFieldImageUpdates)) {
+            workItemFormStore.customFieldValues[fieldId] = value;
+          }
         }
 
         window.dispatchEvent(new CustomEvent('refresh-work-items', {

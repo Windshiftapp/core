@@ -377,6 +377,7 @@
               {editableScreenFieldIds}
               {saving}
               onsaveField={handleBackgroundSaveField}
+              onImageUploaded={handleImageUploaded}
             />
           {/snippet}
           <ItemDetailDescription

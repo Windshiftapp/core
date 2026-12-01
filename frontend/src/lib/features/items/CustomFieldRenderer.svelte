@@ -79,7 +79,9 @@
     // sidebar) keep using onStartEdit + readonly and leave this off.
     selfEditing = false,
     // Optional per-screen hint; overrides the field description as placeholder.
-    hint = ''
+    hint = '',
+    // Create forms opt in by handling images until the item exists.
+    onDeferredImageUpload = null
   } = $props();
 
   const users = $derived(providedUsers ?? referenceDisplayCache.users);
@@ -1001,8 +1003,11 @@
       placeholder={textPlaceholder}
       readonly={false}
       showToolbar={true}
+      hideToolbarUntilFocus={true}
       compact={true}
-      allowImageUpload={false}
+      allowImageUpload={!!onDeferredImageUpload}
+      deferImageUploads={!!onDeferredImageUpload}
+      {onDeferredImageUpload}
       {workspaceId}
       testId={`custom-field-input-${field.id}`}
       onContentChange={handleRichtextChange}
