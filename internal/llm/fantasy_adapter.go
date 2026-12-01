@@ -241,11 +241,12 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	if err != nil {
 		return nil, err
 	}
-	c.replay.set(replays, responseRequestOverrides(req, c.protocol))
+	overrides := responseRequestOverrides(req, c.protocol)
+	c.replay.set(replays, overrides)
 
 	providerOptions, thinkingEnabled := c.callProviderOptions(req)
 	maxTokens := int64(req.MaxTokens)
-	if maxTokens <= 0 && thinkingEnabled {
+	if maxTokens <= 0 && c.protocol == APIContractAnthropic {
 		maxTokens = int64(ProviderConfigMaxOutputTokens(c.providerConfig))
 		if maxTokens <= 0 {
 			maxTokens = FallbackMaxOutputTokens
@@ -287,7 +288,20 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	if err != nil {
 		return nil, mapFantasyError(err)
 	}
-	return fromFantasyResponse(response)
+	completion, err := fromFantasyResponse(response)
+	if err != nil {
+		return nil, err
+	}
+	if len(overrides) > 0 {
+		// Responses can return tool calls before its schema-constrained answer.
+		message := &completion.Choices[0].Message
+		if len(message.ToolCalls) == 0 {
+			if err := validateStructuredMessage(message, req.StructuredOutput.Schema); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return completion, nil
 }
 
 // generate keeps Windshift's neutral endpoint request/response while allowing
@@ -397,12 +411,9 @@ func (c *fantasyClient) completeObject(ctx context.Context, call fantasy.Call, c
 		}
 		return nil, err
 	}
-	message := &response.Choices[0].Message
-	content := stripMarkdownCodeBlock(message.Content)
-	if err := validateStructuredJSON(config.Schema, []byte(content)); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidStructuredOutput, err)
+	if err := validateStructuredMessage(&response.Choices[0].Message, config.Schema); err != nil {
+		return nil, err
 	}
-	message.Content = content
 	return response, nil
 }
 

@@ -36,6 +36,15 @@ var ErrNoResponse = errors.New("LLM returned no response")
 // ErrInvalidStructuredOutput means the provider did not return a result matching the requested schema.
 var ErrInvalidStructuredOutput = errors.New("invalid structured output")
 
+func validateStructuredMessage(message *Message, schema []byte) error {
+	content := stripMarkdownCodeBlock(message.Content)
+	if err := validateStructuredJSON(schema, []byte(content)); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidStructuredOutput, err)
+	}
+	message.Content = content
+	return nil
+}
+
 // CompleteStructured calls Complete and parses the JSON response.
 // On parse failure, it retries once before returning an error.
 // T must be a struct type that matches the JSON Schema in req.StructuredOutput.
