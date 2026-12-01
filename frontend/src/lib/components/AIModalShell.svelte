@@ -22,7 +22,24 @@
   }
 </script>
 
-<ModalBackdrop bind:show opacity={0.4} blur={4} align="top" paddingTop="pt-8" scrollable onclose={close} ariaLabelledBy={titleId}>
+<!--
+  Portal above the item-detail modal (z-50). Both tiers otherwise sit at the
+  same z-index, and the portaled item modal paints over this one when the item
+  is opened from a board card.
+-->
+<ModalBackdrop
+  bind:show
+  portal={true}
+  zIndex={60}
+  opacity={0.4}
+  blur={4}
+  align="top"
+  paddingTop="pt-8"
+  scrollable
+  onclose={close}
+  ariaLabelledBy={titleId}
+  dataTestid="ai-modal"
+>
     <div
       class="relative rounded-lg overflow-hidden max-w-2xl w-full mx-4 mb-8"
       style="background-color: var(--ds-surface-raised); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);"
@@ -38,6 +55,7 @@
         <button
           onclick={close}
           class="modal-close p-1.5 rounded transition-colors"
+          data-testid="ai-modal-close"
           aria-label="Close"
         >
           <X class="w-5 h-5" />
