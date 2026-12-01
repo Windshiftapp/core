@@ -31,9 +31,9 @@
     }
   });
 
-  // Server-backed directory read (WI-1448): first page of cases, then
-  // search-as-you-type against the backend (title/folder_name) with a capped
-  // page. No fetch-all.
+  // Server-backed directory read (WI-1448): first page of cases across every
+  // folder, then search-as-you-type against the backend (title, folder name,
+  // preconditions, labels, steps) with a capped page. No fetch-all.
   const PICKER_PAGE_SIZE = 50;
   let searchToken = 0;
 
@@ -48,7 +48,7 @@
       const rows =
         (await tests.testCases.getAll(
           workspaceId,
-          { limit: PICKER_PAGE_SIZE, ...(trimmed ? { q: trimmed } : {}) }
+          { all: true, limit: PICKER_PAGE_SIZE, ...(trimmed ? { q: trimmed } : {}) }
         )) || [];
       if (token !== searchToken) return;
       testCases = rows;
@@ -91,6 +91,7 @@
   {label}
   {disabled}
   class={className}
+  serverSearch
   searchFields={['title', 'folder_name']}
   getValue={(tc) => tc?.id}
   getLabel={(tc) => tc?.title ?? ''}

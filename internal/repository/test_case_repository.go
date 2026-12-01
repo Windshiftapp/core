@@ -132,7 +132,9 @@ func (r *TestCaseRepository) FindAll(params TestCaseListParams) ([]models.TestCa
 	query, args = appendTestCaseListFilters(query, args, params)
 
 	if params.All {
-		query += " ORDER BY tf.sort_order, tc.sort_order, tc.title, tc.id"
+		// Root-level cases have a NULL folder sort_order; keep them first so a
+		// page cap never hides them behind a full page of folder cases.
+		query += " ORDER BY tf.sort_order NULLS FIRST, tc.sort_order, tc.title, tc.id"
 	} else {
 		query += " ORDER BY tc.sort_order, tc.title, tc.id"
 	}
@@ -176,7 +178,10 @@ func (r *TestCaseRepository) FindAll(params TestCaseListParams) ([]models.TestCa
 
 // Count returns the total for the same filters used by FindAll.
 func (r *TestCaseRepository) Count(params TestCaseListParams) (int, error) {
-	query := "SELECT COUNT(*) FROM test_cases tc WHERE tc.workspace_id = ?"
+	query := `
+		SELECT COUNT(*) FROM test_cases tc
+		LEFT JOIN test_folders tf ON tc.folder_id = tf.id
+		WHERE tc.workspace_id = ?`
 	args := []any{params.WorkspaceID}
 	query, args = appendTestCaseListFilters(query, args, params)
 	var count int
@@ -207,6 +212,7 @@ func appendTestCaseListFilters(query string, args []any, params TestCaseListPara
 		query += ` AND (
 			LOWER(tc.title) LIKE ? OR LOWER(COALESCE(tc.preconditions, '')) LIKE ? OR
 			LOWER(COALESCE(tc.priority, '')) LIKE ? OR LOWER(COALESCE(tc.status, '')) LIKE ? OR
+			LOWER(COALESCE(tf.name, '')) LIKE ? OR
 			EXISTS (SELECT 1 FROM test_case_labels search_tcl
 				JOIN test_labels search_tl ON search_tl.id = search_tcl.label_id
 				WHERE search_tcl.test_case_id = tc.id AND LOWER(search_tl.name) LIKE ?)
@@ -214,7 +220,7 @@ func appendTestCaseListFilters(query string, args []any, params TestCaseListPara
 				AND (LOWER(search_ts.action) LIKE ? OR LOWER(search_ts.data) LIKE ? OR LOWER(search_ts.expected) LIKE ?))
 			OR EXISTS (SELECT 1 FROM test_case_bdd search_bdd WHERE search_bdd.test_case_id = tc.id AND LOWER(search_bdd.gherkin) LIKE ?)
 		)`
-		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
 	return query, args
 }
