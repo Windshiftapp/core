@@ -272,10 +272,7 @@ func (c *fantasyClient) Complete(ctx context.Context, req CompletionRequest) (*C
 	}
 
 	if req.StructuredOutput != nil && len(req.StructuredOutput.Schema) > 0 && len(req.Tools) == 0 {
-		if c.protocol == APIContractAnthropic {
-			return c.streamAnthropicObject(ctx, call, req.StructuredOutput, thinkingEnabled)
-		}
-		return c.generateObject(ctx, call, req.StructuredOutput)
+		return c.completeObject(ctx, call, req.StructuredOutput, thinkingEnabled)
 	}
 	response, err := c.generate(ctx, call)
 	if err != nil && c.protocol == APIContractChatCompletions && req.MaxTokens > 0 {
@@ -300,33 +297,69 @@ func (c *fantasyClient) generate(ctx context.Context, call fantasy.Call) (*fanta
 	if c.protocol != APIContractAnthropic {
 		return c.model.Generate(ctx, call)
 	}
+	return c.streamAnthropic(ctx, call, true)
+}
+
+func (c *fantasyClient) streamAnthropic(ctx context.Context, call fantasy.Call, retainReasoning bool) (*fantasy.Response, error) {
 	stream, err := c.model.Stream(ctx, call)
 	if err != nil {
 		return nil, err
 	}
-	return collectFantasyStream(stream)
+	return collectFantasyStream(stream, retainReasoning)
 }
 
-func collectFantasyStream(stream fantasy.StreamResponse) (*fantasy.Response, error) {
+type streamTextBlocks map[string]*strings.Builder
+
+func (b streamTextBlocks) write(id, delta string) {
+	if delta == "" {
+		return
+	}
+	block := b[id]
+	if block == nil {
+		block = &strings.Builder{}
+		b[id] = block
+	}
+	block.WriteString(delta)
+}
+
+func (b streamTextBlocks) take(id string) string {
+	block := b[id]
+	delete(b, id)
+	if block == nil {
+		return ""
+	}
+	return block.String()
+}
+
+func collectFantasyStream(stream fantasy.StreamResponse, retainReasoning bool) (*fantasy.Response, error) {
 	response := &fantasy.Response{}
-	text := map[string]string{}
-	reasoning := map[string]string{}
+	text := streamTextBlocks{}
+	var reasoning streamTextBlocks
+	if retainReasoning {
+		reasoning = streamTextBlocks{}
+	}
 	for part := range stream {
 		switch part.Type {
 		case fantasy.StreamPartTypeTextStart:
-			text[part.ID] = part.Delta
-		case fantasy.StreamPartTypeTextDelta:
-			text[part.ID] += part.Delta
-		case fantasy.StreamPartTypeTextEnd:
-			response.Content = append(response.Content, fantasy.TextContent{Text: text[part.ID], ProviderMetadata: part.ProviderMetadata})
 			delete(text, part.ID)
+			text.write(part.ID, part.Delta)
+		case fantasy.StreamPartTypeTextDelta:
+			text.write(part.ID, part.Delta)
+		case fantasy.StreamPartTypeTextEnd:
+			response.Content = append(response.Content, fantasy.TextContent{Text: text.take(part.ID), ProviderMetadata: part.ProviderMetadata})
 		case fantasy.StreamPartTypeReasoningStart:
-			reasoning[part.ID] = part.Delta
+			if retainReasoning {
+				delete(reasoning, part.ID)
+				reasoning.write(part.ID, part.Delta)
+			}
 		case fantasy.StreamPartTypeReasoningDelta:
-			reasoning[part.ID] += part.Delta
+			if retainReasoning {
+				reasoning.write(part.ID, part.Delta)
+			}
 		case fantasy.StreamPartTypeReasoningEnd:
-			response.Content = append(response.Content, fantasy.ReasoningContent{Text: reasoning[part.ID], ProviderMetadata: part.ProviderMetadata})
-			delete(reasoning, part.ID)
+			if retainReasoning {
+				response.Content = append(response.Content, fantasy.ReasoningContent{Text: reasoning.take(part.ID), ProviderMetadata: part.ProviderMetadata})
+			}
 		case fantasy.StreamPartTypeToolCall:
 			response.Content = append(response.Content, fantasy.ToolCallContent{
 				ToolCallID: part.ID, ToolName: part.ToolCallName, Input: part.ToolCallInput,
@@ -345,6 +378,31 @@ func collectFantasyStream(stream fantasy.StreamResponse) (*fantasy.Response, err
 			return nil, errors.New("provider stream failed")
 		}
 	}
+	return response, nil
+}
+
+func (c *fantasyClient) completeObject(ctx context.Context, call fantasy.Call, config *StructuredOutputConfig, thinkingEnabled bool) (*CompletionResponse, error) {
+	var response *CompletionResponse
+	var err error
+	if c.protocol == APIContractAnthropic {
+		response, err = c.streamAnthropicObject(ctx, call, config, thinkingEnabled)
+	} else {
+		response, err = c.generateObject(ctx, call, config)
+	}
+	if err != nil {
+		var parseErr *fantasyschema.ParseError
+		var noObjectErr *fantasy.NoObjectGeneratedError
+		if errors.As(err, &parseErr) || errors.As(err, &noObjectErr) {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidStructuredOutput, err)
+		}
+		return nil, err
+	}
+	message := &response.Choices[0].Message
+	content := stripMarkdownCodeBlock(message.Content)
+	if err := validateStructuredJSON(config.Schema, []byte(content)); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidStructuredOutput, err)
+	}
+	message.Content = content
 	return response, nil
 }
 
@@ -375,7 +433,7 @@ func (c *fantasyClient) streamAnthropicObject(ctx context.Context, call fantasy.
 		Name: name, Description: "Generate a structured object matching the schema", InputSchema: fantasyschema.ToMap(schema),
 	}}
 
-	response, err := c.generate(ctx, call)
+	response, err := c.streamAnthropic(ctx, call, false)
 	if err != nil {
 		return nil, mapFantasyError(err)
 	}

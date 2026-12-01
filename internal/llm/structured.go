@@ -33,6 +33,9 @@ func stripMarkdownCodeBlock(s string) string {
 // ErrNoResponse is returned when the LLM returns no choices.
 var ErrNoResponse = errors.New("LLM returned no response")
 
+// ErrInvalidStructuredOutput means the provider did not return a result matching the requested schema.
+var ErrInvalidStructuredOutput = errors.New("invalid structured output")
+
 // CompleteStructured calls Complete and parses the JSON response.
 // On parse failure, it retries once before returning an error.
 // T must be a struct type that matches the JSON Schema in req.StructuredOutput.
@@ -90,6 +93,8 @@ func validateStructuredJSON(schemaRaw, valueRaw []byte) error {
 	}
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
+	// Provider schemas must be self-contained; do not resolve external files or URLs.
+	compiler.UseLoader(jsonschema.SchemeURLLoader{})
 	if err := compiler.AddResource("schema.json", schemaDoc); err != nil {
 		return fmt.Errorf("add schema resource: %w", err)
 	}
