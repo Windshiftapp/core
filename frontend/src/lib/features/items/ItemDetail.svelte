@@ -1496,6 +1496,7 @@ import NativeSelect from '../../components/NativeSelect.svelte';
     isOpen={true}
     maxWidth={'max-w-6xl'}
     autoFocus={false}
+    closeOnBackdropClick={false}
     dataTestid="item-detail-modal"
     onclose={closeModal}
     onKeydown={handleItemDetailShortcuts}
