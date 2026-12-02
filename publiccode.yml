@@ -1,7 +1,7 @@
 publiccodeYmlVersion: "0.8.0"
 
 name: Windshift
-url: "https://github.com/Windshiftapp/core.git"
+url: "https://github.com/Windshiftapp/windshift.git"
 landingURL: "https://windshift.sh"
 logo: frontend/public/windshift-3.svg
 softwareVersion: "0.9.3"
@@ -40,7 +40,7 @@ description:
       the Svelte frontend built in, using embedded SQLite by default or
       PostgreSQL, and runs on your own infrastructure.
     documentation: "https://windshift.sh/docs"
-    apiDocumentation: "https://github.com/Windshiftapp/core/blob/main/api/openapi-v2.json"
+    apiDocumentation: "https://github.com/Windshiftapp/windshift/blob/main/api/openapi-v2.json"
     features:
       - Boards, backlogs, sprints, epics and sub-tasks
       - Configurable workflows, statuses, custom fields and screens

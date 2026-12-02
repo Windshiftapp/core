@@ -22,7 +22,7 @@ Thanks for your interest in contributing! See the [README](README.md) for a proj
 
 ```bash
 # Clone the repo
-git clone https://github.com/Windshiftapp/core.git && cd core
+git clone https://github.com/Windshiftapp/windshift.git core && cd core
 
 # Select the CI Node version and install frontend dependencies
 nvm use # or configure mise/asdf from .nvmrc
@@ -121,7 +121,7 @@ npm run format      # auto-format
 ```
 ## Submitting a Pull Request
 
-Pull requests are welcome here on [GitHub](https://github.com/Windshiftapp/core). Fork the repository, open a PR against `main`, and describe *what* changed and *why*. Reference related issues if applicable.
+Pull requests are welcome here on [GitHub](https://github.com/Windshiftapp/windshift). Fork the repository, open a PR against `main`, and describe *what* changed and *why*. Reference related issues if applicable.
 
 1. Push your branch and open a PR against `main`.
 2. Sign the [CLA](CLA.md). The CLA bot comments on your PR with the exact comment

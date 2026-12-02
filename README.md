@@ -11,8 +11,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2e7dbd?style=flat-square" alt="AGPL-3.0 License"></a>
   <a href="https://windshift.sh/docs"><img src="https://img.shields.io/badge/docs-windshift.sh-2e7dbd?style=flat-square" alt="Documentation"></a>
   <a href="https://matrix.to/#/%23windshift:matrix.org"><img src="https://img.shields.io/badge/matrix-%23windshift-2e7dbd?style=flat-square" alt="Matrix chat"></a>
-  <a href="https://github.com/Windshiftapp/core/stargazers"><img src="https://img.shields.io/github/stars/Windshiftapp/core?style=flat-square&label=stars&color=2e7dbd" alt="GitHub stars"></a>
-  <a href="https://github.com/Windshiftapp/core/releases/latest"><img src="https://img.shields.io/github/v/release/Windshiftapp/core?style=flat-square&label=release&color=2e7dbd" alt="Latest release"></a>
+  <a href="https://github.com/Windshiftapp/windshift/stargazers"><img src="https://img.shields.io/github/stars/Windshiftapp/windshift?style=flat-square&label=stars&color=2e7dbd" alt="GitHub stars"></a>
+  <a href="https://github.com/Windshiftapp/windshift/releases/latest"><img src="https://img.shields.io/github/v/release/Windshiftapp/windshift?style=flat-square&label=release&color=2e7dbd" alt="Latest release"></a>
 </p>
 
 <p align="center">Windshift is an open-source, self-hosted work management platform and a Jira alternative, licensed under AGPL v3. It runs as a single Go binary with the Svelte frontend built in, using embedded SQLite by default or PostgreSQL, and ships as an official Docker image and a desktop app. See <a href="https://windshift.sh">windshift.sh</a> and the <a href="https://windshift.sh/docs">documentation</a>.</p>
@@ -219,7 +219,7 @@ Want to build from source? See [BUILD.md](BUILD.md). For local development and c
 
 Code contributions, bug reports, and feedback are all welcome here on GitHub. Open pull requests against `main`; use GitHub Issues and Discussions for bug reports and feedback. Contributions require a signed, one-time [CLA](CLA.md); see the [contributing guide](CONTRIBUTING.md) for details.
 
-If Windshift is useful to you, a star on GitHub helps other teams find it. Questions and ideas are welcome in [GitHub Discussions](https://github.com/Windshiftapp/core/discussions).
+If Windshift is useful to you, a star on GitHub helps other teams find it. Questions and ideas are welcome in [GitHub Discussions](https://github.com/Windshiftapp/windshift/discussions).
 
 Windshift supports OIDC single sign-on with any standards-compliant provider. We welcome feedback about the providers you connect.
 
@@ -237,16 +237,16 @@ Windshift supports OIDC single sign-on with any standards-compliant provider. We
 - [Healthchecks and direct TLS](deploy/healthchecks.md)
 - [Docker backup and restore](deploy/backup-restore.md)
 - [Kubernetes deployment](deploy/kubernetes.md)
-- [Release notes](https://windshift.sh/self-hosting/08-release-notes/) and [GitHub releases](https://github.com/Windshiftapp/core/releases)
+- [Release notes](https://windshift.sh/self-hosting/08-release-notes/) and [GitHub releases](https://github.com/Windshiftapp/windshift/releases)
 - [Product documentation](https://windshift.sh/docs)
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=windshiftapp%2Fcore&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=windshiftapp%2Fwindshift&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=windshiftapp/core&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=windshiftapp/core&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=windshiftapp/core&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=windshiftapp/windshift&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=windshiftapp/windshift&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=windshiftapp/windshift&type=date&legend=top-left" />
  </picture>
 </a>
 

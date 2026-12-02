@@ -80,7 +80,7 @@
       <section class="text-center">
         <div class="flex justify-center gap-4">
           <Button
-            onclick={() => window.open('https://github.com/Windshiftapp/core', '_blank')}
+            onclick={() => window.open('https://github.com/Windshiftapp/windshift', '_blank')}
             variant="default"
             size="medium"
             icon={Github}
