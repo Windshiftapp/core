@@ -585,6 +585,7 @@
         <RolePicker
           {roles}
           multiple={true}
+          testId="workspace-member-roles"
           bind:value={selectedRoleIds}
           placeholder={t('workspaceMembers.selectRoles')}
           onChange={(roleIds) => { selectedRoleIds = roleIds; }}
@@ -597,6 +598,7 @@
       <Button
         variant="primary"
         size="medium"
+        dataTestid="workspace-member-add"
         onclick={handleSubmit}
         disabled={!selectedUserId || selectedRoleIds.length === 0 || adding}
         keyboardHint={submitHint}

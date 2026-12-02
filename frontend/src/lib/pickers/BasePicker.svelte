@@ -67,6 +67,8 @@
     // E2E instrumentation. BasePicker is shared by UserPicker/ItemPicker, so
     // picker-specific testids are threaded as props rather than hardcoded:
     //   inputTestid — applied to the combobox-mode input
+    //   triggerTestid — applied to the multi-select trigger wrapper (and the
+    //     popover-mode combobox container)
     //   searchTestid — applied to the popover-mode search input
     //   optionTestid — (opt) => string, applied per option row
     //   menuTestid — the portalled menu container
@@ -605,6 +607,7 @@
       onclick={focusInput}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && focusInput()}
       role="button" tabindex="-1"
+      data-testid={triggerTestid}
     >
       {#each selectedItems as item (itemKey(item))}
         <div class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs border"

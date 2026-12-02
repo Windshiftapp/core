@@ -16,6 +16,7 @@
     multiple = false,
     roles: suppliedRoles = undefined,
     rolesState = 'ready',
+    testId = undefined,
     class: className = '',
     onSelect = () => {},
     onChange = () => {},
@@ -47,6 +48,7 @@
   onSelect={(item) => onSelect(item)}
   onChange={(roleIDs) => onChange(roleIDs)}
   onCancel={() => onCancel()}
+  triggerTestid={testId}
   optionTestid={(option) => `role-picker-option-${option.value}`}
 >
   {#snippet itemSnippet({ item: role, isSelected })}
