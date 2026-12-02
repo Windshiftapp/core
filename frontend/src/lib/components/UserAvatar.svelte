@@ -244,6 +244,7 @@
     }, { type: 'divider' }] : []),
     {
       id: 'logout',
+      testid: 'user-avatar-sign-out',
       type: 'regular',
       icon: User,
       iconColor: '#3b82f6',

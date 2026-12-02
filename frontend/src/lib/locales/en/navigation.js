@@ -42,6 +42,24 @@ export default {
     scrollUpForMore: 'Scroll up to see more',
   },
 
+  aiChat: {
+    history: 'Conversation history',
+    showHistory: 'Show conversation history',
+    hideHistory: 'Hide conversation history',
+    dockLeft: 'Dock chat on the left',
+    dockRight: 'Dock chat on the right',
+    float: 'Float chat',
+    redock: 'Return chat to the sidebar',
+    close: 'Close chat',
+    newGeneralChat: 'New general chat',
+    newGeneralChatFailed: 'Could not start a new chat. Your current conversation is still active.',
+    freshGeneralChatFailed: 'Could not start a fresh chat. Retry or choose a conversation from history.',
+    newAgentChat: 'New chat with an agent',
+    message: 'Message AI chat',
+    model: 'Chat model',
+    loadFailed: 'Could not load AI chat',
+  },
+
   commandPalette: {
     searchPlaceholder: 'Search everything...',
     noCommandsFound: 'No commands found',

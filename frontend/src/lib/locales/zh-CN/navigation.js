@@ -36,6 +36,24 @@ export default {
     scrollUpForMore: '向上滚动查看更多',
   },
 
+  aiChat: {
+    history: '对话历史',
+    showHistory: '显示对话历史',
+    hideHistory: '隐藏对话历史',
+    dockLeft: '将聊天停靠在左侧',
+    dockRight: '将聊天停靠在右侧',
+    float: '在浮动窗口中打开聊天',
+    redock: '将聊天移回侧栏',
+    close: '关闭聊天',
+    newGeneralChat: '新建通用聊天',
+    newGeneralChatFailed: '无法开始新聊天。当前对话仍处于活动状态。',
+    freshGeneralChatFailed: '无法开始新聊天。请重试或从历史记录中选择一个对话。',
+    newAgentChat: '与智能体开始新聊天',
+    message: '发送消息给 AI 聊天',
+    model: '聊天模型',
+    loadFailed: '无法加载 AI 聊天',
+  },
+
   commandPalette: {
     searchPlaceholder: '搜索所有内容...',
     noCommandsFound: '未找到命令',

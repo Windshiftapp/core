@@ -42,6 +42,24 @@ export default {
     scrollUpForMore: 'Scroll naar boven voor meer',
   },
 
+  aiChat: {
+    history: 'Gespreksgeschiedenis',
+    showHistory: 'Gespreksgeschiedenis tonen',
+    hideHistory: 'Gespreksgeschiedenis verbergen',
+    dockLeft: 'Chat links vastzetten',
+    dockRight: 'Chat rechts vastzetten',
+    float: 'Chat openen in een zwevend venster',
+    redock: 'Chat terugzetten in de zijbalk',
+    close: 'Chat sluiten',
+    newGeneralChat: 'Nieuwe algemene chat',
+    newGeneralChatFailed: 'Kon geen nieuwe chat starten. Het huidige gesprek blijft actief.',
+    freshGeneralChatFailed: 'Kon geen nieuwe chat starten. Probeer het opnieuw of kies een gesprek uit de geschiedenis.',
+    newAgentChat: 'Nieuwe chat met een agent',
+    message: 'Bericht aan de AI-chat',
+    model: 'Chatmodel',
+    loadFailed: 'AI-chat kon niet worden geladen',
+  },
+
   commandPalette: {
     searchPlaceholder: 'Alles doorzoeken...',
     noCommandsFound: 'Geen opdrachten gevonden',

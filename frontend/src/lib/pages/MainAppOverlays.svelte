@@ -7,7 +7,6 @@
   import ToastContainer from '../features/notifications/ToastContainer.svelte';
   import FloatingTimer from '../features/time/FloatingTimer.svelte';
   import TimeLogHost from '../features/time/TimeLogHost.svelte';
-  import { aiStore } from '../stores/aiStore.svelte.js';
   import { itemModalStore } from '../stores/itemModalStore.svelte.js';
   import { workspacesStore } from '../stores/workspaces.svelte.js';
   import { t } from '../stores/i18n.svelte.js';
@@ -19,14 +18,12 @@
     lazyComponents,
     showCommandPalette = $bindable(false),
     showCreateModal = $bindable(false),
-    showChatPanel = $bindable(false),
     createModalInitialType = 'work-item',
     createModalWorkspaceId = null,
     createModalParentContext = null,
     createModalSkipNavigate = false,
     onclosecreate,
     onclosecommand = () => {},
-    onclosechat = () => {},
   } = $props();
 
   let PomodoroSettingsModalComponent = $state(null);
@@ -41,7 +38,6 @@
   const createModalState = $derived.by(() =>
     getMainAppLazyState(lazyComponents, 'create-modal')
   );
-  const chatPanelState = $derived.by(() => getMainAppLazyState(lazyComponents, 'chat-panel'));
 
   async function loadDesktopModal(modal) {
     if (desktopModalLoading) return;
@@ -67,7 +63,6 @@
   $effect(() => {
     if (showCommandPalette) void lazyComponents.load('command-palette');
     if (showCreateModal) void lazyComponents.load('create-modal');
-    if (showChatPanel) void lazyComponents.load('chat-panel');
   });
 
   $effect(() => {
@@ -257,9 +252,5 @@
   {/if}
 {/if}
 
-{#if aiStore.chatAvailable && showChatPanel && chatPanelState.component}
-  {@const ChatPanelComponent = chatPanelState.component}
-  <ChatPanelComponent bind:isOpen={showChatPanel} onclose={onclosechat} />
-{/if}
 
 <ToastContainer />

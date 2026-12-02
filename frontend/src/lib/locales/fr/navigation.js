@@ -42,6 +42,24 @@ export default {
     scrollUpForMore: 'Faites défiler vers le haut pour en voir plus',
   },
 
+  aiChat: {
+    history: 'Historique des conversations',
+    showHistory: "Afficher l’historique des conversations",
+    hideHistory: "Masquer l’historique des conversations",
+    dockLeft: 'Ancrer le chat à gauche',
+    dockRight: 'Ancrer le chat à droite',
+    float: 'Ouvrir le chat dans une fenêtre flottante',
+    redock: 'Ramener le chat dans le panneau latéral',
+    close: 'Fermer le chat',
+    newGeneralChat: 'Nouvelle conversation générale',
+    newGeneralChatFailed: 'Impossible de démarrer une nouvelle conversation. La conversation actuelle reste active.',
+    freshGeneralChatFailed: 'Impossible de démarrer une nouvelle conversation. Réessayez ou choisissez une conversation dans l’historique.',
+    newAgentChat: 'Nouvelle conversation avec un agent',
+    message: 'Envoyer un message au chat IA',
+    model: 'Modèle de chat',
+    loadFailed: 'Impossible de charger le chat IA',
+  },
+
   commandPalette: {
     searchPlaceholder: 'Rechercher partout…',
     noCommandsFound: 'Aucune commande trouvée',
