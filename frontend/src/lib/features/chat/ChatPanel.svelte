@@ -73,6 +73,15 @@
   const newAgentOptions = $derived(conversationOptions.filter(({ value }) => value.startsWith('new:')));
   const activeConversation = $derived(historyOptions.find(({ value }) => value === conversationValue));
 
+  $effect(() => {
+    void chatStore.sessionEpoch;
+    inputText = '';
+    historyOpen = false;
+    newAgentValue = '';
+    syncingScope = false;
+    syncedScope = null;
+  });
+
   // Auto-scroll on new messages
   $effect(() => {
     const len = chatStore.messages.length;
@@ -116,12 +125,14 @@
   $effect(() => {
     if (!isOpen || syncingScope || syncedScope === scope || chatStore.loading || chatStore.conversationLoading) return;
     const target = scope;
+    const epoch = chatStore.sessionEpoch;
     syncingScope = true;
     // A dock stays mounted while navigating. Finish the current turn before
     // loading the new workspace's sessions so its reply lands in the right chat.
     void untrack(() => chatStore.resumeConversation(workspaceId, canUseStandard, (id) =>
       workspacePermissions.canEdit(id)
     )).finally(() => {
+      if (epoch !== chatStore.sessionEpoch) return;
       syncedScope = target;
       syncingScope = false;
     });

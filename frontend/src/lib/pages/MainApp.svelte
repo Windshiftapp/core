@@ -72,8 +72,14 @@
   let chatPreferences = $state(readChatPreferences());
   const chatVisible = $derived(showChatPanel && aiStore.chatAvailable && !$uiStore.reviewFullscreen);
   let viewportWidth = $state(0);
+  let contentWidth = $state(0);
+  let contextNavElement = $state(null);
+  let contextNavWidth = $state(0);
   const minChatWidth = 320;
-  const maxChatWidth = $derived(Math.max(minChatWidth, Math.min(680, viewportWidth - ($uiStore.navExpanded ? 200 : 64) - 360)));
+  const minMainWidth = 360;
+  const availableDockWidth = $derived(contentWidth - (contextNavElement ? contextNavWidth : 0) - minMainWidth);
+  const chatOverlaysContent = $derived(viewportWidth < 1024 || availableDockWidth < minChatWidth);
+  const maxChatWidth = $derived(Math.max(minChatWidth, Math.min(680, availableDockWidth)));
   const defaultChatWidth = $derived(Math.max(minChatWidth, Math.min(480, maxChatWidth, Math.round(viewportWidth * 0.29))));
   let resizingChatWidth = $state(null);
   const chatWidth = $derived(Math.min(maxChatWidth, Math.max(minChatWidth,
@@ -81,6 +87,7 @@
   )));
   let chatDockElement = $state(null);
   let floatingChatPosition = $state(null);
+  let floatingChatSize = $state(null);
   let floatingChatDrag = $state.raw(null);
   let activeSidebarSurface = $state(null);
   let createModalInitialType = $state('work-item');
@@ -196,6 +203,7 @@
     const userID = $authStore.user?.id ?? null;
     if (lastDisplayCacheUserID !== null && userID !== lastDisplayCacheUserID) {
       workspaceDataStore.resetUserDisplayCache();
+      closeChatPanel();
     }
     lastDisplayCacheUserID = userID;
   });
@@ -307,7 +315,7 @@
     }
   }
 
-  function startFloatingChatDrag(event) {
+  function startFloatingChatDrag(event, mode = 'move') {
     if (
       event.button !== 0 || floatingChatDrag || !chatDockElement ||
       event.target.closest('button, a, input, select')
@@ -318,11 +326,14 @@
     const area = chatDockElement.parentElement.getBoundingClientRect();
     floatingChatDrag = {
       handle,
+      mode,
       pointerId: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       right: area.right - dock.right,
       bottom: area.bottom - dock.bottom,
+      width: dock.width,
+      height: dock.height,
     };
     handle.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -333,6 +344,15 @@
     if (!drag || event.pointerId !== drag.pointerId || !chatDockElement) return;
 
     const area = chatDockElement.parentElement;
+    if (drag.mode === 'resize') {
+      floatingChatPosition = { right: drag.right, bottom: drag.bottom };
+      floatingChatSize = {
+        width: Math.min(area.clientWidth - drag.right, Math.max(minChatWidth, drag.width + drag.x - event.clientX)),
+        height: Math.min(area.clientHeight - drag.bottom, Math.max(280, drag.height + drag.y - event.clientY)),
+      };
+      return;
+    }
+
     floatingChatPosition = {
       right: Math.min(Math.max(0, area.clientWidth - chatDockElement.offsetWidth), Math.max(0, drag.right + drag.x - event.clientX)),
       bottom: Math.min(Math.max(0, area.clientHeight - chatDockElement.offsetHeight), Math.max(0, drag.bottom + drag.y - event.clientY)),
@@ -474,6 +494,7 @@
 
   <div
     class="authenticated-content relative flex flex-1 min-h-0 overflow-hidden transition-[margin] duration-200 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none"
+    bind:clientWidth={contentWidth}
     style={!$uiStore.reviewFullscreen ? `margin-left: ${$uiStore.navExpanded ? '200px' : '64px'}` : ''}
   >
     <div class="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden" class:has-mobile-context-nav={showWorkspaceNav}>
@@ -507,8 +528,10 @@
           ></button>
         {/if}
         <div
-          class="workspace-context-nav h-full min-h-0"
+          class="workspace-context-nav h-full min-h-0 shrink-0"
           class:mobile-open={mobileWorkspaceNavOpen}
+          bind:this={contextNavElement}
+          bind:clientWidth={contextNavWidth}
         >
           <WorkspaceNavigation
             workspaceId={$currentRoute.path?.startsWith('/personal')
@@ -519,7 +542,7 @@
         {/key}
       {:else if showCollectionNav && navigationLifetime.ready}
         {#key navigationLifetime.generation}
-        <div class="h-full min-h-0">
+        <div class="h-full min-h-0 shrink-0" bind:this={contextNavElement} bind:clientWidth={contextNavWidth}>
           <CollectionNavigation collectionId={$currentRoute.params.id} />
         </div>
         {/key}
@@ -577,10 +600,13 @@
       <div id="agent-chat-dock" class="chat-dock"
         bind:this={chatDockElement}
         class:dock-left={chatPreferences.side === 'left'}
+        class:chat-overlay={chatOverlaysContent}
         class:floating={chatPreferences.floating}
         style:--chat-dock-width={`${chatWidth}px`}
         style:--chat-float-right={floatingChatPosition ? `${floatingChatPosition.right}px` : null}
         style:--chat-float-bottom={floatingChatPosition ? `${floatingChatPosition.bottom}px` : null}
+        style:--chat-float-width={floatingChatSize ? `${floatingChatSize.width}px` : null}
+        style:--chat-float-height={floatingChatSize ? `${floatingChatSize.height}px` : null}
         hidden={!chatVisible}
       >
         {#if chatPanelState.component}
@@ -593,7 +619,18 @@
             onfloatdragstart={startFloatingChatDrag}
             onclose={closeChatPanel}
           />
-          {#if chatVisible && !chatPreferences.floating && viewportWidth >= 1024}
+          {#if chatVisible && chatPreferences.floating}
+            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+            <div
+              class="floating-chat-resize"
+              role="separator"
+              aria-label={t('nav.aiChat')}
+              title={t('aria.sidebarResizeHint')}
+              data-testid="agent-chat-floating-resize"
+              onpointerdown={(event) => startFloatingChatDrag(event, 'resize')}
+              ondblclick={() => floatingChatSize = null}
+            ></div>
+          {:else if chatVisible && !chatOverlaysContent}
             <SidebarResizeHandle
               width={chatWidth}
               minWidth={minChatWidth}
@@ -668,24 +705,22 @@
     order: 0;
   }
 
-  @media (max-width: 1023px) {
-    .chat-dock {
-      position: absolute;
-      /* Above workspace navigation, below the shared modal backdrop. */
-      z-index: 49;
-      inset: 0 0 0 auto;
-      width: min(100%, 27rem);
-      box-shadow: var(--ds-shadow-overlay);
-    }
+  .chat-dock.chat-overlay {
+    position: absolute;
+    /* Above workspace navigation, below the shared modal backdrop. */
+    z-index: 49;
+    inset: 0 0 0 auto;
+    width: min(100%, 27rem);
+    box-shadow: var(--ds-shadow-overlay);
+  }
 
-    .chat-dock.dock-left {
-      inset: 0 auto 0 0;
-    }
+  .chat-dock.chat-overlay.dock-left:not(.floating) {
+    inset: 0 auto 0 0;
   }
 
   .chat-dock.floating {
-    --floating-width: min(27rem, calc(100% - 1.5rem));
-    --floating-height: min(38rem, calc(100% - 1.5rem));
+    --floating-width: min(var(--chat-float-width, 27rem), calc(100% - 1.5rem));
+    --floating-height: min(var(--chat-float-height, 38rem), calc(100% - 1.5rem));
     position: absolute;
     z-index: 49;
     inset: auto clamp(0px, var(--chat-float-right, 0.75rem), calc(100% - var(--floating-width)))
@@ -696,6 +731,19 @@
     border-radius: 0.75rem;
     overflow: hidden;
     box-shadow: var(--ds-shadow-overlay);
+  }
+
+  .floating-chat-resize {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 10;
+    width: 1rem;
+    height: 1rem;
+    cursor: nwse-resize;
+    touch-action: none;
+    border-top: 2px solid var(--ds-border-bold);
+    border-left: 2px solid var(--ds-border-bold);
+    border-top-left-radius: 0.75rem;
   }
 
   :global(html) {
