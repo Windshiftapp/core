@@ -667,7 +667,7 @@
     <div bind:this={menuRef} use:melt={$menu}
          use:ownedPopup={{ trigger: () => activeElementBeforeOpen, close: () => { $open = false; }, keepTabStops: keepOpenOnFooterTab }}
          data-testid={menuTestid || 'picker-dropdown'}
-         class="fixed z-[70] min-w-[250px] rounded border shadow-lg flex flex-col overflow-y-auto overscroll-contain"
+         class="fixed z-[70] min-w-[250px] max-w-[calc(100vw-1rem)] rounded border shadow-lg flex flex-col overflow-y-auto overscroll-contain"
          style="background-color: var(--ds-surface-raised); border-color: var(--ds-border);">
       {#if popoverMode}
         <!-- Search input inside dropdown -->

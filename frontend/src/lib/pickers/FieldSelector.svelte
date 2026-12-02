@@ -25,6 +25,12 @@
 
   const CATEGORY_ORDER = ['basic', 'people', 'dates', 'workflow', 'automation', 'other'];
 
+  // Match the menu to the trigger width. Field descriptions can be long (the
+  // Jira importer writes "Imported from Jira field customfield_10045 (...)"),
+  // and an unconstrained menu sizes itself to that text and covers the
+  // surrounding pane instead of hanging off the trigger.
+  const pickerPositioning = { strategy: 'fixed', placement: 'bottom-start', sameWidth: true };
+
   let {
     placeholder = '',
     selectedField = $bindable(null),
@@ -221,6 +227,7 @@
   searchPlaceholder={t('pickers.searchFields')}
   menuTestid="field-selector-menu"
   scrollTestid="field-selector-scroll"
+  positioning={pickerPositioning}
   onSelect={handleSelect}
 >
   {#snippet children()}
