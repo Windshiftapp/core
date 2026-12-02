@@ -134,14 +134,14 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// credentials, with the same rate-limit and audit accounting as a mismatch,
 	// instead of comparing against the stored hash.
 	if err := auth.ValidatePasswordLength(req.Password); err != nil {
-		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, "", 0, false)
+		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, "")
 		return
 	}
 
 	user, err := h.findUserByEmailOrUsername(req.EmailOrUsername)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, "", 0, false)
+			h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, "")
 			return
 		}
 		respondInternalError(w, r, err)
@@ -149,39 +149,44 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A per-account lockout backstops the per-IP tracker: rotating source
-	// addresses cannot brute-force one account. Hold the account attempt lock
-	// from the lockout check through the failure record so a concurrent burst
-	// cannot verify more guesses than the threshold. Keep the rejection
-	// identical to a wrong password so the lockout does not become an
-	// account-enumeration oracle, and do not extend the lockout while it is
-	// active.
-	unlockAccount := h.loginLockout.LockAccountAttempt(user.ID)
-	if locked, _ := h.loginLockout.IsAccountLockedOut(user.ID); locked {
-		unlockAccount()
-		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, user.PasswordHash, user.ID, false)
+	// addresses cannot brute-force one account. Reserve a verification slot in
+	// a short critical section, then do the bcrypt work outside it so known and
+	// unknown identifiers spend the same time under concurrent load. A denied
+	// reservation still performs dummy bcrypt work and returns the same generic
+	// response, and attempts during a lock never extend it.
+	reserved, _ := h.loginLockout.ReserveAccountAttempt(user.ID)
+	if !reserved {
+		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, "")
 		return
 	}
+	finished := false
+	defer func() {
+		if !finished {
+			h.loginLockout.AbortAccountAttempt(user.ID)
+		}
+	}()
 
 	// Inactive and agent users are externally indistinguishable from an unknown
 	// account. They still incur bcrypt work and failed-attempt accounting.
 	if !user.IsActive || user.IsAgent {
-		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, user.PasswordHash, user.ID, true)
-		unlockAccount()
+		h.loginLockout.FinishAccountAttempt(user.ID, false)
+		finished = true
+		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, user.PasswordHash)
 		return
 	}
 
 	if err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+		h.loginLockout.FinishAccountAttempt(user.ID, false)
+		finished = true
 		h.loginLockout.RecordFailedLogin(ipAddress)
-		h.loginLockout.RecordFailedAccountLogin(user.ID)
-		unlockAccount()
 		h.logFailedLogin(r, req.EmailOrUsername)
 		respondUnauthorized(w, r)
 		return
 	}
 
+	h.loginLockout.FinishAccountAttempt(user.ID, true)
+	finished = true
 	h.loginLockout.RecordSuccessfulLogin(ipAddress)
-	h.loginLockout.RecordSuccessfulAccountLogin(user.ID)
-	unlockAccount()
 
 	if err = h.populateIsSystemAdmin(user); err != nil {
 		slog.Warn("failed to populate system admin status", slog.String("component", "auth"), slog.Any("error", err))
@@ -453,14 +458,10 @@ func (h *AuthHandler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 
 // rejectPasswordLogin applies identical expensive password work, rate-limit
 // accounting, audit shape, and public response to unknown, inactive, agent,
-// locked, and malformed-password-hash accounts. userID is zero when the
-// identifier did not resolve to a user, and recordAccountFailure is false when
-// the account is already locked so attempts cannot extend its cooldown.
-func (h *AuthHandler) rejectPasswordLogin(w http.ResponseWriter, r *http.Request, identifier, password, storedHash string, userID int, recordAccountFailure bool) {
+// locked, and malformed-password-hash accounts. Pass an empty storedHash to
+// force dummy work when no real password check is allowed.
+func (h *AuthHandler) rejectPasswordLogin(w http.ResponseWriter, r *http.Request, identifier, password, storedHash string) {
 	h.loginLockout.RecordFailedLogin(h.getClientIP(r))
-	if recordAccountFailure {
-		h.loginLockout.RecordFailedAccountLogin(userID)
-	}
 
 	hash := dummyPasswordHash
 	if candidate := []byte(storedHash); len(candidate) > 0 {
