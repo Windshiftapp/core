@@ -166,9 +166,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Inactive and agent users are externally indistinguishable from an unknown
-	// account. They still incur bcrypt work and failed-attempt accounting.
-	if !user.IsActive || user.IsAgent {
+	// Inactive, agent, and passwordless users are externally indistinguishable
+	// from an unknown account. They still incur bcrypt work and failed-attempt
+	// accounting; an empty hash cannot be compared, so rejectPasswordLogin falls
+	// back to the dummy hash instead.
+	if !user.IsActive || user.IsAgent || user.PasswordHash == "" {
 		h.loginLockout.FinishAccountAttempt(user.ID, false)
 		finished = true
 		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, user.PasswordHash)

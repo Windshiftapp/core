@@ -19,6 +19,7 @@ var (
 	ErrAutoProvisionDisabled              = errors.New("automatic user provisioning is disabled")
 	ErrAccountLinkingFailed               = errors.New("failed to link external account")
 	ErrAccountLinkingRequiresVerification = errors.New("account linking requires verified email from identity provider")
+	ErrAgentAccountNotAllowed             = errors.New("agent accounts cannot sign in through SSO")
 )
 
 // FindOrCreateResult contains the result of FindOrCreateUser
@@ -93,8 +94,8 @@ func (s *UserStore) FindExternalAccount(providerID int, externalID string) (*Ext
 // scanning the result into a models.User. The query must select columns in the
 // standard order: id, email, username, first_name, last_name, is_active,
 // avatar_url, password_hash, requires_password_reset, timezone, language,
-// email_verified, created_at, updated_at. password_hash is nullable because
-// users created without a password store NULL rather than an empty hash.
+// email_verified, is_agent, created_at, updated_at. password_hash is nullable
+// because users created without a password store NULL rather than an empty hash.
 func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) {
 	var user models.User
 	var avatarURL, passwordHash, timezone, language sql.NullString
@@ -112,6 +113,7 @@ func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) 
 		&timezone,
 		&language,
 		&user.EmailVerified,
+		&user.IsAgent,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 	)
@@ -135,7 +137,8 @@ func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) 
 func (s *UserStore) FindUserByEmail(email string) (*models.User, error) {
 	query := `
 		SELECT id, email, username, first_name, last_name, is_active, avatar_url,
-		       password_hash, requires_password_reset, timezone, language, email_verified, created_at, updated_at
+		       password_hash, requires_password_reset, timezone, language, email_verified,
+		       COALESCE(is_agent, false), created_at, updated_at
 		FROM users
 		WHERE LOWER(email) = LOWER(?)
 	`
@@ -146,7 +149,8 @@ func (s *UserStore) FindUserByEmail(email string) (*models.User, error) {
 func (s *UserStore) GetUserByID(userID int) (*models.User, error) {
 	query := `
 		SELECT id, email, username, first_name, last_name, is_active, avatar_url,
-		       password_hash, requires_password_reset, timezone, language, email_verified, created_at, updated_at
+		       password_hash, requires_password_reset, timezone, language, email_verified,
+		       COALESCE(is_agent, false), created_at, updated_at
 		FROM users
 		WHERE id = ?
 	`
@@ -247,13 +251,18 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 		return nil, fmt.Errorf("look up linked external account: %w", err)
 	}
 	if err == nil {
-		// Update last login time
-		_ = s.UpdateLastLogin(extAccount.ID)
+		// Agent accounts are API-only and must never get an interactive SSO
+		// session, whether from a fresh link or an already-linked account.
 		var user *models.User
 		user, err = s.GetUserByID(extAccount.UserID)
 		if err != nil {
 			return nil, err
 		}
+		if user.IsAgent {
+			return nil, ErrAgentAccountNotAllowed
+		}
+		// Update last login time
+		_ = s.UpdateLastLogin(extAccount.ID)
 		s.syncNamesFromProvider(user, claims, provider)
 		result.User = user
 		return result, nil
@@ -266,6 +275,9 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 			return nil, fmt.Errorf("look up SSO user by email: %w", lookupErr)
 		}
 		if lookupErr == nil {
+			if existingUser.IsAgent {
+				return nil, ErrAgentAccountNotAllowed
+			}
 			// Never grant an unverified SSO identity access to an existing account.
 			if !claimVerifiesEmail && !provider.RequireVerifiedEmail {
 				return nil, fmt.Errorf("%w: cannot automatically link to existing account '%s' without verified email from identity provider", ErrAccountLinkingRequiresVerification, claims.Email)
