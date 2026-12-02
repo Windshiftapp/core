@@ -29,6 +29,12 @@ function catalogState(load) {
 // After a failed catalog load, labels fall back for this long before retrying.
 const CATALOG_RETRY_DELAY_MS = 30_000;
 
+// A document that is hidden is navigating away or in the background, so its
+// cancelled prefetches are not reported as failures.
+function documentIsHidden() {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
 class ReferenceDisplayCache {
   users = $state([]);
   usersLoading = $state(false);
@@ -240,8 +246,12 @@ class ReferenceDisplayCache {
         if (!current()) return [];
         // Labels fall back to the stored or built-in names; retry after a
         // short delay rather than on every render.
-        surfaceError(error, { context: `${name} display references`, silent: true });
         catalog.retryAt = Date.now() + CATALOG_RETRY_DELAY_MS;
+        // A prefetch cancelled by the document going away is not a failure the
+        // view can act on.
+        if (!documentIsHidden()) {
+          surfaceError(error, { context: `${name} display references`, silent: true });
+        }
         return this[name];
       })
       .finally(() => {
@@ -375,3 +385,9 @@ class ReferenceDisplayCache {
 }
 
 export const referenceDisplayCache = new ReferenceDisplayCache();
+
+if (typeof window !== 'undefined') {
+  // Unloading cancels every in-flight read; drop them with the rest of the
+  // scope so a browser-reported transport error is not surfaced as a failure.
+  window.addEventListener('pagehide', () => referenceDisplayCache.reset());
+}
