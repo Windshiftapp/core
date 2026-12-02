@@ -1,5 +1,4 @@
 <script>
-  import Eye from '@lucide/svelte/icons/eye';
   import X from '@lucide/svelte/icons/x';
   import Plus from '@lucide/svelte/icons/plus';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -111,7 +110,6 @@
       data-testid="item-watchers-toggle"
       onclick={toggleExpanded}
     >
-      <Eye class="w-3.5 h-3.5 flex-shrink-0" style="color: var(--ds-text-subtle);" />
       <Text variant="subtle" size="xs" weight="semibold" class="uppercase tracking-wider">
         {t('items.watchers')}
       </Text>
