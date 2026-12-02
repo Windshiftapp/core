@@ -45,17 +45,18 @@ func (r *SCMGitHubAppStateRepository) Create(ctx context.Context, stateHash stri
 // Consume atomically marks a state used and returns its binding. Replayed,
 // expired, or wrong-user states return ErrNotFound so callers cannot
 // distinguish them from an unknown state.
-func (r *SCMGitHubAppStateRepository) Consume(ctx context.Context, stateHash string, userID int) (SCMGitHubAppSetupState, error) {
+func (r *SCMGitHubAppStateRepository) Consume(ctx context.Context, stateHash string, userID int, expectedAction string) (SCMGitHubAppSetupState, error) {
 	var state SCMGitHubAppSetupState
 	err := r.db.QueryRowWriteContext(ctx, `
 		UPDATE scm_github_app_setup_states
 		SET consumed_at = CURRENT_TIMESTAMP
 		WHERE state_hash = ?
 		  AND user_id = ?
+		  AND action = ?
 		  AND consumed_at IS NULL
 		  AND expires_at > CURRENT_TIMESTAMP
 		RETURNING provider_id, user_id, action, flow, expires_at
-	`, stateHash, userID).Scan(&state.ProviderID, &state.UserID, &state.Action, &state.Flow, &state.ExpiresAt)
+	`, stateHash, userID, expectedAction).Scan(&state.ProviderID, &state.UserID, &state.Action, &state.Flow, &state.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SCMGitHubAppSetupState{}, ErrNotFound
 	}

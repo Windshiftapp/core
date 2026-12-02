@@ -174,25 +174,35 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 	}
 
 	externalID := ""
+	oldExternalID := ""
+	manageGitHub := access.ProviderType == string(models.SCMProviderTypeGitHub)
 	events := webhookEventsForProvider(access.ProviderType)
-	if access.ProviderType == string(models.SCMProviderTypeGitHub) {
-		if oldConfig, oldErr := h.webhookRepo.GetConfig(r.Context(), repoID); oldErr == nil && oldConfig.ExternalID != "" {
-			h.deleteGitHubWebhook(r.Context(), access, oldConfig.ExternalID)
+	if manageGitHub {
+		if oldConfig, oldErr := h.webhookRepo.GetConfig(r.Context(), repoID); oldErr == nil {
+			oldExternalID = oldConfig.ExternalID
 		}
+		// Register the replacement before touching the working hook. If the
+		// registration fails, the old callback key and remote hook stay live.
 		externalID, err = h.registerGitHubWebhook(r.Context(), access, newKey, secret, events)
 		if err != nil {
 			slog.Warn("register GitHub webhook failed", slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", err))
-			respondBadRequest(w, r, "Failed to register the GitHub webhook. Ensure the GitHub App has Webhooks write permission and the installation still has access to this repository.")
+			respondBadRequest(w, r, "Failed to register the GitHub webhook. Ensure the GitHub App has repository hooks write permission and the installation still has access to this repository.")
 			return
 		}
 		events = gitHubWebhookEvents
 	}
 
 	eventsJSON, _ := json.Marshal(events)
-	key, err := h.webhookRepo.RotateConfig(r.Context(), repoID, newKey, encrypted, string(eventsJSON), externalID)
+	key, err := h.webhookRepo.RotateConfig(r.Context(), repoID, newKey, encrypted, string(eventsJSON), externalID, manageGitHub)
 	if err != nil {
+		if manageGitHub && externalID != "" {
+			h.deleteGitHubWebhook(r.Context(), access, externalID)
+		}
 		respondInternalError(w, r, err)
 		return
+	}
+	if manageGitHub && oldExternalID != "" && oldExternalID != externalID {
+		h.deleteGitHubWebhook(r.Context(), access, oldExternalID)
 	}
 
 	respondJSONOK(w, repoWebhookConfigResponse{

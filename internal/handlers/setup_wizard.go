@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -26,13 +27,16 @@ type setupWizardProvider struct {
 }
 
 type setupWizardState struct {
-	Pending        bool                 `json:"pending"`
-	Step           string               `json:"step"`
-	GitHubProvider *setupWizardProvider `json:"github_provider,omitempty"`
+	Pending          bool                 `json:"pending"`
+	Step             string               `json:"step"`
+	RepositoryIDs    []string             `json:"repository_ids,omitempty"`
+	RepositoryIDsSet bool                 `json:"repository_ids_set"`
+	GitHubProvider   *setupWizardProvider `json:"github_provider,omitempty"`
 }
 
 type setupWizardUpdate struct {
-	NextStep string `json:"next_step"`
+	NextStep      string   `json:"next_step"`
+	RepositoryIDs []string `json:"repository_ids"`
 }
 
 func (h *SetupHandler) settingString(key, fallback string) (string, error) {
@@ -66,6 +70,13 @@ func (h *SetupHandler) GetSetupWizardState(w http.ResponseWriter, r *http.Reques
 
 	if step, stepErr := h.settingString("setup_wizard_step", setupWizardStepSourceControl); stepErr == nil && step != "" {
 		state.Step = step
+	}
+	if raw, ok, repoErr := h.settings.GetValue("setup_github_repo_ids"); repoErr == nil && ok {
+		var ids []string
+		if json.Unmarshal([]byte(raw), &ids) == nil {
+			state.RepositoryIDs = ids
+			state.RepositoryIDsSet = true
+		}
 	}
 
 	providerIDRaw, err := h.settingString("setup_github_provider_id", "")
@@ -130,6 +141,21 @@ func (h *SetupHandler) UpdateSetupWizardState(w http.ResponseWriter, r *http.Req
 		if err := h.writeSetting("setup_wizard_step", req.NextStep); err != nil {
 			respondInternalError(w, r, err)
 			return
+		}
+		if req.NextStep == setupWizardStepWorkspace {
+			ids := req.RepositoryIDs
+			if ids == nil {
+				ids = []string{}
+			}
+			raw, err := json.Marshal(ids)
+			if err != nil {
+				respondInternalError(w, r, err)
+				return
+			}
+			if err := h.writeSetting("setup_github_repo_ids", string(raw)); err != nil {
+				respondInternalError(w, r, err)
+				return
+			}
 		}
 	}
 	respondJSONOK(w, map[string]any{"success": true, "step": req.NextStep})

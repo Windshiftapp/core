@@ -15,10 +15,13 @@ export const setup = {
       body: JSON.stringify(data),
     }),
   getWizardState: () => fetchAPI('/admin/setup-wizard'),
-  updateWizardState: (nextStep) =>
+  updateWizardState: (nextStep, repositoryIds = null) =>
     fetchAPI('/admin/setup-wizard', {
       method: 'POST',
-      body: JSON.stringify({ next_step: nextStep }),
+      body: JSON.stringify({
+        next_step: nextStep,
+        ...(repositoryIds ? { repository_ids: repositoryIds } : {}),
+      }),
     }),
 };
 

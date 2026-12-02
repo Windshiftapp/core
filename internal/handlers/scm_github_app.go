@@ -153,6 +153,21 @@ func (h *SCMProviderHandler) setupWizardPending() bool {
 	return !strings.EqualFold(value, "true")
 }
 
+func (h *SCMProviderHandler) unauthorizedLanding() string {
+	if h.setupWizardPending() {
+		return "/?setup=github&error=not_authorized"
+	}
+	return "/admin/scm-providers?github_app=error&code=not_authorized"
+}
+
+func (h *SCMProviderHandler) callbackAdmin(userID int) bool {
+	if h.permissions == nil {
+		return false
+	}
+	ok, err := h.permissions.IsSystemAdmin(userID)
+	return err == nil && ok
+}
+
 func (h *SCMProviderHandler) setupLandingForInvalidState() string {
 	if h.setupWizardPending() {
 		return "/?setup=github&error=state_invalid"
@@ -211,6 +226,29 @@ func (h *SCMProviderHandler) createDraftGitHubProvider(ctx context.Context) (int
 		}
 	}
 	return 0, errors.New("could not allocate a unique provider slug")
+}
+
+// buildGitHubAppManifest emits the permissions and URLs for a provisioned
+// app. "repository_hooks" is GitHub's permission key for repository webhooks;
+// the display name "Webhooks" is not a valid manifest key.
+func buildGitHubAppManifest(baseURL, name string) map[string]any {
+	return map[string]any{
+		"name":                     name,
+		"url":                      baseURL,
+		"description":              "Windshift source control integration",
+		"redirect_url":             baseURL + "/api/scm/github-app/callback",
+		"setup_url":                baseURL + "/api/scm/github-app/install",
+		"setup_on_update":          true,
+		"public":                   false,
+		"request_oauth_on_install": false,
+		"default_permissions": map[string]string{
+			"metadata":         "read",
+			"contents":         "write",
+			"issues":           "write",
+			"pull_requests":    "write",
+			"repository_hooks": "write",
+		},
+	}
 }
 
 // StartGitHubAppManifest creates a draft provider and a manifest state. The
@@ -278,24 +316,7 @@ func (h *SCMProviderHandler) StartGitHubAppManifest(w http.ResponseWriter, r *ht
 		name = name[:34]
 	}
 
-	manifest := map[string]any{
-		"name":                     name,
-		"url":                      base,
-		"description":              "Windshift source control integration",
-		"redirect_url":             base + "/api/scm/github-app/callback",
-		"setup_url":                base + "/api/scm/github-app/install",
-		"setup_on_update":          true,
-		"public":                   false,
-		"request_oauth_on_install": false,
-		"default_permissions": map[string]string{
-			"metadata":      "read",
-			"contents":      "write",
-			"issues":        "write",
-			"pull_requests": "write",
-			"webhooks":      "write",
-		},
-	}
-
+	manifest := buildGitHubAppManifest(base, name)
 	actionURL := h.githubWebBaseURL + "/settings/apps/new"
 	if req.Organization != "" {
 		actionURL = h.githubWebBaseURL + "/organizations/" + url.PathEscape(req.Organization) + "/settings/apps/new"
@@ -384,12 +405,16 @@ func (h *SCMProviderHandler) GitHubAppCallback(w http.ResponseWriter, r *http.Re
 		http.Redirect(w, r, "/?setup=github&error=sign_in_required", http.StatusFound)
 		return
 	}
+	if !h.callbackAdmin(user.ID) {
+		http.Redirect(w, r, h.unauthorizedLanding(), http.StatusFound)
+		return
+	}
 	if code == "" || state == "" {
 		http.Redirect(w, r, "/?setup=github&error=missing_code", http.StatusFound)
 		return
 	}
 
-	setupState, err := h.githubStateRepo.Consume(r.Context(), hashSetupState(state), user.ID)
+	setupState, err := h.githubStateRepo.Consume(r.Context(), hashSetupState(state), user.ID, githubAppStateActionManifest)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			http.Redirect(w, r, h.setupLandingForInvalidState(), http.StatusFound)
@@ -533,12 +558,16 @@ func (h *SCMProviderHandler) GitHubAppInstallCallback(w http.ResponseWriter, r *
 		http.Redirect(w, r, "/?setup=github&error=sign_in_required", http.StatusFound)
 		return
 	}
+	if !h.callbackAdmin(user.ID) {
+		http.Redirect(w, r, h.unauthorizedLanding(), http.StatusFound)
+		return
+	}
 	if state == "" {
 		http.Redirect(w, r, h.setupLandingForInvalidState(), http.StatusFound)
 		return
 	}
 
-	setupState, err := h.githubStateRepo.Consume(r.Context(), hashSetupState(state), user.ID)
+	setupState, err := h.githubStateRepo.Consume(r.Context(), hashSetupState(state), user.ID, githubAppStateActionInstall)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			http.Redirect(w, r, h.setupLandingForInvalidState(), http.StatusFound)
@@ -604,6 +633,10 @@ func (h *SCMProviderHandler) GitHubAppInstallCallback(w http.ResponseWriter, r *
 	}
 
 	if err := h.githubRepo.SetInstallation(r.Context(), provider.ID, strconv.FormatInt(installationID, 10), installation.AccountLogin, installation.AccountID); err != nil {
+		if errors.Is(err, repository.ErrGitHubAppInstallationBound) {
+			http.Redirect(w, r, githubAppLanding(flow, "error", "installation_already_bound", provider.ID), http.StatusFound)
+			return
+		}
 		respondInternalError(w, r, err)
 		return
 	}

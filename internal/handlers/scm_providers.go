@@ -14,6 +14,7 @@ import (
 	"windshift/internal/repository"
 	"windshift/internal/sanitize"
 	"windshift/internal/scm"
+	"windshift/internal/services"
 	"windshift/internal/sso"
 	"windshift/internal/utils"
 )
@@ -29,6 +30,7 @@ type SCMProviderHandler struct {
 	githubStateRepo  *repository.SCMGitHubAppStateRepository
 	githubRepo       *repository.SCMGitHubAppRepository
 	settings         *repository.SystemSettingRepository
+	permissions      *services.PermissionService
 }
 
 // SCMProviderResponse represents a provider for API responses (without secrets)
@@ -85,6 +87,12 @@ func NewSCMProviderHandler(db database.Database, sessionSecret, baseURL string, 
 		githubRepo:       repository.NewSCMGitHubAppRepository(db),
 		settings:         repository.NewSystemSettingRepository(db),
 	}
+}
+
+// SetPermissionService wires the shared permission service used to re-check
+// admin rights on browser callbacks, where OptionalAuth cannot enforce them.
+func (h *SCMProviderHandler) SetPermissionService(permissions *services.PermissionService) {
+	h.permissions = permissions
 }
 
 // GetEncryption returns the encryption service for use by other handlers

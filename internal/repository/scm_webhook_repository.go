@@ -92,8 +92,10 @@ func (r *SCMWebhookRepository) GetConfig(ctx context.Context, repoID int) (SCMWe
 	return config, nil
 }
 
-// RotateConfig creates or rotates a webhook secret while preserving an existing callback key.
-func (r *SCMWebhookRepository) RotateConfig(ctx context.Context, repoID int, newKey, encryptedSecret, events, externalID string) (string, error) {
+// RotateConfig creates or rotates a webhook secret. rotateKey controls whether
+// an existing callback key is replaced; managed providers (GitHub) must rotate
+// the key because the remote hook was registered against the new URL.
+func (r *SCMWebhookRepository) RotateConfig(ctx context.Context, repoID int, newKey, encryptedSecret, events, externalID string, rotateKey bool) (string, error) {
 	var key string
 	err := r.db.QueryRowContext(ctx, `SELECT webhook_key FROM scm_webhooks WHERE workspace_repository_id = ?`, repoID).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -104,12 +106,24 @@ func (r *SCMWebhookRepository) RotateConfig(ctx context.Context, repoID int, new
 			VALUES (?, ?, ?, ?, ?, true)
 		`, repoID, key, nullWebhookString(externalID), encryptedSecret, events)
 	} else if err == nil {
-		_, err = r.db.ExecWriteContext(ctx, `
-			UPDATE scm_webhooks
-			SET webhook_secret_encrypted = ?, webhook_external_id = ?, is_active = true,
-			    updated_at = CURRENT_TIMESTAMP
-			WHERE workspace_repository_id = ?
-		`, encryptedSecret, nullWebhookString(externalID), repoID)
+		if rotateKey {
+			_, err = r.db.ExecWriteContext(ctx, `
+				UPDATE scm_webhooks
+				SET webhook_key = ?, webhook_secret_encrypted = ?, webhook_external_id = ?,
+				    is_active = true, updated_at = CURRENT_TIMESTAMP
+				WHERE workspace_repository_id = ?
+			`, newKey, encryptedSecret, nullWebhookString(externalID), repoID)
+			if err == nil {
+				key = newKey
+			}
+		} else {
+			_, err = r.db.ExecWriteContext(ctx, `
+				UPDATE scm_webhooks
+				SET webhook_secret_encrypted = ?, webhook_external_id = ?, is_active = true,
+				    updated_at = CURRENT_TIMESTAMP
+				WHERE workspace_repository_id = ?
+			`, encryptedSecret, nullWebhookString(externalID), repoID)
+		}
 	}
 	if err != nil {
 		return "", fmt.Errorf("rotate SCM webhook config: %w", err)

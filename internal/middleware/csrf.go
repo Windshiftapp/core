@@ -28,6 +28,9 @@ var csrfExemptPrefixes = []string{
 	"/api/llm-proxy/",
 	"/api/http-proxy/",
 	"/api/secrets/",
+	// SCM webhook deliveries authenticate with independent HMAC/token checks
+	// and deduplicate by delivery ID, so they have no browser session to protect.
+	"/api/scm/webhooks/",
 }
 
 // CSRFValidator applies the shared browser request-origin policy without

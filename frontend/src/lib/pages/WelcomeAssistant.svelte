@@ -113,7 +113,10 @@
       const state = await setup.getWizardState();
       githubProvider = state?.github_provider || null;
       setupCompletedLocally = true;
-      currentStep = state?.step === 'workspace' ? 5 : 4;
+      selectedRepoIds = Array.isArray(state?.repository_ids) ? state.repository_ids : [];
+      const canResumeWorkspace =
+        state?.step === 'workspace' && state.repository_ids_set !== false;
+      currentStep = canResumeWorkspace ? 5 : 4;
       if (githubProvider?.installed) {
         await loadRepositories();
       }
@@ -130,10 +133,19 @@
     repositoriesLoading = true;
     githubError = '';
     try {
-      const result = await scmProviders.getProviderRepositories(githubProvider.id, {
-        per_page: 100,
-      });
-      repositories = result?.repositories || [];
+      const perPage = 100;
+      const maxPages = 10;
+      const allRepositories = [];
+      for (let page = 1; page <= maxPages; page += 1) {
+        const result = await scmProviders.getProviderRepositories(githubProvider.id, {
+          page,
+          per_page: perPage,
+        });
+        const pageRepositories = result?.repositories || [];
+        allRepositories.push(...pageRepositories);
+        if (pageRepositories.length < perPage) break;
+      }
+      repositories = allRepositories;
       selectedRepoIds = selectedRepoIds.filter((id) =>
         repositories.some((repo) => String(repo.id) === id)
       );
@@ -360,7 +372,7 @@
     submitting = true;
     githubError = '';
     try {
-      await setup.updateWizardState('workspace');
+      await setup.updateWizardState('workspace', [...selectedRepoIds]);
       currentStep = 5;
     } catch (err) {
       // The workspace step still works; the server will be advanced on finish.

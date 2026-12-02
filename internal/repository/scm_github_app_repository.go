@@ -136,18 +136,46 @@ func (r *SCMGitHubAppRepository) UpdateManifest(ctx context.Context, id int, upd
 	return nil
 }
 
-// SetInstallation stores a verified installation and enables the provider.
+// ErrGitHubAppInstallationBound means the provider already has a different
+// installation. Replacing it would silently change credentials for every
+// workspace connection using this provider.
+var ErrGitHubAppInstallationBound = errors.New("GitHub App provider already has a different installation")
+
+// SetInstallation stores a verified installation and enables the provider. A
+// retry with the same installation ID is idempotent; a different ID is refused.
 func (r *SCMGitHubAppRepository) SetInstallation(ctx context.Context, id int, installationID, accountLogin string, accountID int64) error {
-	_, err := r.db.ExecWriteContext(ctx, `
+	result, err := r.db.ExecWriteContext(ctx, `
 		UPDATE scm_providers SET
 			github_app_installation_id = ?, github_app_installation_login = ?,
 			github_org_id = ?, enabled = true, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
-	`, installationID, accountLogin, accountID, id)
+		  AND (github_app_installation_id IS NULL
+		       OR github_app_installation_id = ''
+		       OR github_app_installation_id = ?)
+	`, installationID, accountLogin, accountID, id, installationID)
 	if err != nil {
 		return fmt.Errorf("store GitHub App installation for provider %d: %w", id, err)
 	}
-	return nil
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read GitHub App installation update result: %w", err)
+	}
+	if rows > 0 {
+		return nil
+	}
+
+	var current sql.NullString
+	err = r.db.QueryRowContext(ctx, `SELECT github_app_installation_id FROM scm_providers WHERE id = ?`, id).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read GitHub App installation binding for provider %d: %w", id, err)
+	}
+	if current.Valid && current.String != "" && current.String != installationID {
+		return ErrGitHubAppInstallationBound
+	}
+	return fmt.Errorf("store GitHub App installation for provider %d: no rows updated", id)
 }
 
 // EnsureDefault makes the provider the default only when no other provider is.
