@@ -75,6 +75,10 @@
   let githubError = $state('');
   let repositories = $state([]);
   let repositoriesLoading = $state(false);
+  let repositoriesLoadingMore = $state(false);
+  let repositoriesLoaded = $state(false);
+  let repositoriesPage = $state(0);
+  let repositoriesHasMore = $state(false);
   let repoSearch = $state('');
   let selectedRepoIds = $state([]);
   let useRepoForWorkspace = $state(true);
@@ -98,6 +102,10 @@
   );
 
   const primaryRepo = $derived(selectedRepositories[0] || null);
+
+  const unresolvedRepoIds = $derived(
+    selectedRepoIds.filter((id) => !repositories.some((repo) => String(repo.id) === id))
+  );
 
   onMount(() => {
     keyboardDiv?.focus();
@@ -128,37 +136,84 @@
     }
   }
 
+  async function fetchRepositoryPage(page, perPage = 100) {
+    const result = await scmProviders.getProviderRepositories(githubProvider.id, {
+      page,
+      per_page: perPage,
+    });
+    return result?.repositories || [];
+  }
+
   async function loadRepositories() {
     if (!githubProvider?.id) return;
     repositoriesLoading = true;
     githubError = '';
     try {
       const perPage = 100;
-      const maxPages = 10;
-      const allRepositories = [];
-      for (let page = 1; page <= maxPages; page += 1) {
-        const result = await scmProviders.getProviderRepositories(githubProvider.id, {
-          page,
-          per_page: perPage,
-        });
-        const pageRepositories = result?.repositories || [];
-        allRepositories.push(...pageRepositories);
-        if (pageRepositories.length < perPage) break;
+      const pageRepositories = await fetchRepositoryPage(1, perPage);
+      repositories = pageRepositories;
+      repositoriesPage = 1;
+      repositoriesHasMore = pageRepositories.length === perPage;
+
+      // A resumed workspace step may reference repositories beyond page one.
+      // Resolve saved IDs before allowing Finish, but keep the walk bounded.
+      let page = 1;
+      while (
+        selectedRepoIds.some((id) => !repositories.some((repo) => String(repo.id) === id)) &&
+        repositoriesHasMore &&
+        page < 100
+      ) {
+        page += 1;
+        const nextRepositories = await fetchRepositoryPage(page, perPage);
+        repositories = [...repositories, ...nextRepositories];
+        repositoriesPage = page;
+        repositoriesHasMore = nextRepositories.length === perPage;
       }
-      repositories = allRepositories;
-      selectedRepoIds = selectedRepoIds.filter((id) =>
-        repositories.some((repo) => String(repo.id) === id)
-      );
+
+      repositoriesLoaded = true;
       if (repositories.length > 0 && !workspaceForm.name) {
         applyPrimaryRepo(true);
       }
     } catch (err) {
       console.error('Failed to load repositories:', err);
       githubError = err?.message || t('setup.githubRepositoriesLoadFailed');
-      repositories = [];
+      repositoriesLoaded = false;
     } finally {
       repositoriesLoading = false;
     }
+  }
+
+  async function loadMoreRepositories() {
+    if (!githubProvider?.id || !repositoriesHasMore || repositoriesLoadingMore) return;
+    repositoriesLoadingMore = true;
+    githubError = '';
+    try {
+      const nextPage = repositoriesPage + 1;
+      const pageRepositories = await fetchRepositoryPage(nextPage);
+      const seen = new Set(repositories.map((repo) => String(repo.id)));
+      repositories = [
+        ...repositories,
+        ...pageRepositories.filter((repo) => !seen.has(String(repo.id))),
+      ];
+      repositoriesPage = nextPage;
+      repositoriesHasMore = pageRepositories.length === 100;
+      repositoriesLoaded = true;
+      if (!workspaceForm.name) applyPrimaryRepo(true);
+    } catch (err) {
+      console.error('Failed to load more repositories:', err);
+      githubError = err?.message || t('setup.githubRepositoriesLoadFailed');
+    } finally {
+      repositoriesLoadingMore = false;
+    }
+  }
+
+  function changeRepositorySelection() {
+    selectedRepoIds = selectedRepoIds.filter((id) =>
+      repositories.some((repo) => String(repo.id) === id)
+    );
+    githubError = '';
+    currentStep = 4;
+    void setup.updateWizardState('source_control', [...selectedRepoIds]).catch(() => {});
   }
 
   function handleKeyDown(event) {
@@ -167,11 +222,20 @@
       target?.tagName === 'INPUT' ||
       target?.tagName === 'TEXTAREA' ||
       target?.isContentEditable === true;
+    const isInteractive = Boolean(
+      target?.closest?.(
+        'button, a, input, textarea, select, [role="button"], [role="link"], [contenteditable="true"]'
+      )
+    );
 
-    if (event.key === 'Enter' && !isTyping) {
+    if (event.key === 'Enter') {
+      // Let focused buttons and links handle their own activation. The
+      // shortcut is for the wizard background only.
+      if (isTyping || isInteractive || event.defaultPrevented) return;
+      if (submitting || githubBusy || workspaceBusy) return;
       event.preventDefault();
       if (currentStep < totalSteps) handleNext();
-      else if (currentStep === totalSteps && !submitting) finishSetup();
+      else if (currentStep === totalSteps) finishSetup();
     } else if (event.key === 'Escape') {
       event.preventDefault();
       previousStep();
@@ -191,7 +255,7 @@
   function previousStep() {
     if (!canGoBack()) return;
     if (currentStep === 5 && setupCompletedLocally) {
-      void setup.updateWizardState('source_control').catch(() => {});
+      void setup.updateWizardState('source_control', [...selectedRepoIds]).catch(() => {});
     }
     currentStep--;
     error = '';
@@ -368,6 +432,12 @@
   }
 
   async function advanceToWorkspace() {
+    if (selectedRepoIds.length > 0 && (!repositoriesLoaded || unresolvedRepoIds.length > 0)) {
+      githubError = t('setup.githubRepositoriesUnresolved', {
+        count: unresolvedRepoIds.length || selectedRepoIds.length,
+      });
+      return;
+    }
     if (selectedRepositories.length > 0) applyPrimaryRepo();
     submitting = true;
     githubError = '';
@@ -389,6 +459,12 @@
 
   async function finishSetup() {
     if (!validateCurrentStep()) return;
+    if (selectedRepoIds.length > 0 && (!repositoriesLoaded || unresolvedRepoIds.length > 0)) {
+      error = t('setup.githubRepositoriesUnresolved', {
+        count: unresolvedRepoIds.length || selectedRepoIds.length,
+      });
+      return;
+    }
     workspaceBusy = true;
     error = '';
 
@@ -656,7 +732,19 @@
                 </div>
 
                 {#if githubError}
-                  <div class="mt-3 p-3 rounded text-sm bg-ds-danger-subtle text-ds-text-danger" >{githubError}</div>
+                  <div class="mt-3 p-3 rounded text-sm flex flex-wrap items-center gap-2 bg-ds-danger-subtle text-ds-text-danger">
+                    <span class="flex-1">{githubError}</span>
+                    {#if githubProvider?.installed}
+                      <Button variant="secondary" size="sm" onclick={loadRepositories} disabled={repositoriesLoading} loading={repositoriesLoading}>
+                        {t('setup.githubRetry')}
+                      </Button>
+                    {/if}
+                    {#if unresolvedRepoIds.length > 0}
+                      <Button variant="ghost" size="sm" onclick={changeRepositorySelection}>
+                        {t('setup.githubChangeSelection')}
+                      </Button>
+                    {/if}
+                  </div>
                 {/if}
 
                 {#if !githubProvider?.github_app_id}
@@ -732,7 +820,17 @@
                           </label>
                         {/each}
                       </div>
-                      <p class="text-xs mt-2 text-ds-text-subtle" >{t('setup.githubSelectedCount', { count: selectedRepoIds.length })}</p>
+                      <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
+                        <p class="text-xs text-ds-text-subtle">{t('setup.githubSelectedCount', { count: selectedRepoIds.length })}</p>
+                        {#if repositoriesHasMore}
+                          <Button variant="ghost" size="sm" onclick={loadMoreRepositories} disabled={repositoriesLoadingMore} loading={repositoriesLoadingMore} dataTestid="setup-load-more-repos">
+                            {t('setup.githubLoadMore')}
+                          </Button>
+                        {/if}
+                      </div>
+                      {#if repositoriesHasMore && repoSearch.trim()}
+                        <p class="text-xs mt-1 text-ds-text-subtle">{t('setup.githubSearchLoadedOnly')}</p>
+                      {/if}
                     {/if}
                   </div>
                 {/if}
@@ -753,6 +851,20 @@
               <h2 data-testid="setup-workspace-heading" class="text-xl font-semibold mb-2 text-ds-text">{t('setup.createWorkspaceTitle')}</h2>
               <p class="text-sm text-ds-text-subtle" >{t('setup.createWorkspaceDesc')}</p>
             </div>
+
+            {#if selectedRepoIds.length > 0 && unresolvedRepoIds.length > 0}
+              <div class="p-3 rounded text-sm space-y-2 bg-ds-danger-subtle text-ds-text-danger" data-testid="setup-unresolved-repositories">
+                <p>{t('setup.githubRepositoriesUnresolved', { count: unresolvedRepoIds.length })}</p>
+                <div class="flex flex-wrap gap-2">
+                  <Button variant="secondary" size="sm" onclick={loadRepositories} disabled={repositoriesLoading} loading={repositoriesLoading}>
+                    {t('setup.githubRetry')}
+                  </Button>
+                  <Button variant="ghost" size="sm" onclick={changeRepositorySelection}>
+                    {t('setup.githubChangeSelection')}
+                  </Button>
+                </div>
+              </div>
+            {/if}
 
             {#if selectedRepositories.length > 0}
               <div class="rounded-lg border p-3 border-ds-border bg-ds-surface-raised" >
@@ -817,7 +929,7 @@
               <Button variant="ghost" onclick={skipWorkspace} disabled={workspaceBusy}>
                 {t('setup.skipForNow')}
               </Button>
-              <Button variant="primary" onclick={finishSetup} disabled={workspaceBusy} loading={workspaceBusy} title={t('setup.completeSetupEnter')} keyboardHint={workspaceBusy ? null : '↵'} dataTestid="setup-complete">
+              <Button variant="primary" onclick={finishSetup} disabled={workspaceBusy || repositoriesLoading || (selectedRepoIds.length > 0 && (unresolvedRepoIds.length > 0 || !repositoriesLoaded))} loading={workspaceBusy} title={t('setup.completeSetupEnter')} keyboardHint={workspaceBusy ? null : '↵'} dataTestid="setup-complete">
                 {workspaceBusy ? t('setup.settingUp') : t('setup.createWorkspaceAndFinish')}
               </Button>
             {:else if currentStep === 3 && !setupCompletedLocally}

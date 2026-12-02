@@ -142,20 +142,16 @@ func (h *SetupHandler) UpdateSetupWizardState(w http.ResponseWriter, r *http.Req
 			respondInternalError(w, r, err)
 			return
 		}
-		if req.NextStep == setupWizardStepWorkspace {
-			ids := req.RepositoryIDs
-			if ids == nil {
-				ids = []string{}
-			}
-			raw, err := json.Marshal(ids)
-			if err != nil {
-				respondInternalError(w, r, err)
-				return
-			}
-			if err := h.writeSetting("setup_github_repo_ids", string(raw)); err != nil {
-				respondInternalError(w, r, err)
-				return
-			}
+	}
+	if req.NextStep != setupWizardStepDone && req.RepositoryIDs != nil {
+		raw, err := json.Marshal(req.RepositoryIDs)
+		if err != nil {
+			respondInternalError(w, r, err)
+			return
+		}
+		if err := h.writeSetting("setup_github_repo_ids", string(raw)); err != nil {
+			respondInternalError(w, r, err)
+			return
 		}
 	}
 	respondJSONOK(w, map[string]any{"success": true, "step": req.NextStep})

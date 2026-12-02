@@ -196,13 +196,17 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 	key, err := h.webhookRepo.RotateConfig(r.Context(), repoID, newKey, encrypted, string(eventsJSON), externalID, manageGitHub)
 	if err != nil {
 		if manageGitHub && externalID != "" {
-			h.deleteGitHubWebhook(r.Context(), access, externalID)
+			if cleanupErr := h.deleteGitHubWebhook(r.Context(), access, externalID); cleanupErr != nil {
+				slog.Warn("cleanup of failed GitHub webhook registration failed", slog.String("component", "scm"), slog.Any("error", cleanupErr))
+			}
 		}
 		respondInternalError(w, r, err)
 		return
 	}
 	if manageGitHub && oldExternalID != "" && oldExternalID != externalID {
-		h.deleteGitHubWebhook(r.Context(), access, oldExternalID)
+		if err := h.deleteGitHubWebhook(r.Context(), access, oldExternalID); err != nil {
+			slog.Warn("delete previous GitHub webhook failed", slog.String("component", "scm"), slog.Any("error", err))
+		}
 	}
 
 	respondJSONOK(w, repoWebhookConfigResponse{
@@ -257,7 +261,10 @@ func (h *SCMItemLinksHandler) DeleteRepoWebhookConfig(w http.ResponseWriter, r *
 		return
 	}
 	if configErr == nil && config.ExternalID != "" && access.ProviderType == string(models.SCMProviderTypeGitHub) {
-		h.deleteGitHubWebhook(r.Context(), access, config.ExternalID)
+		if err := h.deleteGitHubWebhook(r.Context(), access, config.ExternalID); err != nil {
+			respondServiceUnavailable(w, r, "Could not remove the webhook from GitHub. Retry the deletion.")
+			return
+		}
 	}
 	if err := h.webhookRepo.DeleteConfig(r.Context(), repoID); err != nil {
 		respondInternalError(w, r, err)
@@ -266,20 +273,19 @@ func (h *SCMItemLinksHandler) DeleteRepoWebhookConfig(w http.ResponseWriter, r *
 	respondJSONOK(w, map[string]bool{"deleted": true})
 }
 
-func (h *SCMItemLinksHandler) deleteGitHubWebhook(ctx context.Context, access repository.SCMWebhookRepositoryAccess, externalID string) {
+func (h *SCMItemLinksHandler) deleteGitHubWebhook(ctx context.Context, access repository.SCMWebhookRepositoryAccess, externalID string) error {
 	owner, repo, ok := utils.SplitRepositoryPath(access.RepositoryName)
 	if !ok {
-		slog.Warn("cannot delete GitHub webhook: invalid repository name", slog.String("component", "scm"), slog.Int("repository_id", access.WorkspaceRepositoryID))
-		return
+		return errors.New("invalid repository name")
 	}
 	provider, err := h.credResolver.GetProviderForConnection(ctx, access.ConnectionID)
 	if err != nil {
-		slog.Warn("cannot delete GitHub webhook: provider unavailable", slog.String("component", "scm"), slog.Any("error", err))
-		return
+		return err
 	}
-	if err := provider.DeleteWebhook(ctx, owner, repo, externalID); err != nil {
-		slog.Warn("delete GitHub webhook failed", slog.String("component", "scm"), slog.Any("error", err))
+	if err := provider.DeleteWebhook(ctx, owner, repo, externalID); err != nil && !errors.Is(err, scm.ErrNotFound) {
+		return err
 	}
+	return nil
 }
 
 type gitLabWebhookPayload struct {

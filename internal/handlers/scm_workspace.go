@@ -20,6 +20,7 @@ import (
 	"windshift/internal/scm"
 	"windshift/internal/services"
 	"windshift/internal/sso"
+	"windshift/internal/utils"
 )
 
 // SCMWorkspaceHandler handles workspace SCM connection endpoints
@@ -28,6 +29,7 @@ type SCMWorkspaceHandler struct {
 	encryption         *sso.SecretEncryption
 	providerHandler    *SCMProviderHandler
 	credentialResolver *scm.CredentialResolver
+	webhookRepo        *repository.SCMWebhookRepository
 	permissionService  *services.PermissionService
 	baseURL            string // public URL of the application (from config.Load)
 }
@@ -79,6 +81,7 @@ func NewSCMWorkspaceHandler(repo *repository.SCMWorkspaceRepository, encryption 
 		encryption:         encryption,
 		providerHandler:    providerHandler,
 		credentialResolver: credentialResolver,
+		webhookRepo:        repository.NewSCMWebhookRepository(providerHandler.db),
 		permissionService:  permissionService,
 		baseURL:            baseURL,
 	}
@@ -621,12 +624,52 @@ func (h *SCMWorkspaceHandler) UnlinkRepository(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := h.deleteRepositoryWebhook(r.Context(), repoID); err != nil {
+		respondServiceUnavailable(w, r, "Could not remove the repository webhook from GitHub. Retry the unlink.")
+		return
+	}
 	if err := h.repo.DeleteRepository(repoID); err != nil {
 		respondInternalError(w, r, err)
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteRepositoryWebhook removes the managed GitHub hook before the local
+// repository row cascades its scm_webhooks record away. A GitHub 404 means
+// the hook is already gone; any other failure keeps the link so the admin can
+// retry and the hook ID is not lost.
+func (h *SCMWorkspaceHandler) deleteRepositoryWebhook(ctx context.Context, repoID int) error {
+	config, err := h.webhookRepo.GetConfig(ctx, repoID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	access, err := h.webhookRepo.GetRepositoryAccess(ctx, repoID)
+	if err != nil {
+		return err
+	}
+	if access.ProviderType != string(models.SCMProviderTypeGitHub) || config.ExternalID == "" {
+		return nil
+	}
+	if h.credentialResolver == nil {
+		return errors.New("SCM credential resolver is not configured")
+	}
+	owner, repo, ok := utils.SplitRepositoryPath(access.RepositoryName)
+	if !ok {
+		return errors.New("invalid repository name")
+	}
+	provider, err := h.credentialResolver.GetProviderForConnection(ctx, access.ConnectionID)
+	if err != nil {
+		return err
+	}
+	if err := provider.DeleteWebhook(ctx, owner, repo, config.ExternalID); err != nil && !errors.Is(err, scm.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // UpdateRepository sets the per-repo automation patterns (milestone
