@@ -4,6 +4,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -58,6 +59,22 @@ type authResult struct {
 
 // tryAuthenticate attempts to authenticate the request using all available methods.
 // Returns an authResult indicating the outcome. This method does not write any HTTP response.
+// sessionFailure maps a session validation error to the client-facing message
+// and whether the session cookie must be discarded. Only a definitive rejection
+// clears it: a transient failure (a canceled request or a database hiccup)
+// leaves the session intact so the next request can succeed.
+func sessionFailure(err error) (message string, clearCookie bool) {
+	switch {
+	case errors.Is(err, auth.ErrSessionNotFound):
+		return "Session not found", true
+	case errors.Is(err, auth.ErrSessionExpired):
+		return "Session expired", true
+	case errors.Is(err, auth.ErrInvalidSession):
+		return "Invalid session", true
+	}
+	return "Authentication failed", false
+}
+
 func (am *AuthMiddleware) tryAuthenticate(r *http.Request) authResult {
 	clientIP := am.clientIP(r)
 
@@ -95,17 +112,8 @@ func (am *AuthMiddleware) tryAuthenticate(r *http.Request) authResult {
 
 	session, err := am.sessionManager.ValidateSessionContext(r.Context(), token, clientIP)
 	if err != nil {
-		// Invalid session
-		errMsg := "Authentication failed"
-		switch err {
-		case auth.ErrSessionNotFound:
-			errMsg = "Session not found"
-		case auth.ErrSessionExpired:
-			errMsg = "Session expired"
-		case auth.ErrInvalidSession:
-			errMsg = "Invalid session"
-		}
-		return authResult{errorMessage: errMsg, shouldClearCookie: true}
+		errMsg, shouldClearCookie := sessionFailure(err)
+		return authResult{errorMessage: errMsg, shouldClearCookie: shouldClearCookie}
 	}
 
 	if session.EnrollmentRequired && !isPendingAuthEndpoint(r.URL.Path, session.AuthPendingType) {
