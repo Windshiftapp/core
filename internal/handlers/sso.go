@@ -533,6 +533,8 @@ func (h *SSOHandler) completeSSOLogin(w http.ResponseWriter, r *http.Request, pr
 			h.redirectWithError(w, r, "User account not found. Contact your administrator.")
 		case errors.Is(err, sso.ErrAccountLinkingRequiresVerification):
 			h.redirectWithError(w, r, "Cannot link to existing account: your identity provider must verify your email address first")
+		case errors.Is(err, sso.ErrAccountDisabled):
+			h.redirectWithError(w, r, "Account is disabled")
 		default:
 			h.redirectWithError(w, r, "Failed to process user account")
 		}

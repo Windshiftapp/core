@@ -183,16 +183,18 @@ func (r *UserRepository) ListAdmin(limit, offset int) ([]models.User, int, error
 }
 
 // GetByEmailOrUsernameForAuth returns a user with password fields for login/change-password flows.
+// PasswordHash is empty when the account has no password (users created without
+// one and SCIM-provisioned users store NULL).
 func (r *UserRepository) GetByEmailOrUsernameForAuth(emailOrUsername string) (*models.User, error) {
 	var u models.User
-	var avatarURL sql.NullString
+	var avatarURL, passwordHash sql.NullString
 	err := r.db.QueryRow(`
 		SELECT id, email, username, first_name, last_name, is_active, avatar_url, password_hash, requires_password_reset, COALESCE(is_agent, false), created_at, updated_at
 		FROM users
 		WHERE email = ? OR username = ?
 	`, emailOrUsername, emailOrUsername).Scan(
 		&u.ID, &u.Email, &u.Username, &u.FirstName, &u.LastName,
-		&u.IsActive, &avatarURL, &u.PasswordHash,
+		&u.IsActive, &avatarURL, &passwordHash,
 		&u.RequiresPasswordReset, &u.IsAgent, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {
@@ -201,6 +203,7 @@ func (r *UserRepository) GetByEmailOrUsernameForAuth(emailOrUsername string) (*m
 	if avatarURL.Valid {
 		u.AvatarURL = avatarURL.String
 	}
+	u.PasswordHash = passwordHash.String
 	u.FullName = strings.TrimSpace(u.FirstName + " " + u.LastName)
 	return &u, nil
 }

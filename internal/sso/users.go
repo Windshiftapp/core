@@ -19,6 +19,8 @@ var (
 	ErrAutoProvisionDisabled              = errors.New("automatic user provisioning is disabled")
 	ErrAccountLinkingFailed               = errors.New("failed to link external account")
 	ErrAccountLinkingRequiresVerification = errors.New("account linking requires verified email from identity provider")
+	ErrAgentAccountNotAllowed             = errors.New("agent accounts cannot sign in through SSO")
+	ErrAccountDisabled                    = errors.New("account is disabled")
 )
 
 // FindOrCreateResult contains the result of FindOrCreateUser
@@ -89,11 +91,20 @@ func (s *UserStore) FindExternalAccount(providerID int, externalID string) (*Ext
 	return &account, nil
 }
 
+// userSelectColumns is the SSO user projection, in the order getUserByQuery
+// scans it. password_hash is deliberately absent: SSO never compares passwords,
+// and the column is NULL for users created without one.
+const userSelectColumns = `id, email, username, first_name, last_name, is_active, avatar_url,
+	requires_password_reset, timezone, language, email_verified, COALESCE(is_agent, false),
+	created_at, updated_at`
+
+const (
+	findUserByEmailQuery = `SELECT ` + userSelectColumns + ` FROM users WHERE LOWER(email) = LOWER(?)`
+	getUserByIDQuery     = `SELECT ` + userSelectColumns + ` FROM users WHERE id = ?`
+)
+
 // getUserByQuery executes a user query with the given WHERE clause and argument,
-// scanning the result into a models.User. The query must select columns in the
-// standard order: id, email, username, first_name, last_name, is_active,
-// avatar_url, password_hash, requires_password_reset, timezone, language,
-// email_verified, created_at, updated_at.
+// scanning the result into a models.User. The query must select userSelectColumns.
 func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) {
 	var user models.User
 	var avatarURL, timezone, language sql.NullString
@@ -106,11 +117,11 @@ func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) 
 		&user.LastName,
 		&user.IsActive,
 		&avatarURL,
-		&user.PasswordHash,
 		&user.RequiresPasswordReset,
 		&timezone,
 		&language,
 		&user.EmailVerified,
+		&user.IsAgent,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 	)
@@ -131,24 +142,12 @@ func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) 
 
 // FindUserByEmail finds a user by email address
 func (s *UserStore) FindUserByEmail(email string) (*models.User, error) {
-	query := `
-		SELECT id, email, username, first_name, last_name, is_active, avatar_url,
-		       password_hash, requires_password_reset, timezone, language, email_verified, created_at, updated_at
-		FROM users
-		WHERE LOWER(email) = LOWER(?)
-	`
-	return s.getUserByQuery(query, email)
+	return s.getUserByQuery(findUserByEmailQuery, email)
 }
 
 // GetUserByID retrieves a user by ID
 func (s *UserStore) GetUserByID(userID int) (*models.User, error) {
-	query := `
-		SELECT id, email, username, first_name, last_name, is_active, avatar_url,
-		       password_hash, requires_password_reset, timezone, language, email_verified, created_at, updated_at
-		FROM users
-		WHERE id = ?
-	`
-	return s.getUserByQuery(query, userID)
+	return s.getUserByQuery(getUserByIDQuery, userID)
 }
 
 // LinkExternalAccount creates a new external account link
@@ -225,6 +224,10 @@ func (s *UserStore) CreateUser(claims *OIDCClaims, emailVerified bool) (*models.
 // 3. If auto-provision enabled -> create user -> link account -> return user
 // 4. If auto-provision disabled -> return error
 //
+// A nil error means the returned user is eligible for an interactive SSO
+// session. Refusals for agents and disabled accounts are returned as errors
+// before any link, name sync, or last_login_at write.
+//
 // Email and linking policy:
 //   - SSO authentication is itself evidence that the identity controls the
 //     account: every user returned from a successful login is treated as
@@ -241,14 +244,25 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 
 	// 1. Check if external account already linked
 	extAccount, err := s.FindExternalAccount(provider.ID, claims.Subject)
+	if err != nil && !errors.Is(err, ErrExternalAccountNotFound) {
+		return nil, fmt.Errorf("look up linked external account: %w", err)
+	}
 	if err == nil {
-		// Update last login time
-		_ = s.UpdateLastLogin(extAccount.ID)
+		// Agent accounts are API-only and must never get an interactive SSO
+		// session, whether from a fresh link or an already-linked account.
 		var user *models.User
 		user, err = s.GetUserByID(extAccount.UserID)
 		if err != nil {
 			return nil, err
 		}
+		if user.IsAgent {
+			return nil, ErrAgentAccountNotAllowed
+		}
+		if !user.IsActive {
+			return nil, ErrAccountDisabled
+		}
+		// Update last login time
+		_ = s.UpdateLastLogin(extAccount.ID)
 		s.syncNamesFromProvider(user, claims, provider)
 		result.User = user
 		return result, nil
@@ -256,12 +270,22 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 
 	// 2. Link by email only when the claim verifies it or the provider is trusted.
 	if claims.Email != "" {
-		var existingUser *models.User
-		existingUser, err = s.FindUserByEmail(claims.Email)
-		if err == nil {
+		existingUser, lookupErr := s.FindUserByEmail(claims.Email)
+		if lookupErr != nil && !errors.Is(lookupErr, ErrUserNotFound) {
+			return nil, fmt.Errorf("look up SSO user by email: %w", lookupErr)
+		}
+		if lookupErr == nil {
+			if existingUser.IsAgent {
+				return nil, ErrAgentAccountNotAllowed
+			}
 			// Never grant an unverified SSO identity access to an existing account.
 			if !claimVerifiesEmail && !provider.RequireVerifiedEmail {
 				return nil, fmt.Errorf("%w: cannot automatically link to existing account '%s' without verified email from identity provider", ErrAccountLinkingRequiresVerification, claims.Email)
+			}
+			// Do not link a disabled account: the failed attempt would leave an
+			// external identity behind.
+			if !existingUser.IsActive {
+				return nil, ErrAccountDisabled
 			}
 			// Link the external account to existing user
 			if err = s.LinkExternalAccount(existingUser.ID, provider.ID, claims.Subject, claims.Email, claims); err != nil {
