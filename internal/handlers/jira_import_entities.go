@@ -2494,17 +2494,38 @@ func sniffAttachmentMimeType(f *os.File) (string, error) {
 	return http.DetectContentType(head[:n]), nil
 }
 
+var errJiraAttachmentRead = errors.New("read Jira attachment response")
+
+// jiraAttachmentReader distinguishes interrupted response bodies from local
+// staging-file write failures, which another download cannot fix.
+type jiraAttachmentReader struct{ io.Reader }
+
+func (r jiraAttachmentReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		return n, fmt.Errorf("%w: %w", errJiraAttachmentRead, err)
+	}
+	return n, err
+}
+
+func copyJiraAttachment(ctx context.Context, client jira.Client, attachment jira.JiraAttachment, dst io.Writer) (int64, error) {
+	reader, _, err := client.DownloadAttachment(ctx, attachment.ID, attachment.Content)
+	if err != nil {
+		return 0, fmt.Errorf("download: %w", err)
+	}
+	defer func() { _ = reader.Close() }()
+	written, err := io.Copy(dst, jiraAttachmentReader{reader})
+	if err != nil {
+		return 0, fmt.Errorf("stage attachment: %w", err)
+	}
+	return written, nil
+}
+
 // storeJiraAttachment downloads attachment, streams it to a temp file, sniffs
 // the MIME type, and stores it through the configured blob backend. The temp
 // file is always removed. Returns the stored path, stored filename, detected
 // MIME type, and size.
 func (h *JiraImportHandler) storeJiraAttachment(ctx context.Context, attachment jira.JiraAttachment, client jira.Client) (storedPath, storedFilename, mimeType string, size int64, err error) {
-	reader, _, err := client.DownloadAttachment(ctx, attachment.ID, attachment.Content)
-	if err != nil {
-		return "", "", "", 0, fmt.Errorf("download: %w", err)
-	}
-	defer func() { _ = reader.Close() }()
-
 	// Stream to a local temp file so a large attachment never has to fit in
 	// memory; the blob store then consumes the file.
 	tmp, err := os.CreateTemp("", "windshift-jira-attachment-*")
@@ -2513,22 +2534,36 @@ func (h *JiraImportHandler) storeJiraAttachment(ctx context.Context, attachment 
 	}
 	tmpPath := tmp.Name()
 	defer func() { _ = os.Remove(tmpPath) }()
+	defer func() { _ = tmp.Close() }()
 
-	written, err := io.Copy(tmp, reader)
+	written, err := copyJiraAttachment(ctx, client, attachment, tmp)
+	if errors.Is(err, errJiraAttachmentRead) && ctx.Err() == nil {
+		// The HTTP retry only covers acquiring a response. Retry a broken
+		// response body once, discarding the partial file before re-downloading.
+		if err := tmp.Truncate(0); err != nil {
+			return "", "", "", 0, fmt.Errorf("truncate staging file: %w", err)
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			return "", "", "", 0, fmt.Errorf("rewind staging file: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", "", "", 0, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		written, err = copyJiraAttachment(ctx, client, attachment, tmp)
+	}
 	if err != nil {
-		_ = tmp.Close()
-		return "", "", "", 0, fmt.Errorf("stage attachment: %w", err)
+		return "", "", "", 0, err
 	}
 	mimeType, err = sniffAttachmentMimeType(tmp)
 	if err != nil {
-		_ = tmp.Close()
 		return "", "", "", 0, fmt.Errorf("detect content type: %w", err)
 	}
 
 	storedFilename = fmt.Sprintf("%s_%s", uuid.New().String(), filepath.Base(attachment.Filename))
 	storedPath = h.storage.Path(storedFilename)
 	if err := h.storage.Put(ctx, storedPath, tmp, written, mimeType); err != nil {
-		_ = tmp.Close()
 		return "", "", "", 0, fmt.Errorf("store: %w", err)
 	}
 	if err := tmp.Close(); err != nil {

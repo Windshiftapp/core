@@ -101,7 +101,9 @@ type Config struct {
 	APIToken        string         // Cloud API token or Data Center personal access token
 	DeploymentType  DeploymentType // cloud or datacenter (default: cloud)
 	RateLimitPerSec int            // Rate limit (default: 10 requests/second)
-	Timeout         time.Duration  // HTTP timeout (default: 30 seconds)
+	Timeout         time.Duration  // API request timeout (default: 30 seconds)
+	// AttachmentTimeout bounds attachment downloads (default: 5 minutes).
+	AttachmentTimeout time.Duration
 }
 
 // cloudClient implements the Client interface for Jira Cloud
@@ -116,6 +118,8 @@ type cloudClient struct {
 	throttle       *jiraThrottle
 	retryWait      func(context.Context, time.Duration) error
 	retryAttempts  int
+
+	attachmentTimeout time.Duration
 }
 
 // NewClient creates a new Jira API client.
@@ -176,6 +180,8 @@ func NewClient(cfg Config) (Client, error) {
 			httpClient:     httpClient,
 			limiter:        limiter,
 			throttle:       throttle,
+
+			attachmentTimeout: cfg.AttachmentTimeout,
 		}, nil
 	}
 
@@ -190,6 +196,8 @@ func NewClient(cfg Config) (Client, error) {
 		httpClient:     httpClient,
 		limiter:        limiter,
 		throttle:       throttle,
+
+		attachmentTimeout: cfg.AttachmentTimeout,
 	}, nil
 }
 
@@ -1819,7 +1827,7 @@ func (c *cloudClient) DownloadAttachment(ctx context.Context, attachmentID, cont
 	if downloadURL == "" {
 		return nil, "", fmt.Errorf("%w: attachment has no download URL", ErrAPIError)
 	}
-	return jiraDownloadAttachment(ctx, c.httpClient, c.limiter, c.throttle, c.authHeader, downloadURL)
+	return jiraDownloadAttachment(ctx, jiraAttachmentHTTPClient(c.httpClient, c.attachmentTimeout), c.limiter, c.throttle, c.authHeader, downloadURL)
 }
 
 // ================================================================

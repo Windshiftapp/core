@@ -347,4 +347,7 @@ type JiraConfig struct {
 	// ImportConcurrency overrides how many independent Jira requests an import
 	// keeps in flight. Zero uses the built-in default.
 	ImportConcurrency int
+	// AttachmentTimeout bounds each attachment HTTP download attempt.
+	// A non-positive value uses the five-minute default.
+	AttachmentTimeout time.Duration
 }
