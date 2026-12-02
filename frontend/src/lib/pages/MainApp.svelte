@@ -68,7 +68,6 @@
   let showCommandPalette = $state(false);
   let showCreateModal = $state(false);
   let showChatPanel = $state(false);
-  let focusChatOnOpen = $state(false);
   const chatPreferencesKey = 'windshift.chat-dock';
   let chatPreferences = $state(readChatPreferences());
   const chatVisible = $derived(showChatPanel && aiStore.chatAvailable && !$uiStore.reviewFullscreen);
@@ -136,24 +135,8 @@
     if (chatVisible) void lazyComponents.load('chat-panel');
   });
 
-  // Only reopen automatically when entering a new page or when chat becomes
-  // available. Manually closing it should stick for the current page.
-  let automaticChatPath = null;
   $effect(() => {
-    const path = $currentRoute.path;
-    const mode = chatPreferences.autoOpen;
-    const isWorkItem = $currentRoute.view === 'item-detail';
-    if (!aiStore.chatAvailable) {
-      automaticChatPath = null;
-      showChatPanel = false;
-      return;
-    }
-    if (automaticChatPath === path) return;
-    automaticChatPath = path;
-    if (mode === 'always' || (mode === 'work-items' && isWorkItem)) {
-      focusChatOnOpen = false;
-      showChatPanel = true;
-    }
+    if (!aiStore.chatAvailable) showChatPanel = false;
   });
 
   // Warm the likely next routes once the browser is idle (WI-1761).
@@ -294,7 +277,6 @@
       closeChatPanel();
     } else {
       closeAllSidebarSurfaces();
-      focusChatOnOpen = true;
       showChatPanel = true;
     }
   }
@@ -308,12 +290,11 @@
       const saved = JSON.parse(localStorage.getItem(chatPreferencesKey) ?? '{}');
       return {
         side: saved?.side === 'left' ? 'left' : 'right',
-        autoOpen: ['work-items', 'always'].includes(saved?.autoOpen) ? saved.autoOpen : 'never',
         floating: saved?.floating === true,
         width: Number.isFinite(saved?.width) ? saved.width : null,
       };
     } catch {
-      return { side: 'right', autoOpen: 'never', floating: false, width: null };
+      return { side: 'right', floating: false, width: null };
     }
   }
 
@@ -606,10 +587,8 @@
           {@const ChatPanel = chatPanelState.component}
           <ChatPanel
             isOpen={chatVisible}
-            focusOnOpen={focusChatOnOpen}
             side={chatPreferences.side}
             floating={chatPreferences.floating}
-            autoOpen={chatPreferences.autoOpen}
             onpreferenceschange={updateChatPreferences}
             onfloatdragstart={startFloatingChatDrag}
             onclose={closeChatPanel}

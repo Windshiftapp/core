@@ -27,10 +27,8 @@
 
   let {
     isOpen = false,
-    focusOnOpen = false,
     side = 'right',
     floating = false,
-    autoOpen = 'never',
     onpreferenceschange = () => {},
     onfloatdragstart = () => {},
     onclose = () => {},
@@ -98,9 +96,8 @@
     });
   });
 
-  // Automatic opens must not steal focus from the workspace.
   $effect(() => {
-    if (!isOpen || !focusOnOpen) return;
+    if (!isOpen) return;
     let cancelled = false;
     // Wait for the composer to become usable without refocusing on later turns.
     pendingFocus = () => {
@@ -293,20 +290,6 @@
       <span class="min-w-0 flex-1 truncate text-xs font-medium" data-testid="agent-chat-conversation-title">
         {activeConversation?.label || 'Standard agent chat'}
       </span>
-      <Select
-        id="agent-chat-auto-open"
-        value={autoOpen}
-        ariaLabel={t('aiChat.autoOpen')}
-        options={[
-          { value: 'never', label: t('aiChat.manual') },
-          { value: 'work-items', label: t('aiChat.onWorkItemPages') },
-          { value: 'always', label: t('aiChat.always') },
-        ]}
-        onchange={(value) => onpreferenceschange({ autoOpen: value })}
-        size="small"
-        menuWidth="11rem"
-        class="max-w-[42%]"
-      />
       {#if chatStore.sessionType === 'general' || canUseStandard}
         <Button
           variant="ghost"
