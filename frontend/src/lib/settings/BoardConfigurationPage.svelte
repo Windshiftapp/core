@@ -591,6 +591,29 @@
       : (customFieldDefinitions || []).filter(f => !selectedCardFieldIds.has(`custom_field_${f.id}`))
   );
 
+  let userCardFieldDisplayOptions = $derived([
+    { value: 'text', label: t('settings.boardConfig.cardFieldDisplayText') },
+    { value: 'avatar', label: t('settings.boardConfig.cardFieldDisplayAvatars') }
+  ]);
+
+  function getCustomFieldDefinition(field) {
+    if (field.field_type !== 'custom') return null;
+    const cfId = field.field_identifier.replace('custom_field_', '');
+    return customFieldDefinitions.find(d => String(d.id) === cfId) ?? null;
+  }
+
+  function supportsAvatarCardField(field) {
+    const definition = getCustomFieldDefinition(field);
+    return definition?.field_type === 'user' || definition?.field_type === 'multi_user';
+  }
+
+  function setCardFieldDisplayMode(identifier, displayMode) {
+    cardFields = cardFields.map(field =>
+      field.field_identifier === identifier ? { ...field, display_mode: displayMode } : field
+    );
+    hasChanges = true;
+  }
+
   function addCardField(identifier, fieldType) {
     cardFields = [...cardFields, {
       field_identifier: identifier,
@@ -663,7 +686,8 @@
           field_identifier: f.field_identifier,
           field_type: f.field_type,
           display_order: i,
-          width: 0
+          width: 0,
+          ...(f.display_mode ? { display_mode: f.display_mode } : {})
         })),
         show_rightmost_column_last_50: false,
         completed_item_retention_days: completedRetentionDays
@@ -1190,6 +1214,19 @@
                     </button>
                     <span class="text-sm flex-1" style="color: var(--ds-text);">{getCardFieldLabel(field)}</span>
                     <span class="text-xs px-1.5 py-0.5 rounded" style="background: var(--ds-surface); color: var(--ds-text-subtle);">{field.field_type}</span>
+                    {#if supportsAvatarCardField(field)}
+                      <div class="w-28 flex-shrink-0">
+                        <NativeSelect
+                          value={field.display_mode || 'text'}
+                          options={userCardFieldDisplayOptions}
+                          size="small"
+                          disabled={!canConfigure}
+                          dataTestid={`board-card-field-display-${field.field_identifier}`}
+                          ariaLabel={`${t('settings.boardConfig.cardFieldDisplay')}: ${getCardFieldLabel(field)}`}
+                          onchange={(value) => setCardFieldDisplayMode(field.field_identifier, value)}
+                        />
+                      </div>
+                    {/if}
                     <button
                       onclick={() => removeCardField(field.field_identifier)}
                       class="remove-btn p-0.5 rounded transition-colors flex-shrink-0"

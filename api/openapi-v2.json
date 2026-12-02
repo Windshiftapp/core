@@ -7452,6 +7452,10 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "display_mode": {
+                          "description": "The display mode value.",
+                          "type": "string"
+                        },
                         "display_order": {
                           "description": "The display order value.",
                           "type": "integer"
@@ -7564,6 +7568,10 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "display_mode": {
+                          "description": "The display mode value.",
+                          "type": "string"
+                        },
                         "display_order": {
                           "description": "The display order value.",
                           "type": "integer"
@@ -7892,6 +7900,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -8004,6 +8016,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -36390,6 +36406,10 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "display_mode": {
+                          "description": "The display mode value.",
+                          "type": "string"
+                        },
                         "display_order": {
                           "description": "The display order value.",
                           "type": "integer"
@@ -36502,6 +36522,10 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "display_mode": {
+                          "description": "The display mode value.",
+                          "type": "string"
+                        },
                         "display_order": {
                           "description": "The display order value.",
                           "type": "integer"
@@ -36830,6 +36854,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -36942,6 +36970,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -56716,6 +56748,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -56800,6 +56836,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -56932,6 +56972,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -57044,6 +57088,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -63706,6 +63754,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -63790,6 +63842,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -63922,6 +63978,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -64034,6 +64094,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -102804,6 +102868,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -102886,6 +102954,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -103020,6 +103092,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -103132,6 +103208,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -104476,6 +104556,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -104558,6 +104642,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "display_mode": {
+                  "description": "The display mode value.",
+                  "type": "string"
+                },
                 "display_order": {
                   "description": "The display order value.",
                   "type": "integer"
@@ -104692,6 +104780,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"
@@ -104804,6 +104896,10 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "display_mode": {
+                      "description": "The display mode value.",
+                      "type": "string"
+                    },
                     "display_order": {
                       "description": "The display order value.",
                       "type": "integer"

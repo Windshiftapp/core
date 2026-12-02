@@ -8,6 +8,7 @@
   import { resolveOptionLabel, resolveOptionLabels } from '../../utils/optionUtils.js';
   import { durationToString } from '../../utils/timeUtils.js';
   import { booleanCustomFieldChecked, isBooleanCustomFieldType, moneyFieldAmount } from '../../utils/customFieldTypes.js';
+  import { customFieldUserName, resolveCustomFieldUsers } from '../../utils/customFieldUsers.js';
   import { formatMoney } from '../../utils/money.js';
   import { brandStore } from '../../stores/brand.svelte.js';
   import { t } from '../../stores/i18n.svelte.js';
@@ -53,26 +54,13 @@
   });
   // Resolve user-type custom field values to display names.
   let customFieldUserNames = $derived.by(() => {
-    if (!customFieldDef || !customFieldValue) return [];
-    if (customFieldDef.field_type === 'user') {
-      const v = /** @type {any} */ (customFieldValue);
-      if (typeof v === 'object' && v.name) return [v.name];
-      const uid = typeof v === 'object' ? parseInt(v.id ?? v.user_id, 10) : parseInt(v, 10);
-      const u = users.find((u) => u.id === uid);
-      return u ? [`${u.first_name} ${u.last_name}`.trim() || u.username] : [];
+    if (!customFieldDef) return [];
+    if (customFieldDef.field_type !== 'user' && customFieldDef.field_type !== 'multi_user') {
+      return [];
     }
-    if (customFieldDef.field_type === 'multi_user') {
-      const raw = /** @type {any} */ (customFieldValue);
-      if (!raw) return [];
-      const entries = Array.isArray(raw) ? raw : [raw];
-      return entries.map((entry) => {
-        if (typeof entry === 'object' && entry.name) return entry.name;
-        const id = typeof entry === 'object' ? parseInt(entry.id ?? entry.user_id, 10) : parseInt(entry, 10);
-        const u = users.find((u) => u.id === id);
-        return u ? `${u.first_name} ${u.last_name}`.trim() || u.username : null;
-      }).filter(Boolean);
-    }
-    return [];
+    return resolveCustomFieldUsers(customFieldValue, users)
+      .map(customFieldUserName)
+      .filter(Boolean);
   });
 </script>
 
