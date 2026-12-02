@@ -261,6 +261,7 @@ type ProviderConfig struct {
 // GitHubAppInstallation represents a GitHub App installation
 type GitHubAppInstallation struct {
 	ID               int64  `json:"id"`
+	AppID            int64  `json:"app_id,omitempty"`
 	AccountLogin     string `json:"account_login"`
 	AccountType      string `json:"account_type"` // "Organization" or "User"
 	AccountID        int64  `json:"account_id"`
@@ -348,6 +349,10 @@ type GitHubAppProvider interface {
 
 	// ListAppInstallations lists all installations for the GitHub App
 	ListAppInstallations(ctx context.Context) ([]GitHubAppInstallation, error)
+
+	// GetAppInstallation fetches one installation by ID and verifies it belongs
+	// to this app. Used to validate the spoofable installation_id on setup URLs.
+	GetAppInstallation(ctx context.Context, installationID int64) (*GitHubAppInstallation, error)
 
 	// GetInstallationAccessToken gets an access token for a specific installation
 	GetInstallationAccessToken(ctx context.Context, installationID int64) (string, *time.Time, error)

@@ -3048,6 +3048,11 @@ func (s *Server) runSCMOAuthStateCleanup() {
 				slog.Error("email_oauth_state cleanup failed", slog.Any("error", err))
 			}
 			res, err := s.db.ExecWriteContext(ctx, `DELETE FROM scm_oauth_state WHERE expires_at < CURRENT_TIMESTAMP`)
+			if err == nil {
+				if _, stateErr := s.db.ExecWriteContext(ctx, `DELETE FROM scm_github_app_setup_states WHERE expires_at < CURRENT_TIMESTAMP`); stateErr != nil {
+					slog.Error("scm_github_app_setup_states cleanup failed", slog.Any("error", stateErr))
+				}
+			}
 			cancel()
 			if err != nil {
 				slog.Error("scm_oauth_state cleanup failed", slog.Any("error", err))

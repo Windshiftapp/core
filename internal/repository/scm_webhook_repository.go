@@ -17,13 +17,19 @@ type SCMWebhookRepository struct {
 
 // SCMWebhookRepositoryAccess identifies the workspace and provider for a linked repository.
 type SCMWebhookRepositoryAccess struct {
-	WorkspaceID  int
-	ProviderType string
+	WorkspaceID           int
+	WorkspaceRepositoryID int
+	ConnectionID          int
+	ProviderID            int
+	ProviderType          string
+	RepositoryName        string
+	RepositoryExternalID  string
 }
 
 // SCMWebhookConfig is the persisted configuration visible to workspace admins.
 type SCMWebhookConfig struct {
 	WebhookKey     string
+	ExternalID     string
 	Active         bool
 	LastDeliveryAt *time.Time
 }
@@ -46,12 +52,14 @@ func NewSCMWebhookRepository(db database.Database) *SCMWebhookRepository {
 func (r *SCMWebhookRepository) GetRepositoryAccess(ctx context.Context, repoID int) (SCMWebhookRepositoryAccess, error) {
 	var access SCMWebhookRepositoryAccess
 	err := r.db.QueryRowContext(ctx, `
-		SELECT wsc.workspace_id, sp.provider_type
+		SELECT wsc.workspace_id, wr.id, wsc.id, sp.id, sp.provider_type,
+		       wr.repository_name, wr.repository_external_id
 		FROM workspace_repositories wr
 		JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
 		JOIN scm_providers sp ON sp.id = wsc.scm_provider_id
 		WHERE wr.id = ?
-	`, repoID).Scan(&access.WorkspaceID, &access.ProviderType)
+	`, repoID).Scan(&access.WorkspaceID, &access.WorkspaceRepositoryID, &access.ConnectionID, &access.ProviderID,
+		&access.ProviderType, &access.RepositoryName, &access.RepositoryExternalID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SCMWebhookRepositoryAccess{}, ErrNotFound
 	}
@@ -65,17 +73,19 @@ func (r *SCMWebhookRepository) GetRepositoryAccess(ctx context.Context, repoID i
 func (r *SCMWebhookRepository) GetConfig(ctx context.Context, repoID int) (SCMWebhookConfig, error) {
 	var config SCMWebhookConfig
 	var lastDelivery sql.NullTime
+	var externalID sql.NullString
 	err := r.db.QueryRowContext(ctx, `
-		SELECT webhook_key, is_active, last_delivery_at
+		SELECT webhook_key, COALESCE(webhook_external_id, ''), is_active, last_delivery_at
 		FROM scm_webhooks
 		WHERE workspace_repository_id = ?
-	`, repoID).Scan(&config.WebhookKey, &config.Active, &lastDelivery)
+	`, repoID).Scan(&config.WebhookKey, &externalID, &config.Active, &lastDelivery)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SCMWebhookConfig{}, ErrNotFound
 	}
 	if err != nil {
 		return SCMWebhookConfig{}, fmt.Errorf("load SCM webhook config: %w", err)
 	}
+	config.ExternalID = externalID.String
 	if lastDelivery.Valid {
 		config.LastDeliveryAt = &lastDelivery.Time
 	}
@@ -83,26 +93,35 @@ func (r *SCMWebhookRepository) GetConfig(ctx context.Context, repoID int) (SCMWe
 }
 
 // RotateConfig creates or rotates a webhook secret while preserving an existing callback key.
-func (r *SCMWebhookRepository) RotateConfig(ctx context.Context, repoID int, newKey, encryptedSecret, events string) (string, error) {
+func (r *SCMWebhookRepository) RotateConfig(ctx context.Context, repoID int, newKey, encryptedSecret, events, externalID string) (string, error) {
 	var key string
 	err := r.db.QueryRowContext(ctx, `SELECT webhook_key FROM scm_webhooks WHERE workspace_repository_id = ?`, repoID).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
 		key = newKey
 		_, err = r.db.ExecWriteContext(ctx, `
-			INSERT INTO scm_webhooks(workspace_repository_id, webhook_key, webhook_secret_encrypted, events, is_active)
-			VALUES (?, ?, ?, ?, true)
-		`, repoID, key, encryptedSecret, events)
+			INSERT INTO scm_webhooks(workspace_repository_id, webhook_key, webhook_external_id,
+				webhook_secret_encrypted, events, is_active)
+			VALUES (?, ?, ?, ?, ?, true)
+		`, repoID, key, nullWebhookString(externalID), encryptedSecret, events)
 	} else if err == nil {
 		_, err = r.db.ExecWriteContext(ctx, `
 			UPDATE scm_webhooks
-			SET webhook_secret_encrypted = ?, is_active = true, updated_at = CURRENT_TIMESTAMP
+			SET webhook_secret_encrypted = ?, webhook_external_id = ?, is_active = true,
+			    updated_at = CURRENT_TIMESTAMP
 			WHERE workspace_repository_id = ?
-		`, encryptedSecret, repoID)
+		`, encryptedSecret, nullWebhookString(externalID), repoID)
 	}
 	if err != nil {
 		return "", fmt.Errorf("rotate SCM webhook config: %w", err)
 	}
 	return key, nil
+}
+
+func nullWebhookString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 // DeleteConfig removes a linked repository's webhook configuration.

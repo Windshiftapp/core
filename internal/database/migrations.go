@@ -4077,6 +4077,84 @@ END $$;
 			GROUP BY workspace_repository_id, external_id
 			ON CONFLICT (workspace_repository_id, pr_external_id) DO NOTHING;
 		`,
+	},
+	{
+		Version:       "20261216_scm_github_app_manifest",
+		Name:          "Store GitHub App Manifest registrations and one-time setup state",
+		CheckSQLite:   sqliteColumnCheck("scm_providers", "github_app_slug"),
+		CheckPostgres: pgColumnCheck("scm_providers", "github_app_slug"),
+		SQLite: `
+			ALTER TABLE scm_providers ADD COLUMN github_app_slug TEXT;
+			ALTER TABLE scm_providers ADD COLUMN github_app_html_url TEXT;
+			ALTER TABLE scm_providers ADD COLUMN github_app_owner_login TEXT;
+			ALTER TABLE scm_providers ADD COLUMN github_app_installation_login TEXT;
+			ALTER TABLE scm_providers ADD COLUMN github_app_webhook_secret_encrypted TEXT;
+			CREATE TABLE IF NOT EXISTS scm_github_app_setup_states (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				state_hash TEXT NOT NULL UNIQUE,
+				provider_id INTEGER NOT NULL,
+				user_id INTEGER NOT NULL,
+				action TEXT NOT NULL,
+				flow TEXT NOT NULL,
+				consumed_at DATETIME,
+				created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				expires_at DATETIME NOT NULL,
+				FOREIGN KEY (provider_id) REFERENCES scm_providers(id) ON DELETE CASCADE,
+				FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+			);
+			CREATE INDEX IF NOT EXISTS idx_scm_github_app_setup_states_expires
+				ON scm_github_app_setup_states(expires_at);
+		`,
+		Postgres: `
+			ALTER TABLE scm_providers ADD COLUMN IF NOT EXISTS github_app_slug TEXT;
+			ALTER TABLE scm_providers ADD COLUMN IF NOT EXISTS github_app_html_url TEXT;
+			ALTER TABLE scm_providers ADD COLUMN IF NOT EXISTS github_app_owner_login TEXT;
+			ALTER TABLE scm_providers ADD COLUMN IF NOT EXISTS github_app_installation_login TEXT;
+			ALTER TABLE scm_providers ADD COLUMN IF NOT EXISTS github_app_webhook_secret_encrypted TEXT;
+			CREATE TABLE IF NOT EXISTS scm_github_app_setup_states (
+				id SERIAL PRIMARY KEY,
+				state_hash TEXT NOT NULL UNIQUE,
+				provider_id INTEGER NOT NULL,
+				user_id INTEGER NOT NULL,
+				action TEXT NOT NULL,
+				flow TEXT NOT NULL,
+				consumed_at TIMESTAMPTZ,
+				created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+				expires_at TIMESTAMPTZ NOT NULL,
+				FOREIGN KEY (provider_id) REFERENCES scm_providers(id) ON DELETE CASCADE,
+				FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+			);
+			CREATE INDEX IF NOT EXISTS idx_scm_github_app_setup_states_expires
+				ON scm_github_app_setup_states(expires_at);
+		`,
+	},
+	{
+		Version:       "20261216_setup_wizard_state",
+		Name:          "Add post-setup wizard continuation state",
+		CheckSQLite:   "SELECT COUNT(*) FROM system_settings WHERE key='setup_wizard_completed'",
+		CheckPostgres: "SELECT COUNT(*) FROM system_settings WHERE key='setup_wizard_completed'",
+		SQLite: `
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_wizard_completed', 'true', 'boolean', 'Whether the post-setup assistant has finished', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_wizard_step', 'source_control', 'string', 'Current post-setup assistant step', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_github_provider_id', '', 'string', 'SCM provider created by the setup assistant', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+		`,
+		Postgres: `
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_wizard_completed', 'true', 'boolean', 'Whether the post-setup assistant has finished', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_wizard_step', 'source_control', 'string', 'Current post-setup assistant step', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_github_provider_id', '', 'string', 'SCM provider created by the setup assistant', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+		`,
 	}}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (

@@ -14,6 +14,12 @@ export const setup = {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
+  getWizardState: () => fetchAPI('/admin/setup-wizard'),
+  updateWizardState: (nextStep) =>
+    fetchAPI('/admin/setup-wizard', {
+      method: 'POST',
+      body: JSON.stringify({ next_step: nextStep }),
+    }),
 };
 
 export const shellBootstrap = {

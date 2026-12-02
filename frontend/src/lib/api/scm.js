@@ -30,6 +30,25 @@ export const scmProviders = {
     fetchAPI(`/admin/scm-providers/${id}/allowed-workspaces/${workspaceId}`, {
       method: 'DELETE',
     }),
+
+  startGitHubAppManifest: (data) =>
+    fetchAPI('/admin/scm-providers/github-app/manifest', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  startGitHubAppInstall: (id, data = {}) =>
+    fetchAPI(`/admin/scm-providers/${id}/github-app/install`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  getProviderRepositories: (id, params = {}) => {
+    const queryString = new URLSearchParams(params).toString();
+    return fetchAPI(
+      `/admin/scm-providers/${id}/repositories${queryString ? `?${queryString}` : ''}`
+    );
+  },
 };
 
 // Workspace connections, repositories, and authentication.

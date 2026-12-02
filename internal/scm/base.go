@@ -31,6 +31,15 @@ func (p *HTTPClientPool) CloseIdleConnections() {
 	p.client.CloseIdleConnections()
 }
 
+// Do runs a request through the shared credential-free SCM transport. The
+// caller owns the response body. It is used by provisioning flows that talk
+// to provider REST endpoints before a provider instance exists.
+func (p *HTTPClientPool) Do(req *http.Request) (*http.Response, error) {
+	// #nosec G704 -- callers build provider URLs from configured SCM hosts, and
+	// the pooled transport enforces the shared SSRF policy.
+	return p.client.Do(req)
+}
+
 func clientPoolOrNew(pools []*HTTPClientPool) *HTTPClientPool {
 	if len(pools) > 0 && pools[0] != nil {
 		return pools[0]

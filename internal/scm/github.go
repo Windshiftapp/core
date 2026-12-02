@@ -180,6 +180,7 @@ func (g *GitHubProvider) ListAppInstallations(ctx context.Context) ([]GitHubAppI
 
 	var ghInstallations []struct {
 		ID      int64 `json:"id"`
+		AppID   int64 `json:"app_id"`
 		Account struct {
 			Login     string `json:"login"`
 			Type      string `json:"type"`
@@ -195,6 +196,7 @@ func (g *GitHubProvider) ListAppInstallations(ctx context.Context) ([]GitHubAppI
 	for i, inst := range ghInstallations {
 		installations[i] = GitHubAppInstallation{
 			ID:               inst.ID,
+			AppID:            inst.AppID,
 			AccountLogin:     inst.Account.Login,
 			AccountType:      inst.Account.Type,
 			AccountID:        inst.Account.ID,
@@ -203,6 +205,74 @@ func (g *GitHubProvider) ListAppInstallations(ctx context.Context) ([]GitHubAppI
 	}
 
 	return installations, nil
+}
+
+// GetAppInstallation fetches one installation by ID with the app JWT. The
+// response includes app_id, which callers must compare with the provider's
+// configured app ID before trusting the installation.
+func (g *GitHubProvider) GetAppInstallation(ctx context.Context, installationID int64) (*GitHubAppInstallation, error) {
+	jwtToken, err := g.generateAppJWT()
+	if err != nil {
+		return nil, err
+	}
+
+	reqURL := fmt.Sprintf("%s/app/installations/%d", g.baseURL, installationID)
+	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+jwtToken)
+	req.Header.Set("Accept", "application/vnd.github.v3+json")
+
+	resp, err := g.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrInvalidCredentials
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return nil, fmt.Errorf("%w: status %d; failed to read response body: %v", ErrProviderError, resp.StatusCode, readErr)
+		}
+		return nil, fmt.Errorf("%w: status %d - %s", ErrProviderError, resp.StatusCode, string(body))
+	}
+
+	var inst struct {
+		ID      int64 `json:"id"`
+		AppID   int64 `json:"app_id"`
+		Account struct {
+			Login     string `json:"login"`
+			Type      string `json:"type"`
+			ID        int64  `json:"id"`
+			AvatarURL string `json:"avatar_url"`
+		} `json:"account"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&inst); err != nil {
+		return nil, err
+	}
+
+	return &GitHubAppInstallation{
+		ID:               inst.ID,
+		AppID:            inst.AppID,
+		AccountLogin:     inst.Account.Login,
+		AccountType:      inst.Account.Type,
+		AccountID:        inst.Account.ID,
+		AccountAvatarURL: inst.Account.AvatarURL,
+	}, nil
+}
+
+// ValidateGitHubAppPrivateKey rejects a manifest response whose pem is not a
+// usable RSA private key before it is stored.
+func ValidateGitHubAppPrivateKey(pemKey string) error {
+	_, err := parseRSAPrivateKey(pemKey)
+	return err
 }
 
 // GetInstallationAccessToken gets an access token for a specific installation

@@ -11,6 +11,7 @@ import (
 	"windshift/internal/llm"
 	"windshift/internal/logger"
 	"windshift/internal/models"
+	"windshift/internal/repository"
 	"windshift/internal/sanitize"
 	"windshift/internal/utils"
 
@@ -35,6 +36,8 @@ type SetupHandler struct {
 	// ipExtractor is the shared proxy-aware client-IP extractor. When nil,
 	// forwarded headers are ignored and RemoteAddr is used.
 	ipExtractor *utils.IPExtractor
+	settings    *repository.SystemSettingRepository
+	githubRepo  *repository.SCMGitHubAppRepository
 }
 
 func NewSetupHandler(db database.Database, sessionManager SessionCreator, authMiddleware AuthMiddleware, ipExtractor *utils.IPExtractor) *SetupHandler {
@@ -43,6 +46,8 @@ func NewSetupHandler(db database.Database, sessionManager SessionCreator, authMi
 		SessionManager: sessionManager,
 		AuthMiddleware: authMiddleware,
 		ipExtractor:    ipExtractor,
+		settings:       repository.NewSystemSettingRepository(db),
+		githubRepo:     repository.NewSCMGitHubAppRepository(db),
 	}
 }
 
@@ -180,6 +185,31 @@ func (h *SetupHandler) CompleteInitialSetup(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		respondInternalError(w, r, err)
 		return
+	}
+
+	// Steps 4-5 of the setup assistant run after the admin session exists.
+	// Persist the continuation so a GitHub round-trip survives a reload.
+	// Programmatic setup (no ContinueWizard) finishes immediately, keeping
+	// API-driven provisioning and existing integrations unchanged.
+	wizardCompleted := "true"
+	wizardStep := "done"
+	if req.ContinueWizard {
+		wizardCompleted = "false"
+		wizardStep = "source_control"
+	}
+	for _, setting := range []struct{ key, value string }{
+		{"setup_wizard_completed", wizardCompleted},
+		{"setup_wizard_step", wizardStep},
+		{"setup_github_provider_id", ""},
+	} {
+		if _, err = tx.Exec(`
+			INSERT INTO system_settings (key, value, value_type, category)
+			VALUES (?, ?, 'string', 'setup')
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+		`, setting.key, setting.value); err != nil {
+			respondInternalError(w, r, fmt.Errorf("failed to initialize setup wizard state %s: %w", setting.key, err))
+			return
+		}
 	}
 
 	// Commit the transaction

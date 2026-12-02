@@ -31,6 +31,14 @@ func RegisterSCMRoutes(deps *Deps) {
 	api.HandleH("POST /admin/scm-providers/github-app/discover-installations", admin(http.HandlerFunc(deps.SCM.Provider.DiscoverGitHubAppInstallations)))
 	api.HandleH("POST /admin/scm-providers/{id}/github-app/refresh-installation", admin(http.HandlerFunc(deps.SCM.Provider.RefreshGitHubAppInstallation)))
 
+	// GitHub App Manifest provisioning. The callbacks are browser navigations:
+	// OptionalAuth lets them redirect to login instead of returning JSON 401.
+	api.HandleH("POST /admin/scm-providers/github-app/manifest", admin(http.HandlerFunc(deps.SCM.Provider.StartGitHubAppManifest)))
+	api.HandleH("POST /admin/scm-providers/{id}/github-app/install", admin(http.HandlerFunc(deps.SCM.Provider.StartGitHubAppInstall)))
+	api.HandleH("GET /admin/scm-providers/{id}/repositories", admin(http.HandlerFunc(deps.SCM.Provider.ListProviderRepositories)))
+	api.HandleH("GET /scm/github-app/callback", deps.AuthMiddleware.OptionalAuth(http.HandlerFunc(deps.SCM.Provider.GitHubAppCallback)))
+	api.HandleH("GET /scm/github-app/install", deps.AuthMiddleware.OptionalAuth(http.HandlerFunc(deps.SCM.Provider.GitHubAppInstallCallback)))
+
 	// SCM OAuth endpoints
 	api.HandleH("GET /scm/oauth/{slug}/start", auth(http.HandlerFunc(deps.SCM.Provider.StartOAuth)))
 	// OptionalAuth so the callback can bind the completing browser to the
@@ -74,10 +82,11 @@ func RegisterSCMRoutes(deps *Deps) {
 	api.HandleH("GET /workspaces/{id}/scm-connections/{connId}/auth/status", auth(wsView(http.HandlerFunc(deps.SCM.Workspace.GetWorkspaceConnectionAuthStatus))))
 	api.HandleH("POST /workspace-repositories/{repoId}/sync", auth(http.HandlerFunc(deps.SCM.ItemLinks.SyncWorkspaceRepository)))
 	api.HandleH("GET /workspace-repositories/{repoId}/release-candidates", auth(http.HandlerFunc(deps.SCM.ItemLinks.ListReleaseCandidates)))
-	api.HandleH("GET /workspace-repositories/{repoId}/webhook", auth(http.HandlerFunc(deps.SCM.ItemLinks.GetGitLabWebhookConfig)))
-	api.HandleH("POST /workspace-repositories/{repoId}/webhook/rotate-secret", auth(http.HandlerFunc(deps.SCM.ItemLinks.RotateGitLabWebhookSecret)))
-	api.HandleH("DELETE /workspace-repositories/{repoId}/webhook", auth(http.HandlerFunc(deps.SCM.ItemLinks.DeleteGitLabWebhookConfig)))
-	api.HandleH("POST /scm/webhooks/gitlab/{webhookKey}", deps.WebhookLimiter.Limit(http.HandlerFunc(deps.SCM.ItemLinks.ReceiveGitLabWebhook)))
+	api.HandleH("GET /workspace-repositories/{repoId}/webhook", auth(http.HandlerFunc(deps.SCM.ItemLinks.GetRepoWebhookConfig)))
+	api.HandleH("POST /workspace-repositories/{repoId}/webhook/rotate-secret", auth(http.HandlerFunc(deps.SCM.ItemLinks.RotateRepoWebhookSecret)))
+	api.HandleH("DELETE /workspace-repositories/{repoId}/webhook", auth(http.HandlerFunc(deps.SCM.ItemLinks.DeleteRepoWebhookConfig)))
+	api.HandleH("POST /scm/webhooks/gitlab/{webhookKey}", deps.WebhookLimiter.Limit(http.HandlerFunc(deps.SCM.ItemLinks.ReceiveRepoWebhook)))
+	api.HandleH("POST /scm/webhooks/github/{webhookKey}", deps.WebhookLimiter.Limit(http.HandlerFunc(deps.SCM.ItemLinks.ReceiveRepoWebhook)))
 
 	// Item SCM Links endpoints
 	api.HandleH("GET /items/{id}/scm-links", auth(http.HandlerFunc(deps.SCM.ItemLinks.GetItemSCMLinks)))
