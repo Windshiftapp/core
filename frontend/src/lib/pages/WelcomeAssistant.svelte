@@ -9,7 +9,6 @@
   import Modal from '../dialogs/Modal.svelte';
   import Button from '../components/Button.svelte';
   import Seagulls from '../components/Seagulls.svelte';
-  import WaveBackground from '../components/WaveBackground.svelte';
   import { brandStore } from '../stores/brand.svelte.js';
   import Toggle from '../components/Toggle.svelte';
   import Progress from '../components/Progress.svelte';
@@ -167,8 +166,8 @@
 </script>
 
 {#if isOpen}
-  <div class="fixed inset-0 z-40 setup-gradient overflow-hidden">
-    <WaveBackground />
+  <div class="fixed inset-0 z-40 setup-hero overflow-hidden">
+    <div class="setup-hero-dots"></div>
     <Seagulls />
   </div>
   <Modal bind:isOpen={isOpen} maxWidth="max-w-2xl" preventClose={true} noBackdrop={true} zIndexClass="z-50 !items-center !pt-0 setup-modal" dataTestid="setup-modal">
@@ -405,28 +404,41 @@
 <style>
   :global(.setup-modal > div) {
     box-shadow:
-      0 0 60px 5px rgba(26, 177, 188, 0.4),
-      0 0 100px 20px rgba(40, 116, 187, 0.3),
+      0 0 60px 5px rgba(14, 165, 233, 0.4),
+      0 0 100px 20px rgba(14, 116, 144, 0.35),
       0 25px 50px -12px rgba(0, 0, 0, 0.5) !important;
   }
 
-  .setup-gradient {
-    background: linear-gradient(135deg, #1d5a94 0%, #2563a8 20%, #2874BB 40%, #1f93a5 60%, #1AB1BC 80%, #2874BB 100%);
-    background-size: 200% 200%;
-    animation: setup-gradient-shift 90s ease infinite;
+  /* Canonical Windshift hero band, matching windshift.sh: the same sky → cyan
+     gradient and radial glows as the website's .ws-blue-band. */
+  .setup-hero {
+    background:
+      radial-gradient(ellipse 90% 75% at 12% 10%, rgba(125, 211, 252, 0.2) 0%, transparent 58%),
+      radial-gradient(ellipse 85% 90% at 95% 100%, rgba(14, 116, 144, 0.7) 0%, transparent 62%),
+      linear-gradient(135deg, #0ea5e9 0%, #0284c7 48%, #0e7490 100%);
   }
 
-  @keyframes setup-gradient-shift {
-    0% { background-position: 0% 50%; }
-    50% { background-position: 100% 50%; }
-    100% { background-position: 0% 50%; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .setup-gradient {
-      animation: none;
-      background: linear-gradient(135deg, #1d5a94 0%, #2874BB 50%, #1AB1BC 100%);
-      background-size: 100% 100%;
-    }
+  /* One uniform dot grid, matching the website hero's ::before mask. */
+  .setup-hero-dots {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.5;
+    background-image: radial-gradient(circle, rgba(255, 255, 255, 0.22) 0 1.4px, transparent 1.5px);
+    background-size: 22px 22px;
+    -webkit-mask-image: radial-gradient(
+      ellipse 72% 72% at 50% 44%,
+      #000 0%,
+      rgba(0, 0, 0, 0.85) 45%,
+      rgba(0, 0, 0, 0.25) 78%,
+      transparent 100%
+    );
+    mask-image: radial-gradient(
+      ellipse 72% 72% at 50% 44%,
+      #000 0%,
+      rgba(0, 0, 0, 0.85) 45%,
+      rgba(0, 0, 0, 0.25) 78%,
+      transparent 100%
+    );
   }
 </style>
