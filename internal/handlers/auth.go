@@ -149,10 +149,15 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A per-account lockout backstops the per-IP tracker: rotating source
-	// addresses cannot brute-force one account. Keep the rejection identical to
-	// a wrong password so the lockout does not become an account-enumeration
-	// oracle, and do not extend the lockout while it is active.
+	// addresses cannot brute-force one account. Hold the account attempt lock
+	// from the lockout check through the failure record so a concurrent burst
+	// cannot verify more guesses than the threshold. Keep the rejection
+	// identical to a wrong password so the lockout does not become an
+	// account-enumeration oracle, and do not extend the lockout while it is
+	// active.
+	unlockAccount := h.loginLockout.LockAccountAttempt(user.ID)
 	if locked, _ := h.loginLockout.IsAccountLockedOut(user.ID); locked {
+		unlockAccount()
 		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, user.PasswordHash, user.ID, false)
 		return
 	}
@@ -161,12 +166,14 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// account. They still incur bcrypt work and failed-attempt accounting.
 	if !user.IsActive || user.IsAgent {
 		h.rejectPasswordLogin(w, r, req.EmailOrUsername, req.Password, user.PasswordHash, user.ID, true)
+		unlockAccount()
 		return
 	}
 
 	if err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
 		h.loginLockout.RecordFailedLogin(ipAddress)
 		h.loginLockout.RecordFailedAccountLogin(user.ID)
+		unlockAccount()
 		h.logFailedLogin(r, req.EmailOrUsername)
 		respondUnauthorized(w, r)
 		return
@@ -174,6 +181,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	h.loginLockout.RecordSuccessfulLogin(ipAddress)
 	h.loginLockout.RecordSuccessfulAccountLogin(user.ID)
+	unlockAccount()
 
 	if err = h.populateIsSystemAdmin(user); err != nil {
 		slog.Warn("failed to populate system admin status", slog.String("component", "auth"), slog.Any("error", err))

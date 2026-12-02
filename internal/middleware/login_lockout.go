@@ -17,7 +17,13 @@ type LoginLockout struct {
 	ips       map[string]*failureTracker
 	accounts  map[int]*failureTracker
 	lastSweep time.Time
+	// attemptLocks serializes password verification per account so a burst of
+	// rotating-address requests cannot all pass the lockout check before the
+	// first failures are recorded. The stripes keep the set bounded.
+	attemptLocks [accountAttemptLockStripes]sync.Mutex
 }
+
+const accountAttemptLockStripes = 64
 
 type failureTracker struct {
 	count       int
@@ -70,6 +76,19 @@ func recordFailure(tracker *failureTracker, now time.Time, first, second, third 
 	case tracker.count >= first:
 		tracker.lockedUntil = now.Add(1 * time.Minute)
 	}
+}
+
+// LockAccountAttempt serializes password verification for one account and
+// returns the unlock function. Callers hold it from the account-lockout check
+// through the failure or success record so concurrent guesses cannot outrun
+// the counter.
+func (l *LoginLockout) LockAccountAttempt(userID int) func() {
+	if l == nil || userID <= 0 {
+		return func() {}
+	}
+	lock := &l.attemptLocks[userID%len(l.attemptLocks)]
+	lock.Lock()
+	return lock.Unlock
 }
 
 // RecordFailedLogin records a failed login attempt and applies progressive
