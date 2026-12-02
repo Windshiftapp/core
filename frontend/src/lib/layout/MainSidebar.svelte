@@ -35,6 +35,7 @@
     onShowCommandPalette = () => {},
     onShowCreateModal = () => {},
     onShowChatPanel = () => {},
+    chatOpen = false,
     onToggleTerminal = () => {},
     activeSurface = null,
     onSurfaceChange = () => {},
@@ -268,7 +269,9 @@
           label={t('nav.aiChat')}
           onclick={onShowChatPanel}
           expanded={$uiStore.navExpanded}
-          isActive={activeSurface === 'chat'}
+          isActive={chatOpen}
+          ariaExpanded={chatOpen}
+          ariaControls={chatOpen ? 'agent-chat-dock' : undefined}
           shortcut={getShortcutDisplay('global', 'aiChat')}
           tooltipSuffix=" ({getShortcutDisplay('global', 'aiChat')})"
         />

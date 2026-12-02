@@ -41,6 +41,26 @@ export default {
     scrollUpForMore: 'Прокрутите вверх, чтобы увидеть больше',
   },
 
+  aiChat: {
+    history: 'История разговоров',
+    showHistory: 'Показать историю разговоров',
+    hideHistory: 'Скрыть историю разговоров',
+    dockLeft: 'Закрепить чат слева',
+    dockRight: 'Закрепить чат справа',
+    float: 'Открыть чат в плавающем окне',
+    redock: 'Вернуть чат на боковую панель',
+    close: 'Закрыть чат',
+    autoOpen: 'Открывать чат автоматически',
+    manual: 'Вручную',
+    onWorkItemPages: 'На страницах задач',
+    always: 'Всегда',
+    newGeneralChat: 'Новый общий чат',
+    newAgentChat: 'Новый чат с агентом',
+    message: 'Сообщение для ИИ-чата',
+    model: 'Модель чата',
+    loadFailed: 'Не удалось загрузить ИИ-чат',
+  },
+
   commandPalette: {
     searchPlaceholder: 'Поиск по всему приложению…',
     noCommandsFound: 'Команды не найдены',

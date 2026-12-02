@@ -42,6 +42,26 @@ export default {
     scrollUpForMore: 'Przewiń w górę, aby zobaczyć więcej',
   },
 
+  aiChat: {
+    history: 'Historia rozmów',
+    showHistory: 'Pokaż historię rozmów',
+    hideHistory: 'Ukryj historię rozmów',
+    dockLeft: 'Zadokuj czat po lewej',
+    dockRight: 'Zadokuj czat po prawej',
+    float: 'Otwórz czat w pływającym oknie',
+    redock: 'Przenieś czat z powrotem do panelu bocznego',
+    close: 'Zamknij czat',
+    autoOpen: 'Otwieraj czat automatycznie',
+    manual: 'Ręcznie',
+    onWorkItemPages: 'Na stronach elementów pracy',
+    always: 'Zawsze',
+    newGeneralChat: 'Nowy czat ogólny',
+    newAgentChat: 'Nowy czat z agentem',
+    message: 'Wiadomość do czatu AI',
+    model: 'Model czatu',
+    loadFailed: 'Nie udało się wczytać czatu AI',
+  },
+
   commandPalette: {
     searchPlaceholder: 'Szukaj wszystkiego...',
     noCommandsFound: 'Nie znaleziono poleceń',

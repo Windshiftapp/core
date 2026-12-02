@@ -5,6 +5,8 @@
   import { auth } from '../api/auth.js';
   import Button from '../components/Button.svelte';
   import LazyRootView from '../components/LazyRootView.svelte';
+  import Spinner from '../components/Spinner.svelte';
+  import StateDisplay from '../components/StateDisplay.svelte';
   import EmailVerificationBanner from '../features/notifications/EmailVerificationBanner.svelte';
   import CollectionNavigation from '../features/collections/CollectionNavigation.svelte';
   import MainSidebar from '../layout/MainSidebar.svelte';
@@ -37,6 +39,7 @@
   import { useMainAppWorkspaceContext } from './useMainAppWorkspaceContext.svelte.js';
   import {
     CREATE_MODAL_WORKSPACE_VIEWS,
+    getMainAppLazyState,
     MAIN_APP_COMPONENT_LOADERS,
     MAIN_APP_TEST_VIEWS,
     prefetchIdleMainAppComponents,
@@ -64,6 +67,10 @@
   let showCommandPalette = $state(false);
   let showCreateModal = $state(false);
   let showChatPanel = $state(false);
+  let focusChatOnOpen = $state(false);
+  const chatPreferencesKey = 'windshift.chat-dock';
+  let chatPreferences = $state(readChatPreferences());
+  const chatVisible = $derived(showChatPanel && aiStore.chatAvailable && !$uiStore.reviewFullscreen);
   let activeSidebarSurface = $state(null);
   let createModalInitialType = $state('work-item');
   let createModalSkipNavigate = $state(false);
@@ -110,6 +117,31 @@
       console.error(`Failed to load component for ${view}:`, error);
       void recoverFromLazyLoadFailure();
     },
+  });
+  const chatPanelState = $derived(getMainAppLazyState(lazyComponents, 'chat-panel'));
+
+  $effect(() => {
+    if (chatVisible) void lazyComponents.load('chat-panel');
+  });
+
+  // Only reopen automatically when entering a new page or when chat becomes
+  // available. Manually closing it should stick for the current page.
+  let automaticChatPath = null;
+  $effect(() => {
+    const path = $currentRoute.path;
+    const mode = chatPreferences.autoOpen;
+    const isWorkItem = $currentRoute.view === 'item-detail';
+    if (!aiStore.chatAvailable) {
+      automaticChatPath = null;
+      showChatPanel = false;
+      return;
+    }
+    if (automaticChatPath === path) return;
+    automaticChatPath = path;
+    if (mode === 'always' || (mode === 'work-items' && isWorkItem)) {
+      focusChatOnOpen = false;
+      showChatPanel = true;
+    }
   });
 
   // Warm the likely next routes once the browser is idle (WI-1761).
@@ -206,7 +238,6 @@
     activeSidebarSurface = null;
     showCommandPalette = false;
     showCreateModal = false;
-    showChatPanel = false;
     createModalInitialType = 'work-item';
     createModalSkipNavigate = false;
     createModalWorkspaceId = null;
@@ -221,7 +252,6 @@
     activeSidebarSurface = surface;
     showCommandPalette = surface === 'search';
     showCreateModal = surface === 'create';
-    showChatPanel = surface === 'chat';
   }
 
   function handleSidebarSurfaceChange(surface) {
@@ -239,9 +269,40 @@
     if (activeSidebarSurface === 'search') activeSidebarSurface = null;
   }
 
+  function toggleChatPanel() {
+    if (showChatPanel) {
+      closeChatPanel();
+    } else {
+      closeAllSidebarSurfaces();
+      focusChatOnOpen = true;
+      showChatPanel = true;
+    }
+  }
+
   function closeChatPanel() {
     showChatPanel = false;
-    if (activeSidebarSurface === 'chat') activeSidebarSurface = null;
+  }
+
+  function readChatPreferences() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(chatPreferencesKey) ?? '{}');
+      return {
+        side: saved?.side === 'left' ? 'left' : 'right',
+        autoOpen: ['work-items', 'always'].includes(saved?.autoOpen) ? saved.autoOpen : 'never',
+        floating: saved?.floating === true,
+      };
+    } catch {
+      return { side: 'right', autoOpen: 'never', floating: false };
+    }
+  }
+
+  function updateChatPreferences(changes) {
+    chatPreferences = { ...chatPreferences, ...changes };
+    try {
+      localStorage.setItem(chatPreferencesKey, JSON.stringify(chatPreferences));
+    } catch {
+      // Preferences still apply for this session.
+    }
   }
 
   function showCreateDropdown() {
@@ -356,7 +417,8 @@
     <MainSidebar
       onShowCommandPalette={() => activateSidebarSurface('search')}
       onShowCreateModal={showCreateDropdown}
-      onShowChatPanel={() => activateSidebarSurface('chat')}
+      onShowChatPanel={toggleChatPanel}
+      chatOpen={chatVisible}
       onToggleTerminal={toggleTerminal}
       activeSurface={activeSidebarSurface}
       onSurfaceChange={handleSidebarSurfaceChange}
@@ -366,15 +428,15 @@
   <Button class="sr-only" onclick={() => activateSidebarSurface('search')} hotkeyConfig={{ key: toHotkeyString('global', 'commandPalette') }}>Command Palette</Button>
   <Button class="sr-only" onclick={showCreateDropdown} hotkeyConfig={{ key: toHotkeyString('global', 'create') }}>Create</Button>
   {#if aiStore.chatAvailable}
-    <Button class="sr-only" onclick={() => activateSidebarSurface('chat')} hotkeyConfig={{ key: toHotkeyString('global', 'aiChat') }}>AI Chat</Button>
+    <Button class="sr-only" onclick={toggleChatPanel} hotkeyConfig={{ key: toHotkeyString('global', 'aiChat') }}>AI Chat</Button>
   {/if}
   <Button class="sr-only" onclick={toggleTerminal} hotkeyConfig={{ key: 'Mod+`' }}>Toggle Terminal</Button>
 
   <div
-    class="authenticated-content flex flex-col flex-1 min-h-0 overflow-hidden transition-[margin] duration-200 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none"
-    class:has-mobile-context-nav={showWorkspaceNav}
+    class="authenticated-content relative flex flex-1 min-h-0 overflow-hidden transition-[margin] duration-200 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none"
     style={!$uiStore.reviewFullscreen ? `margin-left: ${$uiStore.navExpanded ? '200px' : '64px'}` : ''}
   >
+    <div class="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden" class:has-mobile-context-nav={showWorkspaceNav}>
     {#if showWorkspaceBreadcrumbs}
       <WorkspaceBreadcrumbs
         workspace={showWorkspaceNav ? $currentWorkspace : null}
@@ -469,6 +531,43 @@
         {/if}
       </div>
     </div>
+    </div>
+
+    {#if chatVisible || chatPanelState.component}
+      <div id="agent-chat-dock" class="chat-dock"
+        class:dock-left={chatPreferences.side === 'left'}
+        class:floating={chatPreferences.floating}
+        hidden={!chatVisible}
+      >
+        {#if chatPanelState.component}
+          {@const ChatPanel = chatPanelState.component}
+          <ChatPanel
+            isOpen={chatVisible}
+            focusOnOpen={focusChatOnOpen}
+            side={chatPreferences.side}
+            floating={chatPreferences.floating}
+            autoOpen={chatPreferences.autoOpen}
+            onpreferenceschange={updateChatPreferences}
+            onclose={closeChatPanel}
+          />
+        {:else if chatPanelState.error}
+          <StateDisplay
+            type="error"
+            size="sm"
+            title={t('aiChat.loadFailed')}
+          >
+            {#snippet action()}
+              <Button onclick={() => lazyComponents.retry('chat-panel')}>{t('common.retry')}</Button>
+              <Button variant="ghost" onclick={closeChatPanel}>{t('aiChat.close')}</Button>
+            {/snippet}
+          </StateDisplay>
+        {:else}
+          <div class="flex h-full items-center justify-center">
+            <Spinner size="sm" />
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
 </div>
@@ -477,17 +576,55 @@
   {lazyComponents}
   bind:showCommandPalette
   bind:showCreateModal
-  bind:showChatPanel
   {createModalInitialType}
   {createModalWorkspaceId}
   {createModalParentContext}
   {createModalSkipNavigate}
   onclosecreate={closeCreateModal}
   onclosecommand={closeCommandPalette}
-  onclosechat={closeChatPanel}
 />
 
 <style>
+  .chat-dock {
+    flex: 0 0 clamp(20rem, 29vw, 30rem);
+    min-width: 0;
+    min-height: 0;
+    background: var(--ds-surface-raised);
+    border-left: 1px solid var(--ds-border);
+  }
+
+  .chat-dock.dock-left {
+    order: -1;
+    border-left: 0;
+    border-right: 1px solid var(--ds-border);
+  }
+
+  @media (max-width: 1023px) {
+    .chat-dock {
+      position: absolute;
+      z-index: 55;
+      inset: 0 0 0 auto;
+      width: min(100%, 27rem);
+      box-shadow: var(--ds-shadow-overlay);
+    }
+
+    .chat-dock.dock-left {
+      inset: 0 auto 0 0;
+    }
+  }
+
+  .chat-dock.floating {
+    position: absolute;
+    z-index: 55;
+    inset: auto 0.75rem 0.75rem auto;
+    width: min(27rem, calc(100% - 1.5rem));
+    height: min(38rem, calc(100% - 1.5rem));
+    border: 1px solid var(--ds-border);
+    border-radius: 0.75rem;
+    overflow: hidden;
+    box-shadow: var(--ds-shadow-overlay);
+  }
+
   :global(html) {
     --nav-bg-color: var(--ds-surface-raised);
     --nav-text-color: var(--ds-text);
@@ -504,7 +641,7 @@
       min-width: 0;
     }
 
-    .authenticated-content.has-mobile-context-nav .authenticated-body {
+    .has-mobile-context-nav .authenticated-body {
       padding-top: 3.5rem;
     }
 

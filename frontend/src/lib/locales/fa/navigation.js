@@ -36,6 +36,25 @@ export default {
     "scrollDownForMore": "برای مشاهده بیشتر به پایین اسکرول کنید",
     "scrollUpForMore": "برای دیدن بیشتر به بالا ورق بزنید"
   },
+  "aiChat": {
+    "history": "تاریخچه گفتگوها",
+    "showHistory": "نمایش تاریخچه گفتگوها",
+    "hideHistory": "پنهان کردن تاریخچه گفتگوها",
+    "dockLeft": "قرار دادن گفتگو در سمت چپ",
+    "dockRight": "قرار دادن گفتگو در سمت راست",
+    "float": "باز کردن گفتگو در پنجره شناور",
+    "redock": "بازگرداندن گفتگو به نوار کناری",
+    "close": "بستن گفتگو",
+    "autoOpen": "باز کردن خودکار گفتگو",
+    "manual": "دستی",
+    "onWorkItemPages": "در صفحات موارد کاری",
+    "always": "همیشه",
+    "newGeneralChat": "گفتگوی عمومی جدید",
+    "newAgentChat": "گفتگوی جدید با یک عامل",
+    "message": "پیام به گفتگوی هوش مصنوعی",
+    "model": "مدل گفتگو",
+    "loadFailed": "گفتگوی هوش مصنوعی بارگیری نشد"
+  },
   "commandPalette": {
     "searchPlaceholder": "همه چیز را جستجو کنید ...",
     "noCommandsFound": "هیچ فرمانی یافت نشد",

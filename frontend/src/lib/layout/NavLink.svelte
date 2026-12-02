@@ -12,7 +12,9 @@
     variant = 'default',
     tooltipSuffix = '',
     shortcut = '',
-    id = undefined
+    id = undefined,
+    ariaExpanded = undefined,
+    ariaControls = undefined,
   } = $props();
 
   // Collapsed buttons center the icon so alignment survives narrow columns
@@ -64,6 +66,8 @@
       {onclick}
       class="{baseClasses} {variantClasses}"
       aria-label={label}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
     >
       <Icon class="w-5 h-5 flex-shrink-0" />
       {#if expanded}<span class="ml-3 min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{label}</span>{/if}

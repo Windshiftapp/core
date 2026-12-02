@@ -139,6 +139,9 @@ async function resumeConversation(workspaceId, allowStandard, canChatIn) {
   if (sessionType !== 'standard') return;
   const current = sessions.find((session) => session.id === sessionId);
   if (!current || !canChatIn(Number(current.workspace_id))) {
+    // Leave the unavailable session even if fetching general history fails.
+    applyGeneralSession(null, []);
+    historyLoaded = false;
     await startNewGeneralChat();
   }
 }
@@ -155,9 +158,6 @@ async function prepareWorkspaceOptions(workspaceId, allowStandard) {
   if (key === 'none') {
     sessions = [];
     availableAgents = [];
-    if (sessionType === 'standard') {
-      await loadGeneralHistory();
-    }
     return;
   }
 
@@ -186,9 +186,16 @@ async function prepareWorkspaceOptions(workspaceId, allowStandard) {
 }
 
 async function selectConversation(value, workspaceId) {
+  if (loading || conversationLoading) return;
   if (value === 'general') {
+    conversationLoading = true;
     historyLoaded = false;
-    return loadGeneralHistory();
+    try {
+      await loadGeneralHistory();
+    } finally {
+      conversationLoading = false;
+    }
+    return;
   }
   if (String(value).startsWith('session:')) {
     const id = Number(String(value).slice('session:'.length));

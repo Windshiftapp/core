@@ -1,12 +1,15 @@
 <script>
   import IconArchive from '@tabler/icons-svelte-runes/icons/archive';
+  import IconHistory from '@tabler/icons-svelte-runes/icons/history';
+  import IconLayoutSidebar from '@tabler/icons-svelte-runes/icons/layout-sidebar';
+  import IconLayoutSidebarRight from '@tabler/icons-svelte-runes/icons/layout-sidebar-right';
   import IconMessageChatbot from '@tabler/icons-svelte-runes/icons/message-chatbot';
+  import IconPictureInPicture from '@tabler/icons-svelte-runes/icons/picture-in-picture';
   import IconX from '@tabler/icons-svelte-runes/icons/x';
-  import IconLoader2 from '@tabler/icons-svelte-runes/icons/loader-2';
   import IconSend from '@tabler/icons-svelte-runes/icons/send';
   import IconPlus from '@tabler/icons-svelte-runes/icons/plus';
   import IconRefresh from '@tabler/icons-svelte-runes/icons/refresh';
-  import { useEventListener } from 'runed';
+  import { tick, untrack } from 'svelte';
   import MilkdownEditor from '../../editors/LazyMilkdownEditor.svelte';
   import ChatToolTrace from './ChatToolTrace.svelte';
   import { chatStore, preprocessItemKeys } from '../../stores/chatStore.svelte.js';
@@ -14,45 +17,33 @@
   import { currentRoute } from '../../router.js';
   import Button from '../../components/Button.svelte';
   import Select from '../../components/Select.svelte';
+  import Spinner from '../../components/Spinner.svelte';
   import Textarea from '../../components/Textarea.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
   import { buildChatContext } from './chatContext.js';
   import { buildConversationOptions } from './conversationOptions.js';
   import { workspacesStore } from '../../stores/workspaces.svelte.js';
+  import { t } from '../../stores/i18n.svelte.js';
 
   let {
-    isOpen = $bindable(false),
+    isOpen = false,
+    focusOnOpen = false,
+    side = 'right',
+    floating = false,
+    autoOpen = 'never',
+    onpreferenceschange = () => {},
     onclose = () => {},
   } = $props();
 
   let inputText = $state('');
   let messagesContainer = $state(null);
   let textareaEl = $state(null);
-  let previousFocusEl = $state(null);
-  let initializedForOpen = $state(false);
-
-  // Resize state
-  let panelWidth = $state(400);
-  let panelHeight = $state(500);
-  let isResizing = $state(false);
-  let resizeType = $state(null); // 'left' | 'top' | 'corner'
-  let resizeStartX = $state(0);
-  let resizeStartY = $state(0);
-  let resizeStartWidth = $state(0);
-  let resizeStartHeight = $state(0);
-
-  // Position state (px from viewport edges)
-  let panelRight = $state(16);
-  let panelBottom = $state(16);
-
-  // Drag state
-  let isDragging = $state(false);
-  let dragStartX = $state(0);
-  let dragStartY = $state(0);
-  let dragStartRight = $state(0);
-  let dragStartBottom = $state(0);
-
-  const isInteracting = $derived(isResizing || isDragging);
+  let previousFocusEl = null;
+  let historyOpen = $state(false);
+  let newAgentValue = $state('');
+  let pendingFocus = $state(null);
+  let syncedScope = $state(null);
+  let syncingScope = $state(false);
   const workspaceId = $derived.by(() => {
     if (!$currentRoute.path?.startsWith('/workspaces/')) return 0;
     return Number($currentRoute.params?.id) || 0;
@@ -60,6 +51,9 @@
   const canUseStandard = $derived(
     workspaceId > 0 && workspacePermissions.canEdit(workspaceId)
   );
+  const scope = $derived(`${workspaceId}:${canUseStandard}`);
+  const scopePending = $derived(syncingScope || syncedScope !== scope);
+  const busy = $derived(chatStore.loading || chatStore.conversationLoading || scopePending);
   const conversationValue = $derived(
     chatStore.sessionType === 'standard' ? `session:${chatStore.sessionId}` : 'general'
   );
@@ -75,111 +69,80 @@
       workspaceName: (id) => $workspacesStore.allWorkspaces.find((ws) => ws.id === id)?.name,
     })
   );
-
-  function startResize(event, type) {
-    isResizing = true;
-    resizeType = type;
-    resizeStartX = event.clientX;
-    resizeStartY = event.clientY;
-    resizeStartWidth = panelWidth;
-    resizeStartHeight = panelHeight;
-    event.preventDefault();
-  }
-
-  function handleResizeMove(event) {
-    if (resizeType === 'left' || resizeType === 'corner') {
-      panelWidth = Math.max(320, Math.min(700, resizeStartWidth + (resizeStartX - event.clientX)));
-    }
-    if (resizeType === 'top' || resizeType === 'corner') {
-      const maxH = window.innerHeight - 32;
-      panelHeight = Math.max(300, Math.min(maxH, resizeStartHeight + (resizeStartY - event.clientY)));
-    }
-  }
-
-  function handleResizeUp() {
-    isResizing = false;
-    resizeType = null;
-  }
-
-  useEventListener(() => isResizing ? document : undefined, 'mousemove', handleResizeMove);
-  useEventListener(() => isResizing ? document : undefined, 'mouseup', handleResizeUp);
-
-  function startDrag(event) {
-    if (event.target.closest('button, select')) return;
-    isDragging = true;
-    dragStartX = event.clientX;
-    dragStartY = event.clientY;
-    dragStartRight = panelRight;
-    dragStartBottom = panelBottom;
-    event.preventDefault();
-  }
-
-  function handleDragMove(event) {
-    const deltaX = event.clientX - dragStartX;
-    const deltaY = event.clientY - dragStartY;
-    panelRight = Math.max(0, Math.min(window.innerWidth - panelWidth, dragStartRight - deltaX));
-    panelBottom = Math.max(0, Math.min(window.innerHeight - panelHeight, dragStartBottom - deltaY));
-  }
-
-  function handleDragUp() {
-    isDragging = false;
-  }
-
-  useEventListener(() => isDragging ? document : undefined, 'mousemove', handleDragMove);
-  useEventListener(() => isDragging ? document : undefined, 'mouseup', handleDragUp);
+  const historyOptions = $derived(conversationOptions.filter(({ value }) => !value.startsWith('new:')));
+  const newAgentOptions = $derived(conversationOptions.filter(({ value }) => value.startsWith('new:')));
+  const activeConversation = $derived(historyOptions.find(({ value }) => value === conversationValue));
 
   // Auto-scroll on new messages
   $effect(() => {
     const len = chatStore.messages.length;
-    if (len && messagesContainer) {
-      // Tick delay so DOM updates first
-      requestAnimationFrame(() => {
-        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    const container = messagesContainer;
+    if (isOpen && len && container) {
+      const frame = requestAnimationFrame(() => {
+        container.scrollTop = container.scrollHeight;
       });
+      return () => cancelAnimationFrame(frame);
     }
   });
 
-  // Auto-focus textarea on open
+  // Automatic opens must not steal focus from the workspace.
   $effect(() => {
-    if (isOpen && textareaEl) {
+    if (isOpen) {
       previousFocusEl = document.activeElement;
-      requestAnimationFrame(() => textareaEl?.focus());
+      void chatStore.loadConnections();
     }
   });
 
-  // Load LLM connections when panel opens
   $effect(() => {
-    if (!isOpen) {
-      initializedForOpen = false;
-      return;
-    }
-    if (initializedForOpen) return;
-    initializedForOpen = true;
-    chatStore.loadConnections();
-    // Resume the last conversation rather than starting over on every open.
-    void chatStore.resumeConversation(workspaceId, canUseStandard, (id) =>
+    if (!isOpen || !focusOnOpen) return;
+    let cancelled = false;
+    // Wait for the composer to become usable without refocusing on later turns.
+    pendingFocus = () => {
+      if (!cancelled && document.activeElement === previousFocusEl) textareaEl?.focus();
+    };
+    return () => { cancelled = true; };
+  });
+
+  $effect(() => {
+    if (!isOpen || busy || !pendingFocus) return;
+    const focus = pendingFocus;
+    pendingFocus = null;
+    void tick().then(focus);
+  });
+
+  $effect(() => {
+    if (!isOpen || syncingScope || syncedScope === scope || chatStore.loading || chatStore.conversationLoading) return;
+    const target = scope;
+    syncingScope = true;
+    // A dock stays mounted while navigating. Finish the current turn before
+    // loading the new workspace's sessions so its reply lands in the right chat.
+    void untrack(() => chatStore.resumeConversation(workspaceId, canUseStandard, (id) =>
       workspacePermissions.canEdit(id)
-    );
+    )).finally(() => {
+      syncedScope = target;
+      syncingScope = false;
+    });
   });
 
   function handleClose() {
-    isOpen = false;
     onclose();
-    // Restore focus
-    if (previousFocusEl && typeof previousFocusEl.focus === 'function') {
-      previousFocusEl.focus();
-    }
+    previousFocusEl?.focus();
   }
 
   function handleKeydown(e) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       e.stopPropagation();
+      if (historyOpen) {
+        historyOpen = false;
+        document.getElementById('agent-chat-history-toggle')?.focus();
+        return;
+      }
       handleClose();
     }
   }
 
   function handleTextareaKeydown(e) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send();
     }
@@ -194,7 +157,7 @@
 
   function send() {
     const text = inputText.trim();
-    if (!text || chatStore.loading || chatStore.conversationLoading) return;
+    if (!text || busy) return;
     inputText = '';
     chatStore.sendMessage(text, buildContext());
     // Reset textarea height
@@ -235,117 +198,170 @@
 
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if isOpen}
-  <div
-    class="fixed z-40 flex flex-col shadow-2xl rounded-lg overflow-hidden"
-    class:select-none={isInteracting}
-    style="background-color: var(--ds-surface-raised); border: 1px solid var(--ds-border); container-type: inline-size;
-           width: {panelWidth}px; height: {panelHeight}px; max-height: calc(100vh - 32px);
-           right: {panelRight}px; bottom: {panelBottom}px;"
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <aside
+    id="agent-chat-panel"
+    aria-labelledby="agent-chat-heading"
+    data-testid="agent-chat-panel"
+    class="chat-panel flex h-full min-w-0 flex-col overflow-hidden"
     onkeydown={handleKeydown}
   >
-    <!-- Resize handles -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize z-10" onmousedown={(e) => startResize(e, 'left')}></div>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="absolute top-0 left-0 right-0 h-1.5 cursor-ns-resize z-10" onmousedown={(e) => startResize(e, 'top')}></div>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="absolute top-0 left-0 w-3 h-3 cursor-nwse-resize z-20" onmousedown={(e) => startResize(e, 'corner')}></div>
-
-    <!-- Header -->
-    <div
-      class="flex items-center justify-between px-4 py-3 border-b cursor-grab"
-      class:cursor-grabbing={isDragging}
-      style="border-color: var(--ds-border);"
-      onmousedown={startDrag}
-    >
-      <div class="flex min-w-0 flex-1 items-center gap-2">
-        <IconMessageChatbot size={20} stroke={1.5} style="color: var(--ds-text-subtle);" />
-        <h2 class="text-sm font-semibold" style="color: var(--ds-text);">AI Chat</h2>
+    <header class="chat-divider flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+      <div class="flex min-w-0 items-center gap-2">
+        <IconMessageChatbot size={20} stroke={1.5} class="shrink-0 text-ds-text-subtle" />
+        <h2 id="agent-chat-heading" class="truncate text-sm font-semibold">{t('nav.aiChat')}</h2>
       </div>
-      <div class="flex items-center gap-2">
-        {#if chatStore.sessionType === 'general' && chatStore.connections.length > 1}
-          <Select
-            id="agent-chat-model"
-            value={chatStore.connectionId}
-            onchange={(v) => { chatStore.connectionId = parseInt(v) || 0; }}
+      <div class="flex shrink-0 items-center gap-0.5">
+        <Button
+          id="agent-chat-history-toggle"
+          variant="ghost"
+          size="small"
+          icon={IconHistory}
+          title={t(historyOpen ? 'aiChat.hideHistory' : 'aiChat.showHistory')}
+          ariaExpanded={historyOpen}
+          ariaControls={historyOpen ? 'agent-chat-history' : undefined}
+          onclick={() => historyOpen = !historyOpen}
+          class="!px-2"
+        />
+        {#if !floating}
+          <Button
+            variant="ghost"
             size="small"
-            class="w-[clamp(8rem,55cqi,22rem)]"
-            menuWidth="min(22rem, calc(100vw - 2rem))"
-            options={[{ value: 0, label: 'Default' }, ...chatStore.connections.map(c => ({ value: c.id, label: c.name }))]}
+            icon={side === 'right' ? IconLayoutSidebar : IconLayoutSidebarRight}
+            title={t(side === 'right' ? 'aiChat.dockLeft' : 'aiChat.dockRight')}
+            onclick={() => onpreferenceschange({ side: side === 'right' ? 'left' : 'right' })}
+            dataTestid="agent-chat-move"
+            class="!px-2"
           />
         {/if}
         <Button
           variant="ghost"
           size="small"
+          icon={IconPictureInPicture}
+          title={t(floating ? 'aiChat.redock' : 'aiChat.float')}
+          pressed={floating}
+          onclick={() => onpreferenceschange({ floating: !floating })}
+          dataTestid="agent-chat-float"
+          class="!px-2"
+        />
+        <Button
+          variant="ghost"
+          size="small"
           icon={IconX}
-          title="Close chat"
+          title={t('aiChat.close')}
           onclick={handleClose}
           dataTestid="agent-chat-close"
           class="!px-2"
         />
       </div>
-    </div>
+    </header>
 
-    {#if conversationOptions.length > 1}
-      <div class="flex items-center gap-2 border-b px-4 py-2" style="border-color: var(--ds-border);">
-        <Select
-          id="agent-chat-conversation"
-          value={conversationValue}
-          onchange={(value) => chatStore.selectConversation(value, workspaceId)}
-          size="small"
-          class="min-w-0 flex-1"
-          options={conversationOptions}
-          disabled={chatStore.loading || chatStore.conversationLoading}
-        />
-        {#if chatStore.sessionType === 'standard'}
-          {#if canUseStandard}
-            <Button
-              variant="ghost"
-              size="small"
-              icon={IconPlus}
-              title="New chat with this agent"
-              onclick={() => chatStore.startStandardConversation(workspaceId)}
-              dataTestid="agent-chat-new"
-              class="!px-2"
-            />
-          {/if}
+    {#if historyOpen}
+      <section id="agent-chat-history" aria-labelledby="agent-chat-history-heading"
+        class="history-drawer chat-divider shrink-0 overflow-y-auto border-b px-3 py-2">
+        <h3 id="agent-chat-history-heading" class="px-2 py-1 text-xs font-semibold">{t('aiChat.history')}</h3>
+        {#each historyOptions as option (option.value)}
           <Button
             variant="ghost"
             size="small"
-            icon={IconArchive}
-            title="Archive this chat"
-            onclick={() => chatStore.archiveCurrentSession()}
-            dataTestid="agent-chat-archive"
-            class="!px-2"
-          />
-        {/if}
+            fullWidth
+            pressed={conversationValue === option.value}
+            disabled={busy}
+            onclick={() => chatStore.selectConversation(option.value, workspaceId)}
+            dataTestid={`agent-chat-history-${option.value}`}
+            class="history-entry !justify-start !px-2"
+          >
+            <span class="truncate">{option.label}</span>
+          </Button>
+        {/each}
+      </section>
+    {/if}
+
+    <div class="chat-divider flex shrink-0 items-center gap-1 border-b px-3 py-2">
+      <span class="min-w-0 flex-1 truncate text-xs font-medium" data-testid="agent-chat-conversation-title">
+        {activeConversation?.label || 'Standard agent chat'}
+      </span>
+      <Select
+        id="agent-chat-auto-open"
+        value={autoOpen}
+        ariaLabel={t('aiChat.autoOpen')}
+        options={[
+          { value: 'never', label: t('aiChat.manual') },
+          { value: 'work-items', label: t('aiChat.onWorkItemPages') },
+          { value: 'always', label: t('aiChat.always') },
+        ]}
+        onchange={(value) => onpreferenceschange({ autoOpen: value })}
+        size="small"
+        menuWidth="11rem"
+        class="max-w-[42%]"
+      />
+      {#if chatStore.sessionType === 'general' || canUseStandard}
+        <Button
+          variant="ghost"
+          size="small"
+          icon={IconPlus}
+          title={chatStore.sessionType === 'standard' ? 'New chat with this agent' : t('aiChat.newGeneralChat')}
+          onclick={() => chatStore.sessionType === 'standard'
+            ? chatStore.startStandardConversation(workspaceId)
+            : chatStore.startNewGeneralChat()}
+          disabled={busy}
+          dataTestid="agent-chat-new"
+          class="!px-2"
+        />
+      {/if}
+      {#if chatStore.sessionType === 'standard'}
+        <Button
+          variant="ghost"
+          size="small"
+          icon={IconArchive}
+          title="Archive this chat"
+          onclick={() => chatStore.archiveCurrentSession()}
+          disabled={busy}
+          dataTestid="agent-chat-archive"
+          class="!px-2"
+        />
+      {/if}
+    </div>
+
+    {#if newAgentOptions.length}
+      <div class="chat-divider shrink-0 border-b px-3 py-2">
+        <Select
+          id="agent-chat-conversation"
+          bind:value={newAgentValue}
+          onchange={(value) => {
+            newAgentValue = '';
+            void chatStore.selectConversation(value, workspaceId);
+          }}
+          size="small"
+          class="w-full"
+          placeholder={t('aiChat.newAgentChat')}
+          ariaLabel={t('aiChat.newAgentChat')}
+          options={newAgentOptions}
+          disabled={busy}
+        />
       </div>
     {/if}
 
     {#if chatStore.sessionType === 'standard'}
-      <div class="px-4 py-1.5 border-b text-xs" style="border-color: var(--ds-border); color: var(--ds-text-subtlest);">
+      <div class="chat-divider shrink-0 border-b px-3 py-1.5 text-xs text-ds-text-subtlest">
         {activeStandardAgent?.name || 'Standard agent'}
-        <span style="color: var(--ds-text-disabled);"> · fixed profile model and grants</span>
-      </div>
-    {:else if activeConnection}
-      <div class="px-4 py-1.5 border-b text-xs" style="border-color: var(--ds-border); color: var(--ds-text-subtlest);">
-        {activeConnection.model}
-        {#if chatStore.connections.length > 1}
-          <span style="color: var(--ds-text-disabled);">via {activeConnection.name}</span>
-        {/if}
+        <span> · fixed profile model and grants</span>
       </div>
     {/if}
 
     <!-- Messages -->
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
     <div
       bind:this={messagesContainer}
-      class="flex-1 overflow-y-auto px-4 py-3 space-y-3"
+      class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-3"
       onclick={handleMessageClick}
     >
-      {#if chatStore.messages.length === 0}
+      {#if (scopePending && !chatStore.loading) || chatStore.conversationLoading}
+        <div class="flex h-full items-center justify-center">
+          <Spinner size="sm" />
+        </div>
+      {:else if chatStore.messages.length === 0}
         <div class="flex items-center justify-center h-full">
           <EmptyState
             icon={IconMessageChatbot}
@@ -358,7 +374,7 @@
         {#each chatStore.messages as msg}
           {#if msg.role === 'user'}
             <div class="flex justify-end">
-              <div class="max-w-[85%] rounded-lg px-3 py-2 text-sm" style="background-color: var(--ds-interactive); color: var(--ds-text-inverse);">
+              <div class="max-w-[85%] [overflow-wrap:anywhere] rounded-lg px-3 py-2 text-sm" style="background-color: var(--ds-interactive); color: var(--ds-text-inverse);">
                 {msg.content}
               </div>
             </div>
@@ -379,6 +395,7 @@
                   {#if msg === chatStore.messages[chatStore.messages.length - 1] && !chatStore.loading}
                     <button
                       onclick={() => chatStore.retryLastMessage()}
+                      disabled={busy}
                       class="retry-btn mt-1.5 flex items-center gap-1 text-xs px-2 py-1 rounded transition-colors"
                     >
                       <IconRefresh size={12} stroke={1.5} />
@@ -408,7 +425,7 @@
         {#if chatStore.loading}
           <div class="flex justify-start">
             <div class="flex items-center gap-2 rounded-lg px-3 py-2 text-sm" style="background-color: var(--ds-surface-sunken); color: var(--ds-text-subtle);">
-              <IconLoader2 size={16} stroke={1.5} class="animate-spin" />
+              <Spinner size="sm" />
               Thinking...
             </div>
           </div>
@@ -417,7 +434,7 @@
     </div>
 
     <!-- Input -->
-    <div class="border-t px-4 py-3" style="border-color: var(--ds-border);">
+    <div class="chat-divider shrink-0 border-t px-3 py-3">
       <div class="flex items-end gap-2">
         <Textarea
           bind:textareaRef={textareaEl}
@@ -426,14 +443,15 @@
           oninput={autoResize}
           onkeydown={handleTextareaKeydown}
           placeholder="Ask a question..."
+          aria-label={t('aiChat.message')}
           rows={1}
           class="flex-1 resize-none rounded-lg px-3 py-2 text-sm border focus:outline-none focus:ring-1"
           style="background-color: var(--ds-surface); border-color: var(--ds-border); color: var(--ds-text); --tw-ring-color: var(--ds-border-focused);"
-          disabled={chatStore.loading || chatStore.conversationLoading}
+          disabled={busy}
         />
         <Button
           onclick={send}
-          disabled={chatStore.loading || chatStore.conversationLoading || !inputText.trim()}
+          disabled={busy || !inputText.trim()}
           variant="primary"
           size="small"
           icon={IconSend}
@@ -442,11 +460,53 @@
           class="!px-2.5 !py-2"
         />
       </div>
+      {#if chatStore.sessionType === 'general' && chatStore.connections.length > 1}
+        <Select
+          id="agent-chat-model"
+          ariaLabel={t('aiChat.model')}
+          value={chatStore.connectionId}
+          onchange={(v) => { chatStore.connectionId = parseInt(v) || 0; }}
+          size="small"
+          class="mt-2 w-[min(100%,clamp(12.5rem,65cqi,22rem))]"
+          menuWidth="min(22rem, calc(100vw - 2rem))"
+          options={[{ value: 0, label: 'Default' }, ...chatStore.connections.map(c => ({ value: c.id, label: c.name }))]}
+        />
+      {:else if chatStore.sessionType === 'general' && activeConnection}
+        <p class="mt-2 truncate text-xs text-ds-text-subtle">{activeConnection.model}</p>
+      {/if}
     </div>
-  </div>
+  </aside>
 {/if}
 
 <style>
+  .chat-panel {
+    container-type: inline-size;
+    color: var(--ds-text);
+  }
+
+  .chat-divider {
+    border-color: var(--ds-border);
+  }
+
+  .history-drawer {
+    max-height: 35%;
+    background: var(--ds-surface-sunken);
+    overscroll-behavior: contain;
+  }
+
+  .history-drawer :global(.history-entry[aria-pressed='true']) {
+    background: var(--ds-interactive-subtle);
+    color: var(--ds-text-link);
+  }
+
+  .chat-message-content {
+    overflow-wrap: anywhere;
+  }
+
+  .chat-message-content :global(pre) {
+    overflow-x: auto;
+  }
+
   .chat-message-content :global(a) {
     color: var(--ds-link);
     text-decoration: underline;
