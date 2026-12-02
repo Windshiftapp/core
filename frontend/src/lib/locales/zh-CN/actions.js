@@ -247,6 +247,7 @@ export default {
         old: '之前的值',
         dates: '日期',
         trigger: '触发器上下文',
+        parent: '父事项',
       },
       item: {
         title: '事项标题',
@@ -273,6 +274,14 @@ export default {
       trigger: {
         itemId: '触发事项 ID',
         workspaceId: '工作区 ID',
+        actorUserId: '触发操作的用户',
+        newField: '已更改字段的新值，例如 trigger.new_iteration_id',
+        fieldFallback: '新值的简写，例如 trigger.iteration_id',
+        oldField: '已更改字段的之前值，例如 trigger.old_iteration_id',
+      },
+      parent: {
+        openChildCount: '父事项的直接未关闭子事项',
+        any: '父事项的任意字段',
       },
     },
     switchToVertical: '切换到垂直布局',

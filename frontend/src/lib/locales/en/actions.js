@@ -406,6 +406,7 @@ export default {
         old: 'Previous Values',
         dates: 'Dates',
         trigger: 'Trigger Context',
+        parent: 'Parent Item',
       },
       item: {
         title: 'Item title',

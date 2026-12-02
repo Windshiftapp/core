@@ -386,6 +386,7 @@ export default {
         old: 'Poprzednie wartości',
         dates: 'Daty',
         trigger: 'Kontekst wyzwalacza',
+        parent: 'Element nadrzędny',
       },
       item: {
         title: 'Tytuł elementu',

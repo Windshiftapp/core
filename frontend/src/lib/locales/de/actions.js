@@ -286,6 +286,7 @@ export default {
         old: 'Vorherige Werte',
         dates: 'Datumsangaben',
         trigger: 'Auslöser-Kontext',
+        parent: 'Übergeordneter Vorgang',
       },
       item: {
         title: 'Vorgangstitel',
@@ -312,6 +313,14 @@ export default {
       trigger: {
         itemId: 'Auslösende Vorgangs-ID',
         workspaceId: 'Arbeitsbereich-ID',
+        actorUserId: 'Benutzer, der die Aktion ausgelöst hat',
+        newField: 'Neuer Wert eines geänderten Feldes, z. B. trigger.new_iteration_id',
+        fieldFallback: 'Kurzschreibweise für den neuen Wert, z. B. trigger.iteration_id',
+        oldField: 'Vorheriger Wert eines geänderten Feldes, z. B. trigger.old_iteration_id',
+      },
+      parent: {
+        openChildCount: 'Offene direkte Kinder des übergeordneten Vorgangs',
+        any: 'Beliebiges Feld des übergeordneten Vorgangs',
       },
     },
     switchToVertical: 'Zum vertikalen Layout wechseln',

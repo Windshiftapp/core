@@ -406,6 +406,7 @@ export default {
         old: 'Vorige waarden',
         dates: 'Datumrekenen',
         trigger: 'Triggercontext',
+        parent: 'Bovenliggend item',
       },
       item: {
         title: 'Itemtitel',

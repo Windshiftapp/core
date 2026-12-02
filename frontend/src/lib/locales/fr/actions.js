@@ -355,6 +355,7 @@ export default {
         old: 'Anciennes valeurs',
         dates: 'Décalages de dates',
         trigger: 'Contexte du déclencheur',
+        parent: 'Élément parent',
       },
       item: {
         title: 'Titre de l’élément',
@@ -381,6 +382,14 @@ export default {
       trigger: {
         itemId: 'ID de l’élément déclencheur',
         workspaceId: 'ID de l’espace de travail',
+        actorUserId: 'Utilisateur ayant déclenché l’action',
+        newField: 'Nouvelle valeur d’un champ modifié, par ex. trigger.new_iteration_id',
+        fieldFallback: 'Forme abrégée de la nouvelle valeur, par ex. trigger.iteration_id',
+        oldField: 'Valeur précédente d’un champ modifié, par ex. trigger.old_iteration_id',
+      },
+      parent: {
+        openChildCount: 'Enfants directs ouverts de l’élément parent',
+        any: 'N’importe quel champ de l’élément parent',
       },
     },
     switchToVertical: 'Passer à la disposition verticale',
