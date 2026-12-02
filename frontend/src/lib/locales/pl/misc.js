@@ -770,6 +770,7 @@ export default {
     repositoriesToLink: 'Repozytoria do połączenia ({count})',
     createWorkspaceAndFinish: 'Utwórz obszar roboczy',
     skipForNow: 'Pomiń na razie',
+    skipSetupAndOpen: 'Pomiń i otwórz {appName}',
     continue: 'Kontynuuj',
   },
 

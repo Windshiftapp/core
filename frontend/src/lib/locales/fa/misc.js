@@ -672,6 +672,7 @@ export default {
     "repositoriesToLink": "مخازن برای پیوند ({count})",
     "createWorkspaceAndFinish": "ایجاد فضای کاری",
     "skipForNow": "فعلاً رد شود",
+    "skipSetupAndOpen": "رد کردن و باز کردن {appName}",
     "continue": "ادامه",
   },
   "createModal": {

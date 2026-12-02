@@ -756,6 +756,7 @@ export default {
     repositoriesToLink: 'Repositories to link ({count})',
     createWorkspaceAndFinish: 'Create workspace',
     skipForNow: 'Skip for now',
+    skipSetupAndOpen: 'Skip and open {appName}',
     continue: 'Continue',
   },
 

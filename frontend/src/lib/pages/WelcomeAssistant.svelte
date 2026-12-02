@@ -249,7 +249,7 @@
     await i18n.setLocale(localeCode);
   }
 
-  async function completeInitialSetup() {
+  async function completeInitialSetup(continueWizard = true) {
     submitting = true;
     error = '';
     try {
@@ -263,12 +263,17 @@
           password: adminUser.password,
         },
         module_settings: moduleSettings,
-        continue_wizard: true,
+        continue_wizard: continueWizard,
       });
       try {
         onsetupCompleted?.(result);
       } catch (callbackError) {
         console.error('Error calling setup-completed callback:', callbackError);
+      }
+      if (!continueWizard) {
+        isOpen = false;
+        window.location.reload();
+        return;
       }
       setupCompletedLocally = true;
       currentStep = 4;
@@ -804,7 +809,10 @@
                 {workspaceBusy ? t('setup.settingUp') : t('setup.createWorkspaceAndFinish')}
               </Button>
             {:else if currentStep === 3 && !setupCompletedLocally}
-              <Button variant="primary" onclick={completeInitialSetup} disabled={submitting} loading={submitting} title={t('setup.continueNextStepEnter')} keyboardHint="↵" dataTestid="setup-next">
+              <Button variant="ghost" onclick={() => completeInitialSetup(false)} disabled={submitting} dataTestid="setup-skip-and-open">
+                {t('setup.skipSetupAndOpen', { appName: brandStore.siteTitle })}
+              </Button>
+              <Button variant="primary" onclick={() => completeInitialSetup()} disabled={submitting} loading={submitting} title={t('setup.continueNextStepEnter')} keyboardHint="↵" dataTestid="setup-next">
                 {submitting ? t('setup.settingUp') : t('setup.continue')}
               </Button>
             {:else}

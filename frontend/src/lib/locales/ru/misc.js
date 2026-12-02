@@ -206,6 +206,7 @@ export default {
     repositoriesToLink: 'Репозитории для связывания ({count})',
     createWorkspaceAndFinish: 'Создать рабочее пространство',
     skipForNow: 'Пропустить пока',
+    skipSetupAndOpen: 'Пропустить и открыть {appName}',
     continue: 'Продолжить',
   },
 

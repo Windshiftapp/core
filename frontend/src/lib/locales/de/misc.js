@@ -562,6 +562,7 @@ export default {
     repositoriesToLink: 'Zu verknüpfende Repositorys ({count})',
     createWorkspaceAndFinish: 'Arbeitsbereich erstellen',
     skipForNow: 'Vorerst überspringen',
+    skipSetupAndOpen: 'Überspringen und {appName} öffnen',
     continue: 'Weiter',
   },
   createModal: {

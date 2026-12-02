@@ -685,6 +685,7 @@ export default {
     repositoriesToLink: '要关联的仓库（{count}）',
     createWorkspaceAndFinish: '创建工作区',
     skipForNow: '暂时跳过',
+    skipSetupAndOpen: '跳过并打开 {appName}',
     continue: '继续',
   },
 

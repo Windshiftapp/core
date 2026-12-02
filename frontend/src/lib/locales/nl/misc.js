@@ -756,6 +756,7 @@ export default {
     repositoriesToLink: 'Te koppelen repositories ({count})',
     createWorkspaceAndFinish: 'Werkruimte aanmaken',
     skipForNow: 'Nu overslaan',
+    skipSetupAndOpen: 'Overslaan en {appName} openen',
     continue: 'Doorgaan',
   },
 

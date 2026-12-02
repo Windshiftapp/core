@@ -751,6 +751,7 @@ export default {
     repositoriesToLink: 'Dépôts à lier ({count})',
     createWorkspaceAndFinish: 'Créer l\'espace de travail',
     skipForNow: 'Ignorer pour le moment',
+    skipSetupAndOpen: 'Ignorer et ouvrir {appName}',
     continue: 'Continuer',
   },
 
