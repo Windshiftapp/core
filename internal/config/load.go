@@ -323,6 +323,7 @@ func Load(frontend embed.FS, shutdownChan chan os.Signal) Config {
 			ImportMaxDuration:  parseDurationEnv("JIRA_IMPORT_MAX_DURATION", 0),
 			ImportWatchers:     parseBoolEnv("JIRA_IMPORT_WATCHERS"),
 			ImportConcurrency:  parseIntEnv("JIRA_IMPORT_CONCURRENCY", 0),
+			AttachmentTimeout:  parseDurationEnv("JIRA_IMPORT_ATTACHMENT_TIMEOUT", 0),
 		},
 		Memory:  MemoryConfig{LimitMB: resolvedMemoryLimitMB},
 		Storage: storageConfig,

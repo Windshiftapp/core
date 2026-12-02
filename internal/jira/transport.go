@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/microcosm-cc/bluemonday"
 	"golang.org/x/time/rate"
@@ -305,6 +306,20 @@ func jiraStartAtPageURL(base string, startAt, maxResults int, extra url.Values) 
 		}
 	}
 	return base + "?" + params.Encode()
+}
+
+// jiraAttachmentHTTPClient gives the response body its own download budget
+// while sharing the API client's connection pool and outbound policies.
+func jiraAttachmentHTTPClient(apiClient *http.Client, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	return &http.Client{
+		Transport:     apiClient.Transport,
+		CheckRedirect: apiClient.CheckRedirect,
+		Jar:           apiClient.Jar,
+		Timeout:       timeout,
+	}
 }
 
 // jiraDownloadAttachment streams an attachment from a URL previously returned

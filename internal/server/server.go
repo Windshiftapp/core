@@ -1103,6 +1103,7 @@ func (s *Server) initialize() error {
 	jiraImportHandler := handlers.NewJiraImportHandler(s.db, cfg.Auth.SessionSecret, cfg.Jira.CapturePayloadsDir, attachmentStorage).
 		WithAuthorizationCacheInvalidator(authorizationCacheInvalidator).
 		WithImportMaxDuration(cfg.Jira.ImportMaxDuration).
+		WithImportAttachmentTimeout(cfg.Jira.AttachmentTimeout).
 		WithImportWatchers(cfg.Jira.ImportWatchers).
 		WithImportConcurrency(cfg.Jira.ImportConcurrency)
 	if n, err := jiraImportHandler.ReconcileInterruptedImports(); err != nil {
