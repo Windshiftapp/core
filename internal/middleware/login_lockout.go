@@ -17,7 +17,8 @@ type LoginLockout struct {
 	ips       map[string]*failureTracker
 	accounts  map[int]*failureTracker
 	lastSweep time.Time
-	now       func() time.Time
+	// now is time.Now in production; tests override it to walk cooldown windows.
+	now func() time.Time
 }
 
 type failureTracker struct {
