@@ -29,16 +29,36 @@
   // Use centralized icon map for workspace icons
   const iconMap = workspaceIconMap;
 
-  // Server-side directory paging and search (WI-1446). The admin table reads
-  // one page at a time and excludes personal workspaces server-side so the
-  // pagination total matches the visible rows.
+  // Server-side directory paging, search and ordering (WI-1446). The admin
+  // table reads one page at a time and excludes personal workspaces server-side
+  // so the pagination total matches the visible rows.
   const pageSize = 50;
+  // Columns the directory endpoint can order by. Sorting any other column would
+  // only reorder the fetched page, which is why it is not offered.
+  const SERVER_SORT_KEYS = new Set(['name', 'key', 'created_at']);
   let workspaceRows = $state([]);
   let workspaceTotal = $state(0);
   let currentPage = $state(1);
   let searchQuery = $state('');
+  let tableSort = $state(null);
+  // The canonical `sort` query value (leading dash means descending) sent with
+  // every directory read, so paging and search keep the user's order.
+  let sortParam = null;
   // Guards against a slow earlier request overwriting a newer page/search.
   let loadGeneration = 0;
+
+  function toServerSort(sort) {
+    const { key, direction } = sort ?? {};
+    if (!key || !SERVER_SORT_KEYS.has(key)) return null;
+    return direction === 'desc' ? `-${key}` : key;
+  }
+
+  function onTableSort(nextSort) {
+    tableSort = nextSort;
+    sortParam = toServerSort(nextSort);
+    currentPage = 1;
+    void loadWorkspaceRows(1, searchQuery);
+  }
 
   async function loadWorkspaceRows(page = currentPage, search = searchQuery) {
     const generation = ++loadGeneration;
@@ -47,6 +67,7 @@
         page,
         page_size: pageSize,
         search,
+        sort: sortParam ?? undefined,
         personal: false,
       });
       if (generation !== loadGeneration) return;
@@ -213,6 +234,8 @@
         pageSize={pageSize}
         bind:currentPage={currentPage}
         onPageChange={onPageChange}
+        bind:sort={tableSort}
+        onSortChange={onTableSort}
         emptyMessage={t('workspaces.empty')}
         emptyIcon={Circle}
         actionItems={buildWorkspaceDropdownItems}

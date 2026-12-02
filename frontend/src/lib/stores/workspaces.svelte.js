@@ -81,6 +81,10 @@ function createWorkspacesStore() {
   const personalWorkspace = writable(null);
   const loaded = writable(false);
   const loading = writable(false);
+  // A failed read leaves the cached page in place and stays retryable, so
+  // consumers cannot infer failure from `loaded` alone. Surfaces that would
+  // offer a dead-end action (quick-add's workspace picker) read this instead.
+  const loadError = writable(false);
   const total = writable(0);
   let lifecycleGeneration = 0;
   let listLoadGeneration = 0;
@@ -102,12 +106,22 @@ function createWorkspacesStore() {
 
   // Create a derived store that combines all state for easy subscription
   const combined = derived(
-    [workspaces, personalWorkspace, loaded, loading, regularWorkspaces, total, truncated],
+    [
+      workspaces,
+      personalWorkspace,
+      loaded,
+      loading,
+      loadError,
+      regularWorkspaces,
+      total,
+      truncated,
+    ],
     ([
       $workspaces,
       $personalWorkspace,
       $loaded,
       $loading,
+      $loadError,
       $regularWorkspaces,
       $total,
       $truncated,
@@ -117,6 +131,7 @@ function createWorkspacesStore() {
       personalWorkspace: $personalWorkspace,
       loaded: $loaded,
       loading: $loading,
+      loadError: $loadError,
       regularWorkspaces: $regularWorkspaces,
       total: $total,
       truncated: $truncated,
@@ -135,6 +150,7 @@ function createWorkspacesStore() {
       const lifecycle = lifecycleGeneration;
       const generation = ++listLoadGeneration;
       loading.set(true);
+      loadError.set(false);
 
       const request = workspacesApi
         .getPage({ page: 1, page_size: DIRECTORY_PAGE_SIZE })
@@ -146,6 +162,7 @@ function createWorkspacesStore() {
           total.set(document?.pagination?.total ?? nextWorkspaces.length);
           // Don't set personalWorkspace here - it's loaded on-demand
           loaded.set(true);
+          loadError.set(false);
           return nextWorkspaces;
         })
         .catch((error) => {
@@ -155,6 +172,7 @@ function createWorkspacesStore() {
           console.error('Failed to load workspaces:', error);
           // Preserve the last good directory and leave the load retryable:
           // never cache an empty list or mark a failed load as loaded.
+          loadError.set(true);
           return get(workspaces);
         })
         .finally(() => {
@@ -321,6 +339,7 @@ function createWorkspacesStore() {
       total.set(0);
       loaded.set(false);
       loading.set(false);
+      loadError.set(false);
     },
   };
 }

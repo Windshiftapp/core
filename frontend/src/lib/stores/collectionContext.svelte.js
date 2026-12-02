@@ -341,7 +341,10 @@ class CollectionStore {
   boardWorkspaceScopeLoaded = $state(false);
   #sortBy = null;
   #sortDirection = null;
-  #boardSortMode = 'rank';
+  // Matches the board's default ("Collection default"): the server applies the
+  // collection's imported order, falling back to native rank. Starting at rank
+  // would make the first board mount reload the page it just fetched.
+  #boardSortMode = 'default';
   #boardPlacement = new Map();
   // Selected item-type hierarchy level for tree/map/roadmap. Null until the
   // view resolves a persisted or default level; hierarchy item fetches are
@@ -411,7 +414,7 @@ class CollectionStore {
     this.showCompleted = false;
     this.#sortBy = null;
     this.#sortDirection = null;
-    this.#boardSortMode = 'rank';
+    this.#boardSortMode = 'default';
     this.#boardPlacement.clear();
     this.sortableFields = [];
     this.boardConfiguration = null;
@@ -1802,11 +1805,21 @@ class CollectionStore {
     for (const item of items) this.#boardPlacement.set(item.id, this.#placementKey(item));
   }
 
+  // A row patch proves nothing when the page is ordered by Bubble activity or
+  // an imported collection default. "Collection default" without a saved order
+  // falls back to native rank, so those boards keep the cheap scoped read.
+  #boardRowsAreRankOrdered() {
+    if (this.#boardSortMode === 'rank') return true;
+    return (
+      this.#boardSortMode === 'default' && (this.boardCollection?.default_sort?.length ?? 0) === 0
+    );
+  }
+
   async #patchStableBoardRows(ids, loadId) {
     // Rank and partition keys must still match the last authoritative page,
     // not an optimistic mutation of its rows. Bubble/partial partitions reload.
     if (
-      this.#boardSortMode !== 'rank' ||
+      !this.#boardRowsAreRankOrdered() ||
       this.boardBackgroundLoading ||
       this.itemsLoadingMore ||
       this.backlogLoadingMore

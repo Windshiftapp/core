@@ -187,6 +187,10 @@
   let quickAddState = $state({});
   let workspaces = $derived($workspacesStore.regularWorkspaces || []);
   let directoryReady = $derived($workspacesStore.loaded);
+  // A directory that failed before ever loading leaves quick-add without any
+  // workspace to create into; keep the affordance off instead of opening an
+  // unusable picker. A later successful load (or a warm cache) re-enables it.
+  let directoryUnavailable = $derived($workspacesStore.loadError && !directoryReady);
   // The workspace directory caches only its first page, so the personal
   // workspace is not guaranteed to be in allWorkspaces. Merge the on-demand
   // personal workspace too, otherwise a personal task opens the generic item
@@ -2337,7 +2341,7 @@
                       textStyle={styles.glassTextStyle}
                       subtleTextStyle={styles.glassSubtleTextStyle}
                       dndAction={registerBoardColumn}
-                      onadd={laneQuickAddTypes.length > 0 && (!directoryReady || quickAddWorkspacesForLane(lane).length > 0)
+                      onadd={laneQuickAddTypes.length > 0 && !directoryUnavailable && (!directoryReady || quickAddWorkspacesForLane(lane).length > 0)
                         ? () => initQuickAdd(column.id, column.status_ids[0], quickAddKey, lane.parent ?? null, lane)
                         : null}
                       oncollapse={() => toggleColumnCollapse(column.id)}

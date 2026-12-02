@@ -37,6 +37,9 @@
     // Active column sort: { key, direction: 'asc' | 'desc' } or null. Pass a
     // value to start sorted; bind it to read the sort the user picks.
     sort = $bindable(null),
+    // Called after the user picks a column sort, for callers that page and
+    // order on the server instead of sorting the rows they already hold.
+    onSortChange = null,
     class: containerClass = 'rounded-lg border',
     ...slotProps
   } = $props();
@@ -57,6 +60,7 @@
   function toggleSort(column) {
     if (!column.sortable) return;
     sort = nextColumnSort(activeSort, column);
+    onSortChange?.(sort);
   }
 
   let sortedData = $derived.by(() => {

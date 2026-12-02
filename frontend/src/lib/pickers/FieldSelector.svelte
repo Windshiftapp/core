@@ -4,9 +4,10 @@
   import X from '@lucide/svelte/icons/x';
   import { queryLanguage } from '../api/queryLanguage.js';
   import { t } from '../stores/i18n.svelte.js';
-  import { getBuiltinField, BUILTIN_FIELDS } from '../stores/fieldConfig.js';
+  import { BUILTIN_FIELDS } from '../stores/fieldConfig.js';
   import BasePicker from './BasePicker.svelte';
   import { controlSizeClasses } from '../utils/controlSizes.js';
+  import { builtinFieldForCompletion, completionFieldLabel } from '../utils/qlFieldLabel.js';
   import { completionFieldToFilterField, qlFilterType } from '../utils/qlCompletion.js';
 
   // 'ql-filter' is sourced from the backend query-language catalog; every
@@ -56,11 +57,6 @@
     return { name: field || fieldKey, description: '' };
   }
 
-  function translatedName(fieldKey, fallback) {
-    const translated = getFieldTranslation(fieldKey).name;
-    return translated === fieldKey ? fallback : translated;
-  }
-
   function categoryLabel(categoryKey) {
     return categoryKey && categoryKey !== 'other'
       ? t(`pickers.fieldCategories.${categoryKey}`)
@@ -106,39 +102,6 @@
     )
   );
 
-  // Catalog-only fields (and operation-specific aliases such as statusId or
-  // creator) have no shared picker translation. Keep their distinct catalog
-  // identity visible instead of collapsing them onto one built-in label.
-  const LABEL_ACRONYMS = new Set(['id', 'url', 'sla', 'api', 'ql', 'scm']);
-
-  function humanizeFieldName(name) {
-    return String(name)
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .split(/[\s_]+/)
-      .filter(Boolean)
-      .map((word) => {
-        const lower = word.toLowerCase();
-        if (LABEL_ACRONYMS.has(lower)) return lower.toUpperCase();
-        return word.charAt(0).toUpperCase() + word.slice(1);
-      })
-      .join(' ');
-  }
-
-  function builtinForCatalogField(field) {
-    for (const name of [field.name, ...(field.aliases || [])]) {
-      const builtin = getBuiltinField(name);
-      if (builtin) return builtin;
-    }
-    return null;
-  }
-
-  function qlFieldName(field, builtin) {
-    const canonical =
-      builtin && (field.name === builtin.identifier || field.name === builtin.i18nKey);
-    if (canonical) return translatedName(builtin.i18nKey || builtin.identifier, builtin.name);
-    return humanizeFieldName(field.label || field.name);
-  }
-
   // QL filter choices come from the backend catalog, so the picker can never
   // offer a field the generator cannot resolve. Built-in metadata only supplies
   // friendly labels and grouping.
@@ -147,10 +110,10 @@
     const descriptors = [];
     for (const field of completionCatalog.fields || []) {
       if (/^cfid_\d+$/i.test(field.name)) continue;
-      const builtin = builtinForCatalogField(field);
+      const builtin = builtinFieldForCompletion(field);
       descriptors.push({
         ...completionFieldToFilterField(field),
-        name: qlFieldName(field, builtin),
+        name: completionFieldLabel(field),
         type: qlFilterType(field),
         category: builtin?.category || 'other',
       });

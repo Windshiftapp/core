@@ -1,4 +1,5 @@
 import { filterRowHasOperand, isNullOperator } from '../features/shared/filterOperators.js';
+import { completionFieldLabel } from './qlFieldLabel.js';
 
 function normalize(value) {
   return String(value ?? '').toLowerCase();
@@ -223,7 +224,9 @@ export function completionFieldToFilterField(field) {
   return {
     id,
     customFieldId: customFieldId ? Number(customFieldId) : undefined,
-    name: field?.label || field?.name || '',
+    // Built-in fields carry the translated catalog name so a row refreshed from
+    // the wire catalog reads like the option the user picked.
+    name: completionFieldLabel(field),
     type: field?.field_type || field?.value_type || 'text',
     // Keep the backend value type separate from the display type so ID
     // filters serialize unquoted even when their UI uses an enum picker.
