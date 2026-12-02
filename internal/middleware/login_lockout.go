@@ -6,12 +6,16 @@ import (
 	"time"
 )
 
-// LoginLockout tracks failed password attempts per client IP and applies a
-// progressive lockout. It is deliberately separate from the rate limiter: a
-// lockout is stateful failed-attempt history, not a request rate.
+// LoginLockout tracks failed password attempts per client IP and per canonical
+// user account. It applies progressive lockouts and is deliberately separate
+// from the rate limiter: a lockout is stateful failed-attempt history, not a
+// request rate. The IP tracker stops one source address; the account tracker
+// backstops attempts that rotate source addresses. State is process-local,
+// matching the rest of the login controls on the single-replica deployment.
 type LoginLockout struct {
 	mu        sync.Mutex
-	attempts  map[string]*failureTracker
+	ips       map[string]*failureTracker
+	accounts  map[int]*failureTracker
 	lastSweep time.Time
 }
 
@@ -26,9 +30,46 @@ const (
 	loginLockoutSweepEvery = 5 * time.Minute
 )
 
+// Per-IP thresholds. A single source address is cheap to identify, so lock it
+// early.
+const (
+	ipLockoutFirstAttempts  = 3
+	ipLockoutSecondAttempts = 5
+	ipLockoutThirdAttempts  = 10
+)
+
+// Per-account thresholds apply across every source address. They are higher
+// than the per-IP thresholds so one address cannot lock an account with the
+// same handful of failures that locks itself, while rotating addresses still
+// hit a bound. The cooldown is bounded and the first failure after expiry
+// starts a fresh window, so recovery does not require an operator; the
+// tradeoff is that a determined attacker can keep a known account offline.
+const (
+	accountLockoutFirstAttempts  = 5
+	accountLockoutSecondAttempts = 10
+	accountLockoutThirdAttempts  = 20
+)
+
 // NewLoginLockout creates an empty lockout store.
 func NewLoginLockout() *LoginLockout {
-	return &LoginLockout{attempts: make(map[string]*failureTracker)}
+	return &LoginLockout{
+		ips:      make(map[string]*failureTracker),
+		accounts: make(map[int]*failureTracker),
+	}
+}
+
+func recordFailure(tracker *failureTracker, now time.Time, first, second, third int) {
+	tracker.count++
+	tracker.lastFailed = now
+
+	switch {
+	case tracker.count >= third:
+		tracker.lockedUntil = now.Add(15 * time.Minute)
+	case tracker.count >= second:
+		tracker.lockedUntil = now.Add(5 * time.Minute)
+	case tracker.count >= first:
+		tracker.lockedUntil = now.Add(1 * time.Minute)
+	}
 }
 
 // RecordFailedLogin records a failed login attempt and applies progressive
@@ -42,36 +83,54 @@ func (l *LoginLockout) RecordFailedLogin(ip string) {
 
 	now := time.Now()
 	l.sweepLocked(now)
-	tracker, exists := l.attempts[ip]
+	tracker, exists := l.ips[ip]
 	if !exists {
 		tracker = &failureTracker{}
-		l.attempts[ip] = tracker
+		l.ips[ip] = tracker
 	}
-
-	tracker.count++
-	tracker.lastFailed = now
-
-	switch {
-	case tracker.count >= 10:
-		tracker.lockedUntil = now.Add(15 * time.Minute)
-	case tracker.count >= 5:
-		tracker.lockedUntil = now.Add(5 * time.Minute)
-	case tracker.count >= 3:
-		tracker.lockedUntil = now.Add(1 * time.Minute)
-	}
+	recordFailure(tracker, now, ipLockoutFirstAttempts, ipLockoutSecondAttempts, ipLockoutThirdAttempts)
 }
 
-// sweepLocked drops stale trackers so the map does not grow with distinct IPs.
-// It runs at most every loginLockoutSweepEvery, from the failure path, so the
-// O(n) scan is amortized. Caller holds the lock.
+// RecordFailedAccountLogin records one failed password attempt for the
+// canonical account, regardless of which source address sent it.
+func (l *LoginLockout) RecordFailedAccountLogin(userID int) {
+	if l == nil || userID <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := time.Now()
+	l.sweepLocked(now)
+	tracker, exists := l.accounts[userID]
+	if !exists {
+		tracker = &failureTracker{}
+		l.accounts[userID] = tracker
+	} else if !tracker.lockedUntil.IsZero() && !now.Before(tracker.lockedUntil) {
+		// The previous cooldown elapsed; start a fresh window so a single
+		// mistake does not immediately re-lock the account.
+		tracker.count = 0
+		tracker.lockedUntil = time.Time{}
+	}
+	recordFailure(tracker, now, accountLockoutFirstAttempts, accountLockoutSecondAttempts, accountLockoutThirdAttempts)
+}
+
+// sweepLocked drops stale trackers so the maps do not grow with distinct IPs
+// or accounts. It runs at most every loginLockoutSweepEvery, from the failure
+// path, so the O(n) scan is amortized. Caller holds the lock.
 func (l *LoginLockout) sweepLocked(now time.Time) {
 	if now.Sub(l.lastSweep) < loginLockoutSweepEvery {
 		return
 	}
 	l.lastSweep = now
-	for ip, tracker := range l.attempts {
+	for ip, tracker := range l.ips {
 		if now.Sub(tracker.lastFailed) > loginLockoutRetention {
-			delete(l.attempts, ip)
+			delete(l.ips, ip)
+		}
+	}
+	for userID, tracker := range l.accounts {
+		if now.Sub(tracker.lastFailed) > loginLockoutRetention {
+			delete(l.accounts, userID)
 		}
 	}
 }
@@ -83,7 +142,24 @@ func (l *LoginLockout) RecordSuccessfulLogin(ip string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.attempts, ip)
+	delete(l.ips, ip)
+}
+
+// RecordSuccessfulAccountLogin clears failed login attempts for an account.
+func (l *LoginLockout) RecordSuccessfulAccountLogin(userID int) {
+	if l == nil || userID <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.accounts, userID)
+}
+
+func lockoutStatus(tracker *failureTracker, now time.Time) (bool, time.Duration) {
+	if tracker == nil || !now.Before(tracker.lockedUntil) {
+		return false, 0
+	}
+	return true, tracker.lockedUntil.Sub(now)
 }
 
 // IsLockedOut reports whether an IP is currently locked out and for how long.
@@ -93,16 +169,18 @@ func (l *LoginLockout) IsLockedOut(ip string) (bool, time.Duration) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return lockoutStatus(l.ips[ip], time.Now())
+}
 
-	tracker, exists := l.attempts[ip]
-	if !exists {
+// IsAccountLockedOut reports whether an account is currently locked out and for
+// how long. It applies across every source address.
+func (l *LoginLockout) IsAccountLockedOut(userID int) (bool, time.Duration) {
+	if l == nil || userID <= 0 {
 		return false, 0
 	}
-	now := time.Now()
-	if now.Before(tracker.lockedUntil) {
-		return true, tracker.lockedUntil.Sub(now)
-	}
-	return false, 0
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return lockoutStatus(l.accounts[userID], time.Now())
 }
 
 // GetFailedAttemptCount returns the number of failed attempts for an IP.
@@ -113,7 +191,23 @@ func (l *LoginLockout) GetFailedAttemptCount(ip string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	tracker, exists := l.attempts[ip]
+	tracker, exists := l.ips[ip]
+	if !exists {
+		return 0
+	}
+	return tracker.count
+}
+
+// GetAccountFailedAttemptCount returns the number of failed attempts for an
+// account across every source address.
+func (l *LoginLockout) GetAccountFailedAttemptCount(userID int) int {
+	if l == nil || userID <= 0 {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	tracker, exists := l.accounts[userID]
 	if !exists {
 		return 0
 	}
