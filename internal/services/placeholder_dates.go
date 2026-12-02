@@ -147,9 +147,10 @@ func executionTimeValue(value any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// applyDateOffset shifts a resolved value and keeps its representation:
-// calendar-date strings stay YYYY-MM-DD, timestamp strings stay RFC3339, and
-// time.Time values stay time.Time for the caller's formatter.
+// applyDateOffset shifts a resolved value and keeps its representation: calendar
+// dates stay YYYY-MM-DD while hour offsets that leave midnight become RFC3339
+// timestamps. Both matter because a date read from the repository arrives as
+// time.Time while the same date in a trigger context is a YYYY-MM-DD string.
 func applyDateOffset(value any, offset dateOffset) (any, bool) {
 	stamp, ok := executionTimeValue(value)
 	if !ok {
@@ -158,7 +159,7 @@ func applyDateOffset(value any, offset dateOffset) (any, bool) {
 	shifted := offset.apply(stamp)
 	if original, ok := value.(string); ok {
 		if _, err := time.Parse(time.DateOnly, strings.TrimSpace(original)); err == nil {
-			return shifted.Format(time.DateOnly), true
+			return formatExecutionTime(shifted), true
 		}
 		return shifted.Format(time.RFC3339), true
 	}
