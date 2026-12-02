@@ -304,7 +304,7 @@
   </div>
 {:else if workspace || !workspaceId}
   <StaticViewBackground
-    backgroundStyle={styles.backgroundStyle}
+    backgroundStyle={styles.stationaryBackgroundStyle}
     contextVars={styles.contextVars}
     testid="list-view"
   >

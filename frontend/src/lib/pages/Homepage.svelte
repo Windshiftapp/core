@@ -32,7 +32,7 @@
 
   import WidgetWrapper from '../widgets/WidgetWrapper.svelte';
   import DashboardCustomizationSidebar from '../layout/DashboardCustomizationSidebar.svelte';
-  import '../layout/viewBackground.css';
+  import { registerPaneBackground } from '../layout/viewBackgroundPane.svelte.js';
 
   // Dashboard widgets
   import DailyBriefingWidget from '../widgets/dashboard/DailyBriefingWidget.svelte';
@@ -257,6 +257,14 @@
   function getSectionWidgets(sectionId) {
     return homepageStore.getWidgetsForSection(sectionId);
   }
+  // The dashboard appearance is painted by the shell's stationary pane, not by
+  // this scrolling container (WI-2580).
+  $effect.pre(() =>
+    registerPaneBackground({
+      style: () => homepageStore.stationaryBackgroundStyle,
+      dotGrid: () => !homepageStore.hasCustomBackground,
+    })
+  );
 </script>
 
 <DashboardCustomizationSidebar
@@ -264,13 +272,7 @@
   bind:activeCategory={customizationCategory}
 />
 
-<div
-  class="min-h-screen w-full"
-  class:view-dot-grid={!homepageStore.hasCustomBackground}
-  style="{homepageStore.backgroundStyle} background-attachment: fixed;"
-  data-testid="homepage"
-  data-ready={layoutLoaded}
->
+<div class="min-h-screen w-full" data-testid="homepage" data-ready={layoutLoaded}>
   <div class="max-w-7xl mx-auto px-6 pt-8 pb-6">
   <!-- Greeting + action buttons -->
   {#if !isOnboarding}

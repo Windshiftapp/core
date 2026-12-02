@@ -3,6 +3,28 @@
 // as a fallback default without an array index lookup.
 export const WINDSHIFT_GRADIENT = 'linear-gradient(135deg, #1d5a94 0%, #2874BB 50%, #1AB1BC 100%)';
 
+/**
+ * Build the CSS background paint for a container.
+ *
+ * `attachment` is the background-attachment keyword. `fixed` anchors an image
+ * to the viewport, which makes the browser repaint the whole surface on every
+ * scroll frame when the painted element is (or is inside) the scroll container
+ * (WI-2515). A stationary layer that never scrolls gets the same "cover the
+ * viewport" look with `scroll`, without the per-frame repaint (WI-2580).
+ *
+ * @param {{ imageUrl?: string | null, gradient?: string | null, attachment?: 'fixed' | 'scroll' }} options
+ */
+export function backgroundPaintStyle({ imageUrl, gradient, attachment = 'scroll' }) {
+  if (imageUrl) {
+    // Background image with dark overlay for readability
+    return `background: linear-gradient(rgba(0,0,0,0.3), rgba(0,0,0,0.3)), url(${imageUrl}) center/cover no-repeat ${attachment};`;
+  }
+  if (gradient) {
+    return `background: ${gradient};`;
+  }
+  return 'background-color: var(--ds-surface);';
+}
+
 // Shared gradient definitions used across Portal and Workspace customization
 export const gradients = [
   { name: 'None', value: null }, // No gradient (transparent/default background)

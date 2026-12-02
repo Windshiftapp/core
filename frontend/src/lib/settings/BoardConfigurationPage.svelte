@@ -792,7 +792,7 @@
 {:else if workspace || !workspaceId}
   <StaticViewBackground
     dotGrid={false}
-    backgroundStyle={styles.backgroundStyle}
+    backgroundStyle={styles.stationaryBackgroundStyle}
     contextVars={styles.contextVars}
   >
       <div class="space-y-6">

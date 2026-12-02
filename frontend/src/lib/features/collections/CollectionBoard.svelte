@@ -2000,7 +2000,7 @@
        width; only the lane canvas scrolls, so wide boards pan underneath a
        toolbar that never has to be scrolled to be reached. -->
   <StaticViewBackground
-    backgroundStyle={styles.backgroundStyle}
+    backgroundStyle={styles.stationaryBackgroundStyle}
     contextVars={styles.contextVars}
     fullWidth
     rootClass="h-full"

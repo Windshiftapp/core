@@ -47,6 +47,10 @@
   import { getDisabledViewRedirect } from './mainAppViewGuard.js';
   import { viewSettingsStore } from '../stores/viewSettings.svelte.js';
   import { VIRTUAL_SCROLL_CONTEXT } from '../virtualization/types';
+  import {
+    paneBackground,
+    VIEW_BACKGROUND_PANE_CONTEXT,
+  } from '../layout/viewBackgroundPane.svelte.js';
 
   const backgroundStyles = useGradientStyles();
   const sharedBackgroundActive = $derived(isCollectionContentView($currentRoute.view));
@@ -55,6 +59,7 @@
       return sharedBackgroundActive;
     },
   });
+  setContext(VIEW_BACKGROUND_PANE_CONTEXT, true);
 
   let showCommandPalette = $state(false);
   let showCreateModal = $state(false);
@@ -75,6 +80,25 @@
   });
 
   let terminalState = $derived($terminalStore);
+  const mainPaneStyle = $derived(
+    terminalState.visible
+      ? `width: ${terminalState.splitPercent}%; flex-shrink: 0;`
+      : 'flex: 1;'
+  );
+  // Views paint their appearance on a pane outside the scroller so a custom
+  // image is not repainted on every scroll frame (WI-2515). Collection views
+  // share one appearance; other views register theirs while mounted (WI-2580).
+  const registeredBackground = $derived(paneBackground());
+  const paneBackgroundStyle = $derived(
+    sharedBackgroundActive
+      ? backgroundStyles.stationaryBackgroundStyle
+      : (registeredBackground?.style() ?? '')
+  );
+  const paneDotGrid = $derived(
+    sharedBackgroundActive
+      ? !backgroundStyles.hasCustomBackground
+      : (registeredBackground?.dotGrid() ?? false)
+  );
   let isResizingTerminal = $state(false);
   let resizeStartX = $state(0);
   let resizeStartPercent = $state(50);
@@ -400,20 +424,23 @@
       {/if}
 
       <div class="flex-1 flex min-w-0 min-h-0 overflow-hidden main-split-container">
+        <!--
+          The appearance is painted on this non-scrolling pane rather than on
+          <main>: a fixed background on the scroll container forces a repaint of
+          the whole surface on every scroll frame (WI-2515). The pane keeps the
+          paint stationary, and its element identity survives route swaps.
+        -->
         <div
           class="flex flex-col min-w-0 min-h-0"
-          style={terminalState.visible
-            ? `width: ${terminalState.splitPercent}%; flex-shrink: 0;`
-            : 'flex: 1;'}
+          class:view-dot-grid={paneDotGrid}
+          data-testid="main-content-background"
+          style={`${mainPaneStyle} ${paneBackgroundStyle}`.trim()}
         >
           <main
             bind:this={mainScrollElement}
             data-testid="main-content-scroll"
             class="flex-1 min-h-0 overflow-y-auto overscroll-contain"
-            class:view-dot-grid={sharedBackgroundActive && !backgroundStyles.hasCustomBackground}
-            style={sharedBackgroundActive
-              ? `${backgroundStyles.backgroundStyle} ${backgroundStyles.contextVars}`
-              : ''}
+            style={sharedBackgroundActive ? backgroundStyles.contextVars : ''}
           >
             {#if navigationLifetime.ready}
               {#key navigationLifetime.generation}

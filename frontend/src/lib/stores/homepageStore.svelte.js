@@ -18,7 +18,7 @@ import {
   formatDateWithOptions,
   formatRelativeTime as formatRelativeTimeValue,
 } from '../utils/dateFormatter.js';
-import { gradients } from '../utils/gradients.js';
+import { backgroundPaintStyle, gradients } from '../utils/gradients.js';
 import { createId } from '../utils/uuid.js';
 import { t } from './i18n.svelte.js';
 import { errorToast } from './toasts.svelte.js';
@@ -98,16 +98,16 @@ class HomepageStore {
   }
 
   /**
-   * Background style for the dashboard container.
+   * Background paint for the shell's stationary pane, which never scrolls: no
+   * fixed attachment, so scrolling the dashboard does not repaint the image on
+   * every frame (WI-2580).
    */
-  get backgroundStyle() {
-    if (this.hasBackgroundImage) {
-      return `background: linear-gradient(rgba(0,0,0,0.3), rgba(0,0,0,0.3)), url(${this.backgroundImageUrl}) center/cover no-repeat fixed;`;
-    }
-    if (this.hasGradient) {
-      return `background: ${gradients[this.gradient].value};`;
-    }
-    return 'background-color: var(--ds-surface);';
+  get stationaryBackgroundStyle() {
+    return backgroundPaintStyle({
+      imageUrl: this.hasBackgroundImage ? this.backgroundImageUrl : null,
+      gradient: this.hasGradient ? gradients[this.gradient].value : null,
+      attachment: 'scroll',
+    });
   }
 
   /**

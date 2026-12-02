@@ -1169,7 +1169,7 @@
 
 {#if loading}
   <StaticViewBackground
-    backgroundStyle={styles.backgroundStyle}
+    backgroundStyle={styles.stationaryBackgroundStyle}
     contextVars={styles.contextVars}
     contentClass="flex items-center justify-center min-h-screen"
   >
@@ -1179,7 +1179,7 @@
   <StateDisplay type="error" onRetry={() => entryRetry += 1} dataTestid="roadmap-entry-error" />
 {:else}
   <StaticViewBackground
-    backgroundStyle={styles.backgroundStyle}
+    backgroundStyle={styles.stationaryBackgroundStyle}
     contextVars={styles.contextVars}
     class="h-screen flex flex-col overflow-hidden {isResizingPanel ? 'roadmap-dragging' : ''}"
     contentClass="p-6 flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden"

@@ -701,7 +701,7 @@
 </script>
 
 <StaticViewBackground
-  backgroundStyle={styles.backgroundStyle}
+  backgroundStyle={styles.stationaryBackgroundStyle}
   contextVars={styles.contextVars}
   fullWidth
   rootClass="h-full"

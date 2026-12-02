@@ -15,7 +15,7 @@
     hydrateWorkspaceGradientLayout,
     loadWorkspaceGradient,
   } from '../stores/workspaceGradient.svelte.js';
-  import { gradients } from '../utils/gradients.js';
+  import { backgroundPaintStyle, gradients } from '../utils/gradients.js';
   import { workspaceIconMap } from '../utils/icons.js';
   import Palette from '@lucide/svelte/icons/palette';
   import Camera from '@lucide/svelte/icons/camera';
@@ -70,16 +70,15 @@
   const hasGradient = $derived(!hasBackgroundImage && selectedGradient > 0 && gradients[selectedGradient]?.value);
   const hasCustomBackground = $derived(hasBackgroundImage || hasGradient);
 
-  // Compute background style
-  const backgroundStyle = $derived(() => {
-    if (hasBackgroundImage) {
-      return `background: linear-gradient(rgba(0,0,0,0.3), rgba(0,0,0,0.3)), url(${backgroundImageUrl}) center/cover no-repeat fixed;`;
-    }
-    if (hasGradient) {
-      return `background: ${gradients[selectedGradient].value};`;
-    }
-    return 'background-color: var(--ds-surface);';
-  });
+  // Paint for the shell's stationary background pane; the preview must not
+  // scroll away or repaint per frame, so no fixed attachment (WI-2580).
+  const backgroundStyle = $derived(
+    backgroundPaintStyle({
+      imageUrl: hasBackgroundImage ? backgroundImageUrl : null,
+      gradient: hasGradient ? gradients[selectedGradient].value : null,
+      attachment: 'scroll',
+    })
+  );
 
   // Debounced auto-save (cleanup runs automatically on component teardown)
   const debouncedSave = useDebouncedAction(() => save(), 1000);
@@ -295,7 +294,7 @@
 {:else if workspace}
   <StaticViewBackground
     dotGrid={false}
-    backgroundStyle={backgroundStyle()}
+    backgroundStyle={backgroundStyle}
     class="look-and-feel-wrapper"
     testid="workspace-look-and-feel"
   >

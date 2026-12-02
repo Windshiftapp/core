@@ -525,7 +525,7 @@
 />
 
 <StaticViewBackground
-  backgroundStyle={gradientStyles.backgroundStyle}
+  backgroundStyle={gradientStyles.stationaryBackgroundStyle}
   contextVars={gradientStyles.contextVars}
   class="workspace-welcome-wrapper"
   contentClass="workspace-welcome p-6"

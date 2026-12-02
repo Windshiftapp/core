@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
 import { workspaces } from '../api/workspaces.js';
-import { gradients } from '../utils/gradients.js';
+import { backgroundPaintStyle, gradients } from '../utils/gradients.js';
 import { workspaceDataStore } from './workspaceDataStore.svelte.js';
 
 // Store for workspace gradient settings (using writable for compatibility with components using $ syntax)
@@ -149,7 +149,8 @@ export function getGradientStyle(index) {
  *   onMount(() => loadWorkspaceGradient(workspaceId));
  * </script>
  *
- * <div style="{styles.backgroundStyle}">
+ * <!-- StaticViewBackground hands the paint to the shell pane. -->
+ * <div style="{styles.stationaryBackgroundStyle}">
  *   <h1 style="{styles.textStyle}">Title</h1>
  *   <p style="{styles.subtleTextStyle}">Subtitle</p>
  *   <div style="{styles.glassStyle(12)}">Glass card</div>
@@ -195,16 +196,18 @@ export function useGradientStyles() {
       return _backgroundImageUrl;
     },
 
-    /** Background style for the main container */
-    get backgroundStyle() {
-      if (hasBackgroundImage) {
-        // Background image with dark overlay for readability
-        return `background: linear-gradient(rgba(0,0,0,0.3), rgba(0,0,0,0.3)), url(${_backgroundImageUrl}) center/cover no-repeat fixed;`;
-      }
-      if (hasGradient) {
-        return `background: ${gradientStyle};`;
-      }
-      return 'background-color: var(--ds-surface);';
+    /**
+     * Background paint for the shell's stationary pane (or any element that
+     * never scrolls). It deliberately has no fixed attachment: a viewport-fixed
+     * image is repainted on every scroll frame of the shell scroller (WI-2515,
+     * WI-2580).
+     */
+    get stationaryBackgroundStyle() {
+      return backgroundPaintStyle({
+        imageUrl: hasBackgroundImage ? _backgroundImageUrl : null,
+        gradient: hasGradient ? gradientStyle : null,
+        attachment: 'scroll',
+      });
     },
 
     /** Text color for content directly on gradient/image background */
