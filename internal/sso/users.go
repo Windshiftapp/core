@@ -93,10 +93,11 @@ func (s *UserStore) FindExternalAccount(providerID int, externalID string) (*Ext
 // scanning the result into a models.User. The query must select columns in the
 // standard order: id, email, username, first_name, last_name, is_active,
 // avatar_url, password_hash, requires_password_reset, timezone, language,
-// email_verified, created_at, updated_at.
+// email_verified, created_at, updated_at. password_hash is nullable because
+// users created without a password store NULL rather than an empty hash.
 func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) {
 	var user models.User
-	var avatarURL, timezone, language sql.NullString
+	var avatarURL, passwordHash, timezone, language sql.NullString
 
 	err := s.db.QueryRow(query, arg).Scan(
 		&user.ID,
@@ -106,7 +107,7 @@ func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) 
 		&user.LastName,
 		&user.IsActive,
 		&avatarURL,
-		&user.PasswordHash,
+		&passwordHash,
 		&user.RequiresPasswordReset,
 		&timezone,
 		&language,
@@ -123,6 +124,7 @@ func (s *UserStore) getUserByQuery(query string, arg any) (*models.User, error) 
 	}
 
 	user.AvatarURL = avatarURL.String
+	user.PasswordHash = passwordHash.String
 	user.Timezone = timezone.String
 	user.Language = language.String
 
@@ -241,6 +243,9 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 
 	// 1. Check if external account already linked
 	extAccount, err := s.FindExternalAccount(provider.ID, claims.Subject)
+	if err != nil && !errors.Is(err, ErrExternalAccountNotFound) {
+		return nil, fmt.Errorf("look up linked external account: %w", err)
+	}
 	if err == nil {
 		// Update last login time
 		_ = s.UpdateLastLogin(extAccount.ID)
@@ -256,9 +261,11 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 
 	// 2. Link by email only when the claim verifies it or the provider is trusted.
 	if claims.Email != "" {
-		var existingUser *models.User
-		existingUser, err = s.FindUserByEmail(claims.Email)
-		if err == nil {
+		existingUser, lookupErr := s.FindUserByEmail(claims.Email)
+		if lookupErr != nil && !errors.Is(lookupErr, ErrUserNotFound) {
+			return nil, fmt.Errorf("look up SSO user by email: %w", lookupErr)
+		}
+		if lookupErr == nil {
 			// Never grant an unverified SSO identity access to an existing account.
 			if !claimVerifiesEmail && !provider.RequireVerifiedEmail {
 				return nil, fmt.Errorf("%w: cannot automatically link to existing account '%s' without verified email from identity provider", ErrAccountLinkingRequiresVerification, claims.Email)
