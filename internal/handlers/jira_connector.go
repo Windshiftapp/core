@@ -43,7 +43,9 @@ type JiraImportHandler struct {
 	importWatchers bool
 	// importConcurrency bounds in-flight Jira requests for independent work.
 	importConcurrency int
-	importAdmission   operatorcontrols.ImportAdmission
+	// importAttachmentTimeout overrides the Jira client's download timeout.
+	importAttachmentTimeout time.Duration
+	importAdmission         operatorcontrols.ImportAdmission
 }
 
 // WithImportAdmission supplies a host/fleet permit implementation. It is used
@@ -62,6 +64,12 @@ func (h *JiraImportHandler) WithAuthorizationCacheInvalidator(invalidator *servi
 // no wall-clock cap.
 func (h *JiraImportHandler) WithImportMaxDuration(maxDuration time.Duration) *JiraImportHandler {
 	h.importMaxDuration = maxDuration
+	return h
+}
+
+// WithImportAttachmentTimeout sets the per-attempt attachment download timeout.
+func (h *JiraImportHandler) WithImportAttachmentTimeout(timeout time.Duration) *JiraImportHandler {
+	h.importAttachmentTimeout = timeout
 	return h
 }
 
@@ -398,10 +406,11 @@ func (h *JiraImportHandler) getClientForConnection(_ context.Context, connection
 	}
 
 	return jira.NewClient(jira.Config{
-		InstanceURL:    connection.InstanceURL,
-		Email:          connection.Email,
-		APIToken:       apiToken,
-		DeploymentType: deploymentType,
+		InstanceURL:       connection.InstanceURL,
+		Email:             connection.Email,
+		APIToken:          apiToken,
+		DeploymentType:    deploymentType,
+		AttachmentTimeout: h.importAttachmentTimeout,
 	})
 }
 

@@ -27,6 +27,8 @@ type dataCenterClient struct {
 	throttle       *jiraThrottle
 	retryWait      func(context.Context, time.Duration) error
 	retryAttempts  int
+
+	attachmentTimeout time.Duration
 	// assetsPage caches the page size the legacy Insight AQL endpoint reports.
 	// It is server-chosen and ignores maxResults, so the offset-to-page mapping
 	// needs the observed value rather than the requested one.
@@ -545,7 +547,7 @@ func (c *dataCenterClient) DownloadAttachment(ctx context.Context, attachmentID,
 	if downloadURL == "" {
 		return nil, "", fmt.Errorf("%w: attachment has no download URL", ErrAPIError)
 	}
-	return jiraDownloadAttachment(ctx, c.httpClient, c.limiter, c.throttle, c.authHeader, downloadURL)
+	return jiraDownloadAttachment(ctx, jiraAttachmentHTTPClient(c.httpClient, c.attachmentTimeout), c.limiter, c.throttle, c.authHeader, downloadURL)
 }
 
 // ================================================================
