@@ -1140,7 +1140,11 @@ func applyParameterCorrections(route *Route) {
 	if route.Path == "/operator-controls" {
 		route.Description = "Read effective operator restrictions, current instance usage and blocked script definitions. Requires system administrator permission and admin:operator-controls:read for bearer tokens. Credentials and deployment paths are never returned. This read-only operation cannot modify operator policy."
 	}
-	if strings.HasPrefix(route.Path, "/admin/") && route.Exposure == ExposureBoth {
+	if route.Path == "/admin/diagnostics/proxy-trust" {
+		route.Tag = "Administration"
+		route.Summary = "Read proxy trust diagnostics"
+		route.Description = "Reports the resolved client-IP trust mode, the effective proxy allowlist and ignored entries, and the bounded process-local peer observations for this replica. Peer observations never authorize trust: confirm an address is a reverse proxy before adding it to ADDITIONAL_PROXIES. Requires system administrator permission and admin:operator-controls:read for bearer tokens; the runtime-diagnostics operator control may also deny the read."
+	} else if strings.HasPrefix(route.Path, "/admin/") && route.Exposure == ExposureBoth {
 		route.Description += " Requires system administrator permission and the declared bearer token scope. Responses use the standard v2 envelope."
 		if route.Path == "/admin/audit-logs/since" {
 			route.Description = "Requires system administrator permission and admin:audit-logs:read. Returns entries with ID greater than after_id in ascending order inside the v2 data envelope. Persist next_after_id for the next call. Defaults to 500 entries, clamps limit to 1000, and sets has_more when the batch fills the limit. An empty batch preserves after_id."

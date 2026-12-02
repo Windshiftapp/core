@@ -2051,6 +2051,163 @@
         ],
         "type": "object"
       },
+      "GetAdminDiagnosticsProxyTrustResult": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "additional_proxies": {
+                "description": "The additional proxies value.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "affected": {
+                "description": "The affected value.",
+                "type": "boolean"
+              },
+              "hint": {
+                "description": "The hint value.",
+                "type": "string"
+              },
+              "invalid_proxies": {
+                "description": "The invalid proxies value.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "private_clients": {
+                "description": "The private clients value.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "description": "The count value.",
+                      "type": "integer"
+                    },
+                    "first_seen": {
+                      "description": "The first seen value.",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "ip": {
+                      "description": "The ip value.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "The kind value.",
+                      "type": "string"
+                    },
+                    "last_seen": {
+                      "description": "The last seen value.",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "trusted": {
+                      "description": "The trusted value.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "first_seen",
+                    "ip",
+                    "kind",
+                    "last_seen",
+                    "trusted"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "proxy_auto_detected": {
+                "description": "The proxy auto detected value.",
+                "type": "boolean"
+              },
+              "status": {
+                "description": "The status value.",
+                "type": "string"
+              },
+              "summary": {
+                "description": "The summary value.",
+                "type": "string"
+              },
+              "trust_mode": {
+                "description": "The trust mode value.",
+                "type": "string"
+              },
+              "unlisted_proxies": {
+                "description": "The unlisted proxies value.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "count": {
+                      "description": "The count value.",
+                      "type": "integer"
+                    },
+                    "first_seen": {
+                      "description": "The first seen value.",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "ip": {
+                      "description": "The ip value.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "The kind value.",
+                      "type": "string"
+                    },
+                    "last_seen": {
+                      "description": "The last seen value.",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "trusted": {
+                      "description": "The trusted value.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "count",
+                    "first_seen",
+                    "ip",
+                    "kind",
+                    "last_seen",
+                    "trusted"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "use_proxy": {
+                "description": "The use proxy value.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "additional_proxies",
+              "affected",
+              "invalid_proxies",
+              "private_clients",
+              "proxy_auto_detected",
+              "status",
+              "summary",
+              "trust_mode",
+              "unlisted_proxies",
+              "use_proxy"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "GetAdminObjectTranslationsCanonicalDifferencesResult": {
         "additionalProperties": false,
         "properties": {
@@ -106775,6 +106932,49 @@
         ],
         "x-required-scopes": [
           "collections:read"
+        ]
+      }
+    },
+    "/admin/diagnostics/proxy-trust": {
+      "get": {
+        "description": "Reports the resolved client-IP trust mode, the effective proxy allowlist and ignored entries, and the bounded process-local peer observations for this replica. Peer observations never authorize trust: confirm an address is a reverse proxy before adding it to ADDITIONAL_PROXIES. Requires system administrator permission and admin:operator-controls:read for bearer tokens; the runtime-diagnostics operator control may also deny the read.",
+        "operationId": "getAdminDiagnosticsProxyTrust",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetAdminDiagnosticsProxyTrustResult"
+                }
+              }
+            },
+            "description": "Read proxy trust diagnostics response."
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read proxy trust diagnostics",
+        "tags": [
+          "Administration"
+        ],
+        "x-required-scopes": [
+          "admin:operator-controls:read"
         ]
       }
     },

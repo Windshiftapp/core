@@ -376,7 +376,7 @@
     },
     "/admin/diagnostics/proxy-trust": {
       "get": {
-        "description": ". Results include only resources visible to the authenticated caller; collections use their documented stable order and bounds.",
+        "description": "Reports the resolved client-IP trust mode, the effective proxy allowlist and ignored entries, and the bounded process-local peer observations for this replica. Peer observations never authorize trust: confirm an address is a reverse proxy before adding it to ADDITIONAL_PROXIES. Requires system administrator permission and admin:operator-controls:read for bearer tokens; the runtime-diagnostics operator control may also deny the read.",
         "parameters": [],
         "responses": {
           "401": {},
@@ -384,9 +384,9 @@
           "429": {},
           "500": {}
         },
-        "summary": "",
+        "summary": "Read proxy trust diagnostics",
         "tags": [
-          ""
+          "Administration"
         ]
       }
     },

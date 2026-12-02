@@ -187,6 +187,14 @@ func (h *DiagnosticsHandler) ProxyTrust(r *http.Request) (ProxyTrustStatus, erro
 		trustMode = config.ProxyTrustModeStrict
 	}
 	observations := h.proxyTrust.Observer.Snapshot()
+	additionalProxies := h.proxyTrust.AdditionalProxies
+	if additionalProxies == nil {
+		additionalProxies = []string{}
+	}
+	invalidProxies := h.proxyTrust.InvalidProxies
+	if invalidProxies == nil {
+		invalidProxies = []string{}
+	}
 	privateClients := make([]ProxyPeerObservation, 0, len(observations))
 	unlistedProxies := make([]ProxyPeerObservation, 0, len(observations))
 	for _, obs := range observations {
@@ -205,8 +213,8 @@ func (h *DiagnosticsHandler) ProxyTrust(r *http.Request) (ProxyTrustStatus, erro
 		UseProxy:          h.proxyTrust.UseProxy,
 		ProxyAutoDetected: h.proxyTrust.ProxyAutoDetected,
 		TrustMode:         trustMode,
-		AdditionalProxies: h.proxyTrust.AdditionalProxies,
-		InvalidProxies:    h.proxyTrust.InvalidProxies,
+		AdditionalProxies: additionalProxies,
+		InvalidProxies:    invalidProxies,
 		PrivateClients:    privateClients,
 		UnlistedProxies:   unlistedProxies,
 	}
