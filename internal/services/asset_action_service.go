@@ -932,26 +932,35 @@ func (as *AssetActionService) substituteVariables(template string, ctx *models.A
 }
 
 // resolveAssetExecutionValue resolves asset paths, the actor id, and the
-// today/now builtins, applying a trailing date offset when present.
+// today/now builtins, applying a trailing date offset when present. Existing
+// context names win so the new syntax cannot shadow them.
 func (as *AssetActionService) resolveAssetExecutionValue(ctx *models.AssetActionExecutionContext, expr string) (any, bool) {
 	if ctx == nil {
 		return nil, false
 	}
+	if value, ok := as.resolveAssetExecutionPath(ctx, expr); ok {
+		return value, true
+	}
 	if base, offset, ok := splitDateOffset(expr); ok {
-		if value, ok := as.resolveAssetExecutionPath(ctx, base); ok {
+		if value, ok := as.resolveAssetExecutionBase(ctx, base); ok {
 			if shifted, ok := applyDateOffset(value, offset); ok {
 				return shifted, true
 			}
 		}
 	}
-	return as.resolveAssetExecutionPath(ctx, expr)
+	return as.resolveAssetExecutionBase(ctx, expr)
+}
+
+// resolveAssetExecutionBase falls back to the today/now builtins when the
+// asset context has no name for path.
+func (as *AssetActionService) resolveAssetExecutionBase(ctx *models.AssetActionExecutionContext, path string) (any, bool) {
+	if value, ok := as.resolveAssetExecutionPath(ctx, path); ok {
+		return value, true
+	}
+	return executionNowValue(path)
 }
 
 func (as *AssetActionService) resolveAssetExecutionPath(ctx *models.AssetActionExecutionContext, varName string) (any, bool) {
-	if value, ok := executionNowValue(varName); ok {
-		return value, true
-	}
-
 	parts := strings.Split(varName, ".")
 	if len(parts) == 2 {
 		switch parts[0] {

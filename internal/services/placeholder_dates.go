@@ -102,6 +102,27 @@ func executionNowValue(name string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// itemDateEventFields are the item columns persisted as calendar dates.
+var itemDateEventFields = map[string]struct{}{
+	"due_date":   {},
+	"start_date": {},
+	"end_date":   {},
+}
+
+// normalizeItemEventDateValue keeps date columns in their YYYY-MM-DD form.
+// Events that travel through durable storage lose their time.Time and arrive
+// as RFC3339 strings, which no date field or date offset accepts as-is.
+func normalizeItemEventDateValue(field string, value any) any {
+	if _, ok := itemDateEventFields[field]; !ok {
+		return value
+	}
+	stamp, ok := executionTimeValue(value)
+	if !ok {
+		return value
+	}
+	return stamp.Format(time.DateOnly)
+}
+
 // executionTimeValue coerces resolved placeholder values into a timestamp.
 // Item date columns arrive as time.Time while stored date custom fields and
 // changed-field values arrive as YYYY-MM-DD strings.
