@@ -2224,14 +2224,21 @@ func stringifyExecutionValue(value any, nilValue string) (string, error) {
 		return string(encoded), nil
 	case string:
 		return value, nil
+	case time.Time:
+		return formatExecutionTime(value), nil
+	case *time.Time:
+		if value == nil {
+			return nilValue, nil
+		}
+		return formatExecutionTime(*value), nil
 	default:
 		return fmt.Sprintf("%v", value), nil
 	}
 }
 
-// resolveExecutionValue resolves all action context paths from one place.
-// Exact variable names take precedence over dotted traversal so existing output
-// fields remain backward compatible.
+// resolveExecutionValue resolves all action context paths from one place,
+// including the {{today}}/{{now}} builtins and trailing date offsets such as
+// {{old.due_date+2d}}.
 func (as *ActionService) resolveExecutionValue(ctx *models.ExecutionContext, path string) (any, bool) {
 	if ctx == nil {
 		return nil, false
@@ -2239,6 +2246,24 @@ func (as *ActionService) resolveExecutionValue(ctx *models.ExecutionContext, pat
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil, false
+	}
+	if base, offset, ok := splitDateOffset(path); ok {
+		if value, ok := as.resolveExecutionPath(ctx, base); ok {
+			if shifted, ok := applyDateOffset(value, offset); ok {
+				return shifted, true
+			}
+		}
+		// Fall through so a key that merely looks like an offset still resolves.
+	}
+	return as.resolveExecutionPath(ctx, path)
+}
+
+// resolveExecutionPath looks up one context path. Exact variable names take
+// precedence over dotted traversal so existing output fields remain backward
+// compatible.
+func (as *ActionService) resolveExecutionPath(ctx *models.ExecutionContext, path string) (any, bool) {
+	if value, ok := executionNowValue(path); ok {
+		return value, true
 	}
 	if value, ok := ctx.Variables[path]; ok {
 		return value, true

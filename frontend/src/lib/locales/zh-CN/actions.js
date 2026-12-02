@@ -245,6 +245,7 @@ export default {
         item: '事项字段',
         user: '当前用户',
         old: '之前的值',
+        dates: '日期',
         trigger: '触发器上下文',
       },
       item: {
@@ -262,6 +263,12 @@ export default {
       old: {
         description: '更改前的值',
         example: '任何字段的之前值',
+      },
+      dates: {
+        today: '系统时区中的今天日期',
+        now: '系统时区中的当前日期和时间',
+        offset: '任意日期占位符加上偏移量，例如 +2d 或 -1w',
+        units: '单位：h 小时，d 天，w 周，m 月，y 年',
       },
       trigger: {
         itemId: '触发事项 ID',

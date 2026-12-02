@@ -353,6 +353,7 @@ export default {
         item: 'Champs de l’élément',
         user: 'Utilisateur actuel',
         old: 'Anciennes valeurs',
+        dates: 'Décalages de dates',
         trigger: 'Contexte du déclencheur',
       },
       item: {
@@ -370,6 +371,12 @@ export default {
       old: {
         description: 'Valeur précédente avant la modification',
         example: 'Valeur précédente de n’importe quel champ',
+      },
+      dates: {
+        today: 'Date du jour dans le fuseau horaire du système',
+        now: 'Date et heure actuelles dans le fuseau horaire du système',
+        offset: 'Toute variable de date décalée d’un nombre d’unités, par ex. +2d ou -1w',
+        units: 'Unités : h heures, d jours, w semaines, m mois, y années',
       },
       trigger: {
         itemId: 'ID de l’élément déclencheur',
