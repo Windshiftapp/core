@@ -912,35 +912,73 @@ func (as *AssetActionService) executeNotifyUser(node *models.AssetActionNode, ct
 	return nil
 }
 
-// substituteVariables replaces {{variable}} placeholders with actual values
+// substituteVariables replaces {{variable}} placeholders with actual values,
+// including {{today}}/{{now}} and trailing date offsets.
 func (as *AssetActionService) substituteVariables(template string, ctx *models.AssetActionExecutionContext) string {
 	re := regexp.MustCompile(`\{\{([^}]+)\}\}`)
 
 	return re.ReplaceAllStringFunc(template, func(match string) string {
-		varName := strings.TrimPrefix(strings.TrimSuffix(match, "}}"), "{{")
-		varName = strings.TrimSpace(varName)
+		varName := strings.TrimSpace(strings.TrimPrefix(strings.TrimSuffix(match, "}}"), "{{"))
+		value, ok := as.resolveAssetExecutionValue(ctx, varName)
+		if !ok {
+			return match
+		}
+		formatted, err := stringifyExecutionValue(value, "")
+		if err != nil {
+			return match
+		}
+		return formatted
+	})
+}
 
-		parts := strings.Split(varName, ".")
-		if len(parts) == 2 {
-			switch parts[0] {
-			case "asset":
-				key := "asset_" + parts[1]
-				if val, ok := ctx.Variables[key]; ok {
-					return fmt.Sprintf("%v", val)
-				}
-			case "actor":
-				if parts[1] == "id" {
-					return strconv.Itoa(ctx.Event.ActorUserID)
-				}
+// resolveAssetExecutionValue resolves asset paths, the actor id, and the
+// today/now builtins, applying a trailing date offset when present. Existing
+// context names win so the new syntax cannot shadow them.
+func (as *AssetActionService) resolveAssetExecutionValue(ctx *models.AssetActionExecutionContext, expr string) (any, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	if value, ok := as.resolveAssetExecutionPath(ctx, expr); ok {
+		return value, true
+	}
+	if base, offset, ok := splitDateOffset(expr); ok {
+		if value, ok := as.resolveAssetExecutionBase(ctx, base); ok {
+			if shifted, ok := applyDateOffset(value, offset); ok {
+				return shifted, true
 			}
 		}
+	}
+	return as.resolveAssetExecutionBase(ctx, expr)
+}
 
-		if val, ok := ctx.Variables[varName]; ok {
-			return fmt.Sprintf("%v", val)
+// resolveAssetExecutionBase falls back to the today/now builtins when the
+// asset context has no name for path.
+func (as *AssetActionService) resolveAssetExecutionBase(ctx *models.AssetActionExecutionContext, path string) (any, bool) {
+	if value, ok := as.resolveAssetExecutionPath(ctx, path); ok {
+		return value, true
+	}
+	return executionNowValue(path)
+}
+
+func (as *AssetActionService) resolveAssetExecutionPath(ctx *models.AssetActionExecutionContext, varName string) (any, bool) {
+	parts := strings.Split(varName, ".")
+	if len(parts) == 2 {
+		switch parts[0] {
+		case "asset":
+			if val, ok := ctx.Variables["asset_"+parts[1]]; ok {
+				return val, true
+			}
+		case "actor":
+			if parts[1] == "id" {
+				return ctx.Event.ActorUserID, true
+			}
 		}
+	}
 
-		return match
-	})
+	if val, ok := ctx.Variables[varName]; ok {
+		return val, true
+	}
+	return nil, false
 }
 
 func evaluateAssetActionCondition(value any, operator, compareValue string) bool {

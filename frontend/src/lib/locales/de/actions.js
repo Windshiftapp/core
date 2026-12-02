@@ -284,6 +284,7 @@ export default {
         item: 'Vorgangsfelder',
         user: 'Aktueller Benutzer',
         old: 'Vorherige Werte',
+        dates: 'Datumsangaben',
         trigger: 'Auslöser-Kontext',
       },
       item: {
@@ -301,6 +302,12 @@ export default {
       old: {
         description: 'Vorheriger Wert vor der Änderung',
         example: 'Vorheriger Wert eines beliebigen Feldes',
+      },
+      dates: {
+        today: 'Heutiges Datum in der Systemzeitzone',
+        now: 'Aktuelles Datum und Uhrzeit in der Systemzeitzone',
+        offset: 'Beliebiger Datums-Platzhalter mit Verschiebung, z. B. +2d oder -1w',
+        units: 'Einheiten: h Stunden, d Tage, w Wochen, m Monate, y Jahre',
       },
       trigger: {
         itemId: 'Auslösende Vorgangs-ID',

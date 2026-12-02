@@ -404,6 +404,7 @@ export default {
         item: 'Item Fields',
         user: 'Current User',
         old: 'Previous Values',
+        dates: 'Dates',
         trigger: 'Trigger Context',
       },
       item: {
@@ -421,6 +422,12 @@ export default {
       old: {
         description: 'Previous value before change',
         example: "Any field's previous value",
+      },
+      dates: {
+        today: "Today's date in the system time zone",
+        now: 'Current date and time in the system time zone',
+        offset: 'Any date placeholder shifted by a count, e.g. +2d or -1w',
+        units: 'Units: h hours, d days, w weeks, m months, y years',
       },
       trigger: {
         itemId: 'Triggering item ID',

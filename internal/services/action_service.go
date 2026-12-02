@@ -790,12 +790,7 @@ func (as *ActionService) executeActionForEvent(executionCtx context.Context, act
 	ctx.Variables["workspace_id"] = event.WorkspaceID
 	ctx.Variables["actor_user_id"] = effectiveActorID
 	ctx.Variables["trigger_user_id"] = event.ActorUserID
-	for k, v := range event.OldValues {
-		ctx.Variables["old_"+k] = v
-	}
-	for k, v := range event.NewValues {
-		ctx.Variables["new_"+k] = v
-	}
+	applyActionEventValues(ctx, event)
 	ctx.TriggerCommentIsPrivate = event.TriggerCommentIsPrivate || eventValueIsTrue(event.NewValues["comment_is_private"])
 	if err := as.loadExecutionActor(ctx); err != nil {
 		log.Status = models.ActionStatusFailed
@@ -1108,6 +1103,18 @@ func derefTimePtr(p *time.Time) any {
 		return nil
 	}
 	return *p
+}
+
+// applyActionEventValues exposes the trigger values to templates. Date columns
+// are normalized because serialized events carry them as RFC3339 timestamps
+// while date fields and offsets need the calendar date.
+func applyActionEventValues(ctx *models.ExecutionContext, event *models.ActionEvent) {
+	for k, v := range event.OldValues {
+		ctx.Variables["old_"+k] = normalizeItemEventDateValue(k, v)
+	}
+	for k, v := range event.NewValues {
+		ctx.Variables["new_"+k] = normalizeItemEventDateValue(k, v)
+	}
 }
 
 // loadExecutionActor resolves the identity whose permissions govern the action.
@@ -2224,14 +2231,22 @@ func stringifyExecutionValue(value any, nilValue string) (string, error) {
 		return string(encoded), nil
 	case string:
 		return value, nil
+	case time.Time:
+		return formatExecutionTime(value), nil
+	case *time.Time:
+		if value == nil {
+			return nilValue, nil
+		}
+		return formatExecutionTime(*value), nil
 	default:
 		return fmt.Sprintf("%v", value), nil
 	}
 }
 
-// resolveExecutionValue resolves all action context paths from one place.
-// Exact variable names take precedence over dotted traversal so existing output
-// fields remain backward compatible.
+// resolveExecutionValue resolves all action context paths from one place,
+// including the {{today}}/{{now}} builtins and trailing date offsets such as
+// {{old.due_date+2d}}. Existing context names win, so an output named today
+// and a key that merely looks like an offset keep their literal value.
 func (as *ActionService) resolveExecutionValue(ctx *models.ExecutionContext, path string) (any, bool) {
 	if ctx == nil {
 		return nil, false
@@ -2240,6 +2255,32 @@ func (as *ActionService) resolveExecutionValue(ctx *models.ExecutionContext, pat
 	if path == "" {
 		return nil, false
 	}
+	if value, ok := as.resolveExecutionPath(ctx, path); ok {
+		return value, true
+	}
+	if base, offset, ok := splitDateOffset(path); ok {
+		if value, ok := as.resolveExecutionBase(ctx, base); ok {
+			if shifted, ok := applyDateOffset(value, offset); ok {
+				return shifted, true
+			}
+		}
+	}
+	return as.resolveExecutionBase(ctx, path)
+}
+
+// resolveExecutionBase falls back to the today/now builtins when the context
+// has no name for path.
+func (as *ActionService) resolveExecutionBase(ctx *models.ExecutionContext, path string) (any, bool) {
+	if value, ok := as.resolveExecutionPath(ctx, path); ok {
+		return value, true
+	}
+	return executionNowValue(path)
+}
+
+// resolveExecutionPath looks up one context path. Exact variable names take
+// precedence over dotted traversal so existing output fields remain backward
+// compatible.
+func (as *ActionService) resolveExecutionPath(ctx *models.ExecutionContext, path string) (any, bool) {
 	if value, ok := ctx.Variables[path]; ok {
 		return value, true
 	}

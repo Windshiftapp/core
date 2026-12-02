@@ -384,6 +384,7 @@ export default {
         item: 'Pola elementu',
         user: 'Bieżący użytkownik',
         old: 'Poprzednie wartości',
+        dates: 'Daty',
         trigger: 'Kontekst wyzwalacza',
       },
       item: {
@@ -401,6 +402,12 @@ export default {
       old: {
         description: 'Poprzednia wartość przed zmianą',
         example: 'Poprzednia wartość dowolnego pola',
+      },
+      dates: {
+        today: 'Dzisiejsza data w strefie czasowej systemu',
+        now: 'Bieżąca data i godzina w strefie czasowej systemu',
+        offset: 'Dowolny symbol daty przesunięty o jednostki, np. +2d lub -1w',
+        units: 'Jednostki: h godziny, d dni, w tygodnie, m miesiące, y lata',
       },
       trigger: {
         itemId: 'ID elementu wyzwalającego',

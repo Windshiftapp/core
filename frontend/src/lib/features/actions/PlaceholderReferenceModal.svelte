@@ -44,6 +44,15 @@
       ]
     },
     {
+      key: 'dates',
+      items: [
+        { placeholder: '{{today}}', descKey: 'dates.today' },
+        { placeholder: '{{now}}', descKey: 'dates.now' },
+        { placeholder: '{{old.due_date+2d}}', descKey: 'dates.offset' },
+        { placeholder: '{{item.due_date-1w}}', descKey: 'dates.units' }
+      ]
+    },
+    {
       key: 'parent',
       items: [
         { placeholder: '{{parent.open_child_count}}', descKey: 'parent.openChildCount' },

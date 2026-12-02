@@ -404,6 +404,7 @@ export default {
         item: 'Itemvelden',
         user: 'Huidige gebruiker',
         old: 'Vorige waarden',
+        dates: 'Datumrekenen',
         trigger: 'Triggercontext',
       },
       item: {
@@ -421,6 +422,12 @@ export default {
       old: {
         description: 'Vorige waarde vóór wijziging',
         example: 'Vorige waarde van elk veld',
+      },
+      dates: {
+        today: 'Datum van vandaag in de systeemtijdzone',
+        now: 'Huidige datum en tijd in de systeemtijdzone',
+        offset: 'Elke datumplaceholder met een verschuiving, bijv. +2d of -1w',
+        units: 'Eenheden: h uren, d dagen, w weken, m maanden, y jaren',
       },
       trigger: {
         itemId: 'ID van activerend item',
