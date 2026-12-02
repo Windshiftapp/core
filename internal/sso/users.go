@@ -261,6 +261,12 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 		if user.IsAgent {
 			return nil, ErrAgentAccountNotAllowed
 		}
+		// A refused login writes nothing. The callback answers "Account is
+		// disabled" for an inactive user, so return it untouched.
+		if !user.IsActive {
+			result.User = user
+			return result, nil
+		}
 		// Update last login time
 		_ = s.UpdateLastLogin(extAccount.ID)
 		s.syncNamesFromProvider(user, claims, provider)
@@ -281,6 +287,12 @@ func (s *UserStore) FindOrCreateUser(provider *SSOProvider, claims *OIDCClaims) 
 			// Never grant an unverified SSO identity access to an existing account.
 			if !claimVerifiesEmail && !provider.RequireVerifiedEmail {
 				return nil, fmt.Errorf("%w: cannot automatically link to existing account '%s' without verified email from identity provider", ErrAccountLinkingRequiresVerification, claims.Email)
+			}
+			// Do not link a disabled account: the failed attempt would leave an
+			// external identity behind. The callback answers "Account is disabled".
+			if !existingUser.IsActive {
+				result.User = existingUser
+				return result, nil
 			}
 			// Link the external account to existing user
 			if err = s.LinkExternalAccount(existingUser.ID, provider.ID, claims.Subject, claims.Email, claims); err != nil {
