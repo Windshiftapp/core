@@ -301,12 +301,12 @@
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" data-testid="llm-health-failure-buckets">
-      {#each view.failures?.buckets ?? [] as bucket (`bucket-${bucket.classified_as}`)}
+      {#each view.failures?.buckets ?? [] as bucket (`bucket-${bucket.class}`)}
         <StatCard
           icon={IconDatabase}
-          label={BUCKET_LABELS[bucket.classified_as] ?? bucket.classified_as}
+          label={BUCKET_LABELS[bucket.class] ?? bucket.class}
           value={String(bucket.count)}
-          color={BUCKET_COLORS[bucket.classified_as] ?? 'blue'}
+          color={BUCKET_COLORS[bucket.class] ?? 'blue'}
         />
       {/each}
     </div>
