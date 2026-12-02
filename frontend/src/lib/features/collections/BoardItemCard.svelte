@@ -177,11 +177,17 @@
     function addUser(user) {
       const name = customFieldUserName(user);
       if (!name) return;
-      const normalizedName = name.toLowerCase();
-      if (user.id != null && seenIDs.has(user.id)) return;
-      if (seenNames.has(normalizedName)) return;
-      if (user.id != null) seenIDs.add(user.id);
-      seenNames.add(normalizedName);
+      if (user.id != null) {
+        // Identified accounts are distinct even when their display names match;
+        // the id is the only reliable identity here.
+        if (seenIDs.has(user.id)) return;
+        seenIDs.add(user.id);
+      } else {
+        // Name fallback applies only to entries without an id.
+        const normalizedName = name.toLowerCase();
+        if (seenNames.has(normalizedName)) return;
+        seenNames.add(normalizedName);
+      }
       result.push({ ...user, name });
     }
 

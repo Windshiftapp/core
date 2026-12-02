@@ -88,7 +88,7 @@
   import { canRunBackgroundSync, onBackgroundSyncAvailable } from '../../utils/backgroundSync.js';
   import { useCollectionDragDrop } from '../../composables/useCollectionDragDrop.js';
   import { createDependencyLoader } from './dependencyLoader.svelte.js';
-  import { loadedVisibleItemIDs, visibleAssigneeIDs } from './boardHydration.js';
+  import { loadedVisibleItemIDs, visibleCardUserIDs } from './boardHydration.js';
   import { useCollectionSearch } from '../../composables/useCollectionSearch.svelte.js';
   import { invalidateSLAState } from '../sla/slaState.js';
   import { agentRuns } from '../../stores/agentRuns.svelte.js';
@@ -145,10 +145,6 @@
     visibleBoardItemIds = next;
   }
 
-  $effect(() => {
-    const ids = visibleAssigneeIDs(visibleBoardItemIds, itemsById);
-    if (ids.length > 0) void workspaceDataStore.hydrateUsers(ids);
-  });
   let transitions = $state([]);
   // A board move whose transition carries a screen pauses here until the
   // modal collects the fields (WI-1835).
@@ -156,6 +152,18 @@
   let showBoardTransition = $state(false);
   let boardConfig = $state(null);
   let cardFields = $derived((boardConfig?.card_fields || []).slice().sort((a, b) => a.display_order - b.display_order));
+
+  // Hydrate assignees and avatar-mode user-field references for visible cards.
+  // Global boards do not preload a user directory, so bare IDs need this read.
+  $effect(() => {
+    const ids = visibleCardUserIDs(
+      visibleBoardItemIds,
+      itemsById,
+      cardFields,
+      customFieldDefinitions,
+    );
+    if (ids.length > 0) void workspaceDataStore.hydrateUsers(ids);
+  });
   // Milestone-swimlane preferences live on the board configuration so they are
   // shared by every viewer and survive reloads. Missing config means the
   // pre-configuration defaults: no pinned global milestones, completed shown.
