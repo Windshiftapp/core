@@ -12,6 +12,7 @@
   import ItemKey from '../../components/ItemKey.svelte';
   import { t } from '../../stores/i18n.svelte.js';
   import { objectDisplayName } from '../../utils/systemLabels.js';
+  import { customFieldUserName, resolveCustomFieldUsers } from '../../utils/customFieldUsers.js';
   import CardFieldChip from './CardFieldChip.svelte';
   import DependencySummary from './DependencySummary.svelte';
   import SLABadge from '../sla/SLABadge.svelte';
@@ -71,10 +72,35 @@
 
   // Board-only fields rendered outside the body chip row.
   const FOOTER_CARD_FIELDS = new Set(['due_date', 'sla']);
+  // User custom fields may render as footer avatars instead of body chips.
+  const MAX_CARD_AVATARS = 3;
+
+  function customFieldDefinitionFor(field) {
+    if (field.field_type !== 'custom') return null;
+    const id = Number(String(field.field_identifier).replace('custom_field_', ''));
+    if (!Number.isFinite(id)) return null;
+    return customFieldDefinitions.find((definition) => definition.id === id) ?? null;
+  }
+
+  function isUserCustomFieldDefinition(definition) {
+    return definition?.field_type === 'user' || definition?.field_type === 'multi_user';
+  }
+
+  const avatarCardFields = $derived(
+    cardFields.filter(
+      (field) =>
+        field.display_mode === 'avatar' &&
+        isUserCustomFieldDefinition(customFieldDefinitionFor(field)),
+    ),
+  );
+  const avatarCardFieldIdentifiers = $derived(
+    new Set(avatarCardFields.map((field) => field.field_identifier)),
+  );
   const bodyCardFields = $derived(
     cardFields.filter(
       (field) =>
-        !(field.field_type === 'system' && FOOTER_CARD_FIELDS.has(field.field_identifier)),
+        !(field.field_type === 'system' && FOOTER_CARD_FIELDS.has(field.field_identifier)) &&
+        !avatarCardFieldIdentifiers.has(field.field_identifier),
     ),
   );
   // SLA state is only read when the board configures the SLA card field.
@@ -140,6 +166,46 @@
   function avatarVariant(userId) {
     return avatarVariants[Math.abs(Number(userId) || 0) % avatarVariants.length];
   }
+
+  // The primary assignee and avatar-mode user fields share one compact group,
+  // de-duplicated so a user assigned in both places appears once.
+  const cardUsers = $derived.by(() => {
+    const seenIDs = new Set();
+    const seenNames = new Set();
+    const result = [];
+
+    function addUser(user) {
+      const name = customFieldUserName(user);
+      if (!name) return;
+      if (user.id != null) {
+        // Identified accounts are distinct even when their display names match;
+        // the id is the only reliable identity here.
+        if (seenIDs.has(user.id)) return;
+        seenIDs.add(user.id);
+      } else {
+        // Name fallback applies only to entries without an id.
+        const normalizedName = name.toLowerCase();
+        if (seenNames.has(normalizedName)) return;
+        seenNames.add(normalizedName);
+      }
+      result.push({ ...user, name });
+    }
+
+    if (item.assignee_id) {
+      addUser(users.find((user) => user.id === item.assignee_id));
+    }
+    for (const field of avatarCardFields) {
+      const definition = customFieldDefinitionFor(field);
+      if (!definition) continue;
+      const value =
+        item.custom_field_values?.[definition.id] ??
+        item.custom_field_values?.[String(definition.id)];
+      for (const user of resolveCustomFieldUsers(value, users)) addUser(user);
+    }
+    return result;
+  });
+  const visibleCardUsers = $derived(cardUsers.slice(0, MAX_CARD_AVATARS));
+  const hiddenCardUsers = $derived(cardUsers.slice(MAX_CARD_AVATARS));
 
   function open(event) {
     onopen?.(item.id, event);
@@ -305,18 +371,32 @@
           </span>
         {/if}
         <span class="flex-1"></span>
-        {#if item.assignee_id}
-          {@const assignee = users.find((user) => user.id === item.assignee_id)}
-          {#if assignee}
-            <Avatar
-              src={assignee.avatar_url || item.assignee_avatar}
-              firstName={assignee.first_name}
-              lastName={assignee.last_name}
-              size="2xs"
-              variant={avatarVariant(assignee.id)}
-              title="{assignee.first_name} {assignee.last_name}"
-            />
-          {/if}
+        {#if cardUsers.length > 0}
+          <span
+            class="inline-flex shrink-0 items-center gap-1"
+            data-testid={`board-card-avatars-${item.id}`}
+          >
+            {#each visibleCardUsers as user (user.id ?? user.name)}
+              <Avatar
+                src={user.avatar_url || (user.id === item.assignee_id ? item.assignee_avatar : null)}
+                firstName={user.first_name}
+                lastName={user.last_name}
+                name={user.name}
+                size="2xs"
+                variant={avatarVariant(user.id)}
+                title={customFieldUserName(user)}
+              />
+            {/each}
+            {#if hiddenCardUsers.length > 0}
+              <span
+                class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ds-background-neutral text-[9px] font-medium text-ds-text-subtle"
+                title={hiddenCardUsers.map(customFieldUserName).join(', ')}
+                data-testid={`board-card-avatar-overflow-${item.id}`}
+              >
+                +{hiddenCardUsers.length}
+              </span>
+            {/if}
+          </span>
         {/if}
       </div>
     </div>

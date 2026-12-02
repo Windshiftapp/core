@@ -81,6 +81,7 @@ export function buildBoardConfigurationPayload(config, options = {}) {
       field_type: field.field_type,
       display_order: index,
       width: field.width ?? 0,
+      ...(field.display_mode ? { display_mode: field.display_mode } : {}),
     })),
     show_rightmost_column_last_50: legacy.showRightmostColumnLast50,
     completed_item_retention_days: legacy.completedItemRetentionDays,

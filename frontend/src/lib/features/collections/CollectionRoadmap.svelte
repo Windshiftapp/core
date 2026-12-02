@@ -5,6 +5,7 @@
   import { collections } from '../../api/collections.js';
   import { linkTypes as linkTypesApi, screens } from '../../api/configuration.js';
   import { createDependencyLoader } from './dependencyLoader.svelte.js';
+  import { visibleCardUserIDs } from './boardHydration.js';
   import { navigate } from '../../router.js';
   import {
     collectionStore,
@@ -608,9 +609,14 @@
   // O(1) lookup map for scheduled items
   let roadmapItemMap = $derived(new Map(roadmapItems.map(i => [i.id, i])));
 
-  // Hydrate only the assignees the scheduled bars reference.
+  // Hydrate assignees and avatar-mode user-field references on scheduled bars.
   $effect(() => {
-    const ids = roadmapItems.map((item) => item.assignee_id).filter(Boolean);
+    const ids = visibleCardUserIDs(
+      roadmapItemMap.keys(),
+      roadmapItemMap,
+      roadmapCardFields,
+      customFields,
+    );
     if (ids.length > 0) void workspaceDataStore.hydrateUsers(ids);
   });
 

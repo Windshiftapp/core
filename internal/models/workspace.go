@@ -559,7 +559,8 @@ type ListColumn struct {
 	FieldIdentifier string `json:"field_identifier"` // 'key', 'title', 'status', 'custom_field_123'
 	FieldType       string `json:"field_type"`       // 'system' or 'custom'
 	DisplayOrder    int    `json:"display_order"`
-	Width           int    `json:"width"` // grid column span (1-4)
+	Width           int    `json:"width"`                  // grid column span (1-4)
+	DisplayMode     string `json:"display_mode,omitempty"` // card fields: 'text' (default) or 'avatar'
 }
 
 // BoardColumn represents a column in a board configuration
