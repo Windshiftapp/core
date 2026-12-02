@@ -32,6 +32,7 @@
     floating = false,
     autoOpen = 'never',
     onpreferenceschange = () => {},
+    onfloatdragstart = () => {},
     onclose = () => {},
   } = $props();
 
@@ -42,6 +43,7 @@
   let historyOpen = $state(false);
   let newAgentValue = $state('');
   let pendingFocus = $state(null);
+  let opening = $state(0);
   let syncedScope = $state(null);
   let syncingScope = $state(false);
   const workspaceId = $derived.by(() => {
@@ -51,7 +53,7 @@
   const canUseStandard = $derived(
     workspaceId > 0 && workspacePermissions.canEdit(workspaceId)
   );
-  const scope = $derived(`${workspaceId}:${canUseStandard}`);
+  const scope = $derived(`${opening}:${workspaceId}:${canUseStandard}`);
   const scopePending = $derived(syncingScope || syncedScope !== scope);
   const busy = $derived(chatStore.loading || chatStore.conversationLoading || scopePending);
   const conversationValue = $derived(
@@ -85,14 +87,18 @@
     }
   });
 
-  // Automatic opens must not steal focus from the workspace.
   $effect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    untrack(() => {
+      // Reopening must retry failed history loads, even in the same workspace.
+      // An in-flight load only completes the opening it started in.
+      opening += 1;
       previousFocusEl = document.activeElement;
       void chatStore.loadConnections();
-    }
+    });
   });
 
+  // Automatic opens must not steal focus from the workspace.
   $effect(() => {
     if (!isOpen || !focusOnOpen) return;
     let cancelled = false;
@@ -207,7 +213,12 @@
     class="chat-panel flex h-full min-w-0 flex-col overflow-hidden"
     onkeydown={handleKeydown}
   >
-    <header class="chat-divider flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+    <!-- svelte-ignore a11y_no_static_element_interactions (Only the floating window uses its header as a drag surface.) -->
+    <header
+      class="chat-divider flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2"
+      class:floating-header={floating}
+      onpointerdown={(event) => { if (floating) onfloatdragstart(event); }}
+    >
       <div class="flex min-w-0 items-center gap-2">
         <IconMessageChatbot size={20} stroke={1.5} class="shrink-0 text-ds-text-subtle" />
         <h2 id="agent-chat-heading" class="truncate text-sm font-semibold">{t('nav.aiChat')}</h2>
@@ -351,7 +362,7 @@
     {/if}
 
     <!-- Messages -->
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (Links handle keyboard activation.) -->
     <div
       bind:this={messagesContainer}
       class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-3"
@@ -486,6 +497,16 @@
 
   .chat-divider {
     border-color: var(--ds-border);
+  }
+
+  .floating-header {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .floating-header:active {
+    cursor: grabbing;
   }
 
   .history-drawer {
