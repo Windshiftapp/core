@@ -53,6 +53,7 @@ export default {
     close: 'Zamknij czat',
     newGeneralChat: 'Nowy czat ogólny',
     newGeneralChatFailed: 'Nie udało się rozpocząć nowej rozmowy. Bieżąca rozmowa jest nadal aktywna.',
+    freshGeneralChatFailed: 'Nie udało się rozpocząć nowej rozmowy. Spróbuj ponownie lub wybierz rozmowę z historii.',
     newAgentChat: 'Nowy czat z agentem',
     message: 'Wiadomość do czatu AI',
     model: 'Model czatu',

@@ -50,6 +50,7 @@ export default {
     close: 'Chat schließen',
     newGeneralChat: 'Neuer allgemeiner Chat',
     newGeneralChatFailed: 'Ein neuer Chat konnte nicht gestartet werden. Das aktuelle Gespräch bleibt aktiv.',
+    freshGeneralChatFailed: 'Ein neuer Chat konnte nicht gestartet werden. Versuche es erneut oder wähle ein Gespräch aus dem Verlauf.',
     newAgentChat: 'Neuer Chat mit einem Agenten',
     message: 'Nachricht an den KI-Chat',
     model: 'Chatmodell',

@@ -53,6 +53,7 @@ export default {
     close: 'Chat sluiten',
     newGeneralChat: 'Nieuwe algemene chat',
     newGeneralChatFailed: 'Kon geen nieuwe chat starten. Het huidige gesprek blijft actief.',
+    freshGeneralChatFailed: 'Kon geen nieuwe chat starten. Probeer het opnieuw of kies een gesprek uit de geschiedenis.',
     newAgentChat: 'Nieuwe chat met een agent',
     message: 'Bericht aan de AI-chat',
     model: 'Chatmodel',

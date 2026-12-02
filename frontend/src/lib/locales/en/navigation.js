@@ -53,6 +53,7 @@ export default {
     close: 'Close chat',
     newGeneralChat: 'New general chat',
     newGeneralChatFailed: 'Could not start a new chat. Your current conversation is still active.',
+    freshGeneralChatFailed: 'Could not start a fresh chat. Retry or choose a conversation from history.',
     newAgentChat: 'New chat with an agent',
     message: 'Message AI chat',
     model: 'Chat model',

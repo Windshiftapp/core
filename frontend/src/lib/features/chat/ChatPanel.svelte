@@ -56,6 +56,8 @@
   const scope = $derived(`${opening}:${workspaceId}:${canUseStandard}`);
   const scopePending = $derived(syncingScope || syncedScope !== scope);
   const busy = $derived(chatStore.loading || chatStore.conversationLoading || scopePending);
+  const composerDisabled = $derived(busy || chatStore.freshGeneralPending);
+  const freshGeneralFailed = $derived(chatStore.freshGeneralPending && !busy);
   const conversationValue = $derived(
     chatStore.sessionType === 'standard' ? `session:${chatStore.sessionId}` : 'general'
   );
@@ -119,7 +121,7 @@
   });
 
   $effect(() => {
-    if (!isOpen || busy || !pendingFocus) return;
+    if (!isOpen || composerDisabled || !pendingFocus) return;
     const focus = pendingFocus;
     pendingFocus = null;
     void tick().then(focus);
@@ -158,8 +160,9 @@
       return;
     }
     const epoch = chatStore.sessionEpoch;
+    const wasFreshFallback = chatStore.freshGeneralPending;
     const started = await chatStore.startNewGeneralChat();
-    if (epoch === chatStore.sessionEpoch) newGeneralFailed = started === false;
+    if (epoch === chatStore.sessionEpoch) newGeneralFailed = !wasFreshFallback && started === false;
   }
 
   function handleKeydown(e) {
@@ -190,7 +193,7 @@
 
   function send() {
     const text = inputText.trim();
-    if (!text || busy) return;
+    if (!text || composerDisabled) return;
     inputText = '';
     chatStore.sendMessage(text, buildContext());
     // Reset textarea height
@@ -366,12 +369,14 @@
       </div>
     {/if}
 
-    {#if newGeneralFailed}
-      <AlertBox id="agent-chat-new-failed" role="alert" class="mx-3 mt-2 shrink-0 !px-2 !py-1.5">
+    {#if newGeneralFailed || freshGeneralFailed}
+      <AlertBox id={freshGeneralFailed ? 'agent-chat-fresh-failed' : 'agent-chat-new-failed'}
+        role="alert" class="mx-3 mt-2 shrink-0 !px-2 !py-1.5"
+      >
         <div class="flex flex-wrap items-center justify-between gap-1">
-          <span>{t('aiChat.newGeneralChatFailed')}</span>
+          <span>{t(freshGeneralFailed ? 'aiChat.freshGeneralChatFailed' : 'aiChat.newGeneralChatFailed')}</span>
           <Button variant="ghost" size="small" disabled={busy} onclick={startNewConversation}
-            dataTestid="agent-chat-new-retry"
+            dataTestid={freshGeneralFailed ? 'agent-chat-fresh-retry' : 'agent-chat-new-retry'}
           >
             {t('common.retry')}
           </Button>
@@ -483,11 +488,11 @@
           rows={1}
           class="flex-1 resize-none rounded-lg px-3 py-2 text-sm border focus:outline-none focus:ring-1"
           style="background-color: var(--ds-surface); border-color: var(--ds-border); color: var(--ds-text); --tw-ring-color: var(--ds-border-focused);"
-          disabled={busy}
+          disabled={composerDisabled}
         />
         <Button
           onclick={send}
-          disabled={busy || !inputText.trim()}
+          disabled={composerDisabled || !inputText.trim()}
           variant="primary"
           size="small"
           icon={IconSend}

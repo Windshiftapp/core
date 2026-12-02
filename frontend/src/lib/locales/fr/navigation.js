@@ -53,6 +53,7 @@ export default {
     close: 'Fermer le chat',
     newGeneralChat: 'Nouvelle conversation générale',
     newGeneralChatFailed: 'Impossible de démarrer une nouvelle conversation. La conversation actuelle reste active.',
+    freshGeneralChatFailed: 'Impossible de démarrer une nouvelle conversation. Réessayez ou choisissez une conversation dans l’historique.',
     newAgentChat: 'Nouvelle conversation avec un agent',
     message: 'Envoyer un message au chat IA',
     model: 'Modèle de chat',

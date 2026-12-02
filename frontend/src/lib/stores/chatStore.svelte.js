@@ -21,6 +21,7 @@ let workspaceOptionsKey = '';
 let historyLoaded = $state(false);
 let historyPromise = null;
 let historyAfterMessageId = $state(0);
+let freshGeneralPending = $state(false);
 // Set once a conversation has been started or loaded, so reopening the panel
 // resumes it instead of starting over.
 let conversationStarted = false;
@@ -51,6 +52,7 @@ authStore.subscribe(({ user, session, isAuthenticated }) => {
   historyLoaded = false;
   historyPromise = null;
   conversationStarted = false;
+  freshGeneralPending = false;
 });
 
 function messageID(messagesToInspect) {
@@ -101,6 +103,8 @@ async function loadGeneralHistory() {
       if (epoch !== sessionEpoch) return;
       applyGeneralSession(session, stored);
       historyLoaded = true;
+      conversationStarted = true;
+      freshGeneralPending = false;
     } catch (err) {
       if (epoch === sessionEpoch) console.error('Failed to load agent conversation:', err);
     } finally {
@@ -125,6 +129,7 @@ async function startNewGeneralChat() {
     itemKeyMap = {};
     historyLoaded = true;
     conversationStarted = true;
+    freshGeneralPending = false;
     return true;
   } catch (err) {
     if (epoch !== sessionEpoch) return;
@@ -153,6 +158,7 @@ async function loadSession(session) {
     itemKeyMap = {};
     historyLoaded = true;
     conversationStarted = true;
+    freshGeneralPending = false;
   } catch (err) {
     if (epoch === sessionEpoch) error = err.message || 'Conversation could not be loaded';
   } finally {
@@ -174,9 +180,9 @@ async function resumeConversation(workspaceId, allowStandard, canChatIn) {
   const epoch = sessionEpoch;
   await prepareWorkspaceOptions(workspaceId, allowStandard);
   if (epoch !== sessionEpoch) return;
-  if (!conversationStarted) {
-    await startNewGeneralChat();
-    return;
+  if (!conversationStarted || freshGeneralPending) {
+    freshGeneralPending = true;
+    return startNewGeneralChat();
   }
   if (sessionType !== 'standard') return;
   const current = sessions.find((session) => session.id === sessionId);
@@ -184,7 +190,9 @@ async function resumeConversation(workspaceId, allowStandard, canChatIn) {
     // Leave the unavailable session even if fetching general history fails.
     applyGeneralSession(null, []);
     historyLoaded = false;
-    await startNewGeneralChat();
+    itemKeyMap = {};
+    freshGeneralPending = true;
+    return startNewGeneralChat();
   }
 }
 
@@ -313,7 +321,7 @@ function toggle() {
   if (open && !connectionsLoaded) {
     loadConnections();
   }
-  if (open && !historyLoaded) {
+  if (open && !historyLoaded && !freshGeneralPending) {
     loadGeneralHistory();
   }
 }
@@ -323,7 +331,7 @@ function show() {
   if (!connectionsLoaded) {
     loadConnections();
   }
-  if (!historyLoaded) {
+  if (!historyLoaded && !freshGeneralPending) {
     loadGeneralHistory();
   }
 }
@@ -339,7 +347,12 @@ async function sendMessage(text, context) {
   error = '';
 
   try {
-    if (!historyLoaded) await loadGeneralHistory();
+    if (freshGeneralPending) {
+      // An empty fallback chat must not send with saved General context.
+      if (!(await startNewGeneralChat())) return;
+    } else if (!historyLoaded) {
+      await loadGeneralHistory();
+    }
     if (epoch !== sessionEpoch) return;
     messages = [...messages, { role: 'user', content: text }];
     const result =
@@ -457,6 +470,9 @@ export function preprocessItemKeys(text) {
 export const chatStore = {
   get sessionEpoch() {
     return sessionEpoch;
+  },
+  get freshGeneralPending() {
+    return freshGeneralPending;
   },
   get open() {
     return open;
