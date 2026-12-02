@@ -46,6 +46,7 @@ export default {
     redock: '将聊天移回侧栏',
     close: '关闭聊天',
     newGeneralChat: '新建通用聊天',
+    newGeneralChatFailed: '无法开始新聊天。当前对话仍处于活动状态。',
     newAgentChat: '与智能体开始新聊天',
     message: '发送消息给 AI 聊天',
     model: '聊天模型',

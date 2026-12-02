@@ -52,6 +52,7 @@ export default {
     redock: 'Chat terugzetten in de zijbalk',
     close: 'Chat sluiten',
     newGeneralChat: 'Nieuwe algemene chat',
+    newGeneralChatFailed: 'Kon geen nieuwe chat starten. Het huidige gesprek blijft actief.',
     newAgentChat: 'Nieuwe chat met een agent',
     message: 'Bericht aan de AI-chat',
     model: 'Chatmodel',

@@ -15,6 +15,7 @@
   import { chatStore, preprocessItemKeys } from '../../stores/chatStore.svelte.js';
   import { workspacePermissions } from '../../stores/workspacePermissions.svelte.js';
   import { currentRoute } from '../../router.js';
+  import AlertBox from '../../components/AlertBox.svelte';
   import Button from '../../components/Button.svelte';
   import Select from '../../components/Select.svelte';
   import Spinner from '../../components/Spinner.svelte';
@@ -40,6 +41,7 @@
   let previousFocusEl = null;
   let historyOpen = $state(false);
   let newAgentValue = $state('');
+  let newGeneralFailed = $state(false);
   let pendingFocus = $state(null);
   let opening = $state(0);
   let syncedScope = $state(null);
@@ -78,6 +80,7 @@
     inputText = '';
     historyOpen = false;
     newAgentValue = '';
+    newGeneralFailed = false;
     syncingScope = false;
     syncedScope = null;
   });
@@ -141,6 +144,22 @@
   function handleClose() {
     onclose();
     previousFocusEl?.focus();
+  }
+
+  function selectConversation(value) {
+    newGeneralFailed = false;
+    void chatStore.selectConversation(value, workspaceId);
+  }
+
+  async function startNewConversation() {
+    if (busy) return;
+    if (chatStore.sessionType === 'standard') {
+      await chatStore.startStandardConversation(workspaceId);
+      return;
+    }
+    const epoch = chatStore.sessionEpoch;
+    const started = await chatStore.startNewGeneralChat();
+    if (epoch === chatStore.sessionEpoch) newGeneralFailed = started === false;
   }
 
   function handleKeydown(e) {
@@ -287,7 +306,7 @@
             fullWidth
             pressed={conversationValue === option.value}
             disabled={busy}
-            onclick={() => chatStore.selectConversation(option.value, workspaceId)}
+            onclick={() => selectConversation(option.value)}
             dataTestid={`agent-chat-history-${option.value}`}
             class="history-entry !justify-start !px-2"
           >
@@ -302,14 +321,13 @@
         {activeConversation?.label || 'Standard agent chat'}
       </span>
       {#if chatStore.sessionType === 'general' || canUseStandard}
+        <!-- shortcut-guard-exempt: Starting a chat replaces the active transcript; keep it an explicit toolbar action. -->
         <Button
           variant="ghost"
           size="small"
           icon={IconPlus}
           title={chatStore.sessionType === 'standard' ? 'New chat with this agent' : t('aiChat.newGeneralChat')}
-          onclick={() => chatStore.sessionType === 'standard'
-            ? chatStore.startStandardConversation(workspaceId)
-            : chatStore.startNewGeneralChat()}
+          onclick={startNewConversation}
           disabled={busy}
           dataTestid="agent-chat-new"
           class="!px-2"
@@ -336,7 +354,7 @@
           bind:value={newAgentValue}
           onchange={(value) => {
             newAgentValue = '';
-            void chatStore.selectConversation(value, workspaceId);
+            selectConversation(value);
           }}
           size="small"
           class="w-full"
@@ -346,6 +364,19 @@
           disabled={busy}
         />
       </div>
+    {/if}
+
+    {#if newGeneralFailed}
+      <AlertBox id="agent-chat-new-failed" role="alert" class="mx-3 mt-2 shrink-0 !px-2 !py-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-1">
+          <span>{t('aiChat.newGeneralChatFailed')}</span>
+          <Button variant="ghost" size="small" disabled={busy} onclick={startNewConversation}
+            dataTestid="agent-chat-new-retry"
+          >
+            {t('common.retry')}
+          </Button>
+        </div>
+      </AlertBox>
     {/if}
 
     {#if chatStore.sessionType === 'standard'}

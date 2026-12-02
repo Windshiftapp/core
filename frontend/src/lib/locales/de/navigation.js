@@ -49,6 +49,7 @@ export default {
     redock: 'Chat wieder andocken',
     close: 'Chat schließen',
     newGeneralChat: 'Neuer allgemeiner Chat',
+    newGeneralChatFailed: 'Ein neuer Chat konnte nicht gestartet werden. Das aktuelle Gespräch bleibt aktiv.',
     newAgentChat: 'Neuer Chat mit einem Agenten',
     message: 'Nachricht an den KI-Chat',
     model: 'Chatmodell',

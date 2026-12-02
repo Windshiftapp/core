@@ -52,6 +52,7 @@ export default {
     redock: 'Ramener le chat dans le panneau latéral',
     close: 'Fermer le chat',
     newGeneralChat: 'Nouvelle conversation générale',
+    newGeneralChatFailed: 'Impossible de démarrer une nouvelle conversation. La conversation actuelle reste active.',
     newAgentChat: 'Nouvelle conversation avec un agent',
     message: 'Envoyer un message au chat IA',
     model: 'Modèle de chat',

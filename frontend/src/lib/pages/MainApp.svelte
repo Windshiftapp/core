@@ -75,9 +75,13 @@
   let contentWidth = $state(0);
   let contextNavElement = $state(null);
   let contextNavWidth = $state(0);
+  const terminalState = $derived($terminalStore);
   const minChatWidth = 320;
   const minMainWidth = 360;
-  const availableDockWidth = $derived(contentWidth - (contextNavElement ? contextNavWidth : 0) - minMainWidth);
+  const minSplitWidth = $derived(
+    terminalState.visible ? Math.ceil(minMainWidth * 100 / terminalState.splitPercent) : minMainWidth
+  );
+  const availableDockWidth = $derived(contentWidth - (contextNavElement ? contextNavWidth : 0) - minSplitWidth);
   const chatOverlaysContent = $derived(viewportWidth < 1024 || availableDockWidth < minChatWidth);
   const maxChatWidth = $derived(Math.max(minChatWidth, Math.min(680, availableDockWidth)));
   const defaultChatWidth = $derived(Math.max(minChatWidth, Math.min(480, maxChatWidth, Math.round(viewportWidth * 0.29))));
@@ -104,7 +108,6 @@
     },
   });
 
-  let terminalState = $derived($terminalStore);
   const mainPaneStyle = $derived(
     terminalState.visible
       ? `width: ${terminalState.splitPercent}%; flex-shrink: 0;`
@@ -490,7 +493,7 @@
   {#if aiStore.chatAvailable}
     <Button class="sr-only" onclick={toggleChatPanel} hotkeyConfig={{ key: toHotkeyString('global', 'aiChat') }}>AI Chat</Button>
   {/if}
-  <Button class="sr-only" onclick={toggleTerminal} hotkeyConfig={{ key: 'Mod+`' }}>Toggle Terminal</Button>
+  <Button id="global-terminal-toggle" class="sr-only" onclick={toggleTerminal} hotkeyConfig={{ key: 'Mod+`' }}>Toggle Terminal</Button>
 
   <div
     class="authenticated-content relative flex flex-1 min-h-0 overflow-hidden transition-[margin] duration-200 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none"

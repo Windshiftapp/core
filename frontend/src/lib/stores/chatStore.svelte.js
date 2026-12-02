@@ -125,8 +125,11 @@ async function startNewGeneralChat() {
     itemKeyMap = {};
     historyLoaded = true;
     conversationStarted = true;
+    return true;
   } catch (err) {
-    if (epoch === sessionEpoch) error = err.message || 'Conversation could not be started';
+    if (epoch !== sessionEpoch) return;
+    error = err.message || 'Conversation could not be started';
+    return false;
   } finally {
     if (epoch === sessionEpoch) conversationLoading = false;
   }

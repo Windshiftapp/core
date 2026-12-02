@@ -52,6 +52,7 @@ export default {
     redock: 'Przenieś czat z powrotem do panelu bocznego',
     close: 'Zamknij czat',
     newGeneralChat: 'Nowy czat ogólny',
+    newGeneralChatFailed: 'Nie udało się rozpocząć nowej rozmowy. Bieżąca rozmowa jest nadal aktywna.',
     newAgentChat: 'Nowy czat z agentem',
     message: 'Wiadomość do czatu AI',
     model: 'Model czatu',
