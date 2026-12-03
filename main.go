@@ -69,7 +69,7 @@ func main() {
 			client = c
 		}
 
-		target := internalhttp.BaseURL(os.Getenv("PORT"), os.Getenv("WINDSHIFT_CONTEXT_PATH"), directTLS) + "/readyz"
+		target := internalhttp.BaseURL(os.Getenv("HOST"), os.Getenv("PORT"), os.Getenv("WINDSHIFT_CONTEXT_PATH"), directTLS) + "/readyz"
 		if len(os.Args) > 2 {
 			target = os.Args[2]
 		}
@@ -135,7 +135,7 @@ func main() {
 	var sshDB database.Database
 	if cfg.SSH.Enabled {
 		directTLS := cfg.TLSCertPath != "" && cfg.TLSKeyPath != ""
-		apiURL := internalhttp.BaseURL(strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
+		apiURL := internalhttp.BaseURL(cfg.Host, strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
 		var tuiClient *http.Client
 		if directTLS {
 			c, clientErr := internalhttp.Client(cfg.TLSCertPath, 10*time.Second)

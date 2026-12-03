@@ -8,16 +8,17 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 )
 
-// BaseURL returns the loopback base URL for the internal listener: the given
-// port, the normalized context path, and the https scheme when direct TLS is
-// configured.
-func BaseURL(port, contextPath string, directTLS bool) string {
+// BaseURL returns the base URL the internal listener is reachable at: the
+// dial address for the configured bind host, the given port, the normalized
+// context path, and the https scheme when direct TLS is configured.
+func BaseURL(host, port, contextPath string, directTLS bool) string {
 	if strings.TrimSpace(port) == "" {
 		port = "8080"
 	}
@@ -25,7 +26,33 @@ func BaseURL(port, contextPath string, directTLS bool) string {
 	if directTLS {
 		scheme = "https"
 	}
-	return scheme + "://127.0.0.1:" + port + NormalizeContextPath(contextPath)
+	return scheme + "://" + net.JoinHostPort(HostForDial(host), port) + NormalizeContextPath(contextPath)
+}
+
+// HostForDial resolves the address an in-process client (the healthcheck and
+// the SSH TUI) should dial for a listener bound to bindHost. A specific bind
+// address is dialed directly. An empty or wildcard bind (0.0.0.0 or ::) is
+// reached over loopback of the same IP family: 127.0.0.1 for IPv4/empty and
+// ::1 for IPv6. Hostnames pass through unchanged.
+func HostForDial(bindHost string) string {
+	host := strings.TrimSpace(bindHost)
+	if host == "" {
+		return "127.0.0.1"
+	}
+	// net.Listen accepts bracketed IPv6 literals; net.JoinHostPort re-adds the
+	// brackets, so strip them before inspecting the address.
+	host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	ipPart := host
+	if zone := strings.IndexByte(ipPart, '%'); zone >= 0 {
+		ipPart = ipPart[:zone]
+	}
+	if ip := net.ParseIP(ipPart); ip != nil && ip.IsUnspecified() {
+		if ip.To4() == nil {
+			return "::1"
+		}
+		return "127.0.0.1"
+	}
+	return host
 }
 
 // NormalizeContextPath returns the context path with a leading slash and no

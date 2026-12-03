@@ -23,6 +23,10 @@ services:
     environment:
       - BASE_URL=https://${DOMAIN}
       - PORT=8080
+      # Optional: bind the listener to one address inside the container. Leave
+      # unset for the wildcard bind; Docker forwards the published port to the
+      # container interface, not to its loopback. See deploy/bind-address.md.
+      # - HOST=0.0.0.0
       - USE_PROXY=true
       # Trust only loopback and ADDITIONAL_PROXIES. The shipped .env.example
       # sets strict for fresh installs and requires ADDITIONAL_PROXIES to be set

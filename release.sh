@@ -647,6 +647,10 @@ create_release_packages() {
 # Windshift Configuration
 PORT=8080
 
+# Address the HTTP(S) listener binds to. Unset binds every interface; set to
+# 127.0.0.1 to require a same-host reverse proxy, or to a VPN/private address.
+# HOST=127.0.0.1
+
 # Database - Choose one:
 # SQLite (default)
 DB_PATH=windshift.db

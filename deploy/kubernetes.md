@@ -85,6 +85,7 @@ ones that matter most on Kubernetes:
 | `PROXY_TRUST_MODE` | `strict` trusts only loopback and `ADDITIONAL_PROXIES`; `legacy` (the pre-0.9.8 default) also trusts every private address. The manifest sets `strict`. See [`proxy-trust.md`](proxy-trust.md). |
 | `ADDITIONAL_PROXIES` | Comma-separated literal proxy addresses trusted to supply forwarding headers. No CIDR ranges. |
 | `SSO_SECRET` | Required. From the `windshift-secrets` Secret. |
+| `HOST` | Address the HTTP listener binds to. Unset binds every interface; `127.0.0.1` requires a same-host proxy. See [`bind-address.md`](bind-address.md). |
 | `WINDSHIFT_CONTEXT_PATH` | Set when serving under a subpath, e.g. `/windshift`. Probes follow it. |
 | `ATTACHMENT_PATH`, `PLUGIN_DIR`, `AI_PROMPTS_DIR` | Default under `/data`. |
 | `DB_TYPE`, `DB_PATH` | `sqlite` and `/data/windshift.db` by default. |
