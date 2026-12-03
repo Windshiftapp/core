@@ -88,7 +88,9 @@ func Client(certPath string, timeout time.Duration) (*http.Client, error) {
 			return nil, err
 		}
 		transport.TLSClientConfig = &tls.Config{
-			MinVersion:         tls.VersionTLS12,
+			MinVersion: tls.VersionTLS12,
+			// codeql[go/disabled-certificate-check] standard verification is
+			// replaced by an exact leaf pin in VerifyConnection.
 			InsecureSkipVerify: true, //nolint:gosec // pinned in VerifyConnection
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				if len(cs.PeerCertificates) == 0 {
