@@ -489,7 +489,7 @@ func (s *IssueSyncService) lockIssue(configID, issueNumber int) func() {
 	return s.issueLocks[index].Unlock
 }
 
-// createItemFromIssue creates a new Windshift item from a GitHub issue.
+// createItemFromIssue creates a new Windshift item from a remote issue.
 func (s *IssueSyncService) createItemFromIssue(ctx context.Context, config *models.IssueSyncConfig, issue *Issue) error {
 	statusID := s.resolveStatusID(config, issue.State)
 
@@ -540,13 +540,13 @@ func (s *IssueSyncService) createItemFromIssue(ctx context.Context, config *mode
 		return fmt.Errorf("create item from issue: %w", err)
 	}
 
-	slog.Info("created item from GitHub issue",
+	slog.Info("created item from remote issue",
 		"config_id", config.ID, "issue_number", issue.Number, "item_id", item.ID)
 
 	return nil
 }
 
-// updateItemFromIssue updates an existing Windshift item from a changed GitHub issue.
+// updateItemFromIssue updates an existing Windshift item from a changed remote issue.
 func (s *IssueSyncService) updateItemFromIssue(ctx context.Context, config *models.IssueSyncConfig, issue *Issue, itemID, syncItemID int) error {
 	statusID := s.resolveStatusID(config, issue.State)
 	assigneeID := s.resolveAssigneeID(config, issue)
@@ -599,7 +599,7 @@ func (s *IssueSyncService) updateItemFromIssue(ctx context.Context, config *mode
 		return fmt.Errorf("update item from issue: %w", err)
 	}
 
-	slog.Info("updated item from GitHub issue",
+	slog.Info("updated item from remote issue",
 		"config_id", config.ID, "issue_number", issue.Number, "item_id", itemID)
 
 	return nil
@@ -840,7 +840,7 @@ func (s *IssueSyncService) syncComments(ctx context.Context, provider IssueProvi
 			body := fmt.Sprintf("**@%s** commented on %s:\n\n%s", remoteComment.User.Username, remoteName, remoteComment.Body)
 			now := time.Now()
 
-			wsCommentID, insertErr := commentSvc.CreateInTx(ctx, tx, itemID, 0, body, now, itemevents.Integration("github", "scm"))
+			wsCommentID, insertErr := commentSvc.CreateInTx(ctx, tx, itemID, 0, body, now, itemevents.Integration(providerIntegrationRef(provider), "scm"))
 			if insertErr != nil {
 				writeErrs = append(writeErrs, fmt.Errorf("insert synced comment %d: %w", remoteComment.ID, insertErr))
 				continue
@@ -916,6 +916,17 @@ func providerDisplayName(provider Provider) string {
 		}
 	}
 	return "the source repository"
+}
+
+// providerIntegrationRef is the lowercase actor reference recorded on events
+// sourced from a forge.
+func providerIntegrationRef(provider Provider) string {
+	ref := strings.ToLower(strings.TrimSpace(providerDisplayName(provider)))
+	ref = strings.ReplaceAll(ref, " ", "-")
+	if ref == "" || ref == "the-source-repository" {
+		return "scm"
+	}
+	return ref
 }
 
 // GetSyncConfigForWorkspace returns the sync config for a workspace, if any.
@@ -1288,7 +1299,7 @@ func (s *IssueSyncService) syncLabels(ctx context.Context, tx database.Tx, confi
 			return fmt.Errorf("parse label mappings: %w", err)
 		}
 
-		// Build lookup: github label name → windshift label ID
+		// Build lookup: remote label name → Windshift label ID
 		ghToWS := make(map[string]int)
 		for _, m := range mappings {
 			ghToWS[m.GitHubLabel] = m.WindshiftLabelID

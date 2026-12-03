@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"windshift/internal/models"
@@ -41,6 +42,9 @@ type GiteaProvider struct {
 	accessToken  string
 	clientID     string
 	clientSecret string
+
+	displayNameOnce sync.Once
+	displayName     string
 }
 
 // NewGiteaProvider creates a new Gitea provider instance
@@ -82,12 +86,32 @@ func (g *GiteaProvider) GetType() models.SCMProviderType {
 }
 
 // ProviderDisplayName distinguishes Forgejo from Gitea for user-visible sync
-// text; both share this REST adapter.
+// text; both share this REST adapter. Hostnames often omit the product name, so
+// the Forgejo-only version endpoint decides, resolved once per provider.
 func (g *GiteaProvider) ProviderDisplayName() string {
-	if strings.Contains(strings.ToLower(g.baseURL), "forgejo") {
-		return "Forgejo"
-	}
-	return "Gitea"
+	g.displayNameOnce.Do(func() {
+		g.displayName = "Gitea"
+		if strings.Contains(strings.ToLower(g.baseURL), "forgejo") {
+			g.displayName = "Forgejo"
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.baseURL+"/api/forgejo/v1/version", http.NoBody)
+		if err != nil {
+			return
+		}
+		g.setAuthHeader(req)
+		resp, err := g.httpClient.Do(req)
+		if err != nil {
+			return
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			g.displayName = "Forgejo"
+		}
+	})
+	return g.displayName
 }
 
 // apiURL constructs the full API URL for a given path
