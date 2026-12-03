@@ -77,7 +77,19 @@ type DatasetSummary struct {
 
 type dataset struct {
 	Summary DatasetSummary
-	ItemIDs []int
+	Scope   datasetScope
+}
+
+// datasetScope selects the cohort's item IDs. Report queries join it instead of
+// receiving a materialized ID list, so an unfiltered workspace report does not
+// shuttle every item ID through Go before aggregating (WI-2396).
+type datasetScope struct {
+	selectSQL string
+	args      []any
+}
+
+func (s datasetScope) empty() bool {
+	return s.selectSQL == ""
 }
 
 // ResolveDatasetParams defines how to resolve the current analytics cohort.
@@ -102,62 +114,49 @@ type AnalyticsResult struct {
 }
 
 func (s *AnalyticsService) resolveDataset(ctx context.Context, params ResolveDatasetParams) (*dataset, error) {
-	var itemIDs []int
+	var (
+		scope datasetScope
+		err   error
+	)
 	switch {
 	case params.CollectionID > 0:
-		var err error
-		itemIDs, _, err = s.resolveCollectionItems(ctx, params.CollectionID, params.UserID)
+		scope, err = s.resolveCollectionScope(ctx, params.CollectionID, params.UserID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve collection: %w", err)
 		}
 	case params.QLQuery != "":
-		var err error
-		itemIDs, _, err = s.resolveQLItems(
-			ctx,
-			params.QLQuery,
-			params.WorkspaceID,
-			params.UserID,
-		)
+		scope, err = s.compileQLScope(ctx, params.QLQuery, params.WorkspaceID, params.UserID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve QL query: %w", err)
 		}
 	default:
-		var err error
-		itemIDs, _, err = s.resolveWorkspaceItems(ctx, params.WorkspaceID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve workspace items: %w", err)
-		}
+		scope = workspaceAnalyticsScope(params.WorkspaceID)
 	}
 
+	// The summary counts and iterations are filled from the hydrated item rows in
+	// GetAnalyticsContext. Deriving them from a separate COUNT or ID scan could
+	// describe a different cohort than the one the report aggregates.
 	summary := DatasetSummary{
-		TotalItems: len(itemIDs),
+		TotalItems: 0,
 		Iterations: []DatasetIteration{},
 		DateFrom:   params.StartDate.Format("2006-01-02"),
 		DateTo:     params.EndDate.Format("2006-01-02"),
 		CohortMode: analyticsCohortMode(params),
 	}
-	if len(itemIDs) == 0 {
-		return &dataset{Summary: summary, ItemIDs: []int{}}, nil
-	}
-
-	iterationIDs, err := s.extractIterationIDs(ctx, itemIDs)
-	if err != nil {
-		return nil, fmt.Errorf("failed to extract iteration IDs: %w", err)
-	}
-	iterations, err := s.loadIterations(ctx, iterationIDs, params.StartDate, params.EndDate)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load iterations: %w", err)
-	}
-	summary.IterationCount = len(iterations)
-	summary.Iterations = iterations
-
-	return &dataset{Summary: summary, ItemIDs: itemIDs}, nil
+	return &dataset{Summary: summary, Scope: scope}, nil
 }
 
-func (s *AnalyticsService) resolveCollectionItems(
+func workspaceAnalyticsScope(workspaceID int) datasetScope {
+	return datasetScope{
+		selectSQL: `SELECT i.id FROM items i WHERE i.workspace_id = ?`,
+		args:      []any{workspaceID},
+	}
+}
+
+func (s *AnalyticsService) resolveCollectionScope(
 	ctx context.Context,
 	collectionID, userID int,
-) (_ []int, _ int, retErr error) {
+) (datasetScope, error) {
 	var workspaceID sql.NullInt64
 	var query sql.NullString
 	err := s.db.QueryRowContext(
@@ -166,95 +165,56 @@ func (s *AnalyticsService) resolveCollectionItems(
 		collectionID,
 	).Scan(&workspaceID, &query)
 	if err != nil {
-		return nil, 0, fmt.Errorf("collection not found: %w", err)
+		return datasetScope{}, fmt.Errorf("collection not found: %w", err)
+	}
+	if !query.Valid || strings.TrimSpace(query.String) == "" {
+		return datasetScope{}, nil
 	}
 
 	effectiveWorkspaceID := 0
 	if workspaceID.Valid {
 		effectiveWorkspaceID = int(workspaceID.Int64)
 	}
-	if !query.Valid || strings.TrimSpace(query.String) == "" {
-		return []int{}, effectiveWorkspaceID, nil
-	}
-
-	ids, err := s.evaluateQLToItemIDs(ctx, query.String, effectiveWorkspaceID, userID)
-	return ids, effectiveWorkspaceID, err
+	return s.compileQLScope(ctx, query.String, effectiveWorkspaceID, userID)
 }
 
-func (s *AnalyticsService) resolveQLItems(
+// compileQLScope turns a saved QL filter into the item-ID relation every
+// analytics aggregate joins. It no longer executes the filter just to collect
+// IDs in Go.
+func (s *AnalyticsService) compileQLScope(
 	ctx context.Context,
 	query string,
 	workspaceID, userID int,
-) (_ []int, _ int, retErr error) {
-	ids, err := s.evaluateQLToItemIDs(ctx, query, workspaceID, userID)
-	return ids, workspaceID, err
-}
-
-func (s *AnalyticsService) resolveWorkspaceItems(
-	ctx context.Context,
-	workspaceID int,
-) (itemIDs []int, resolvedWorkspaceID int, retErr error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM items WHERE workspace_id = ?`, workspaceID)
-	if err != nil {
-		return nil, workspaceID, err
+) (datasetScope, error) {
+	if strings.TrimSpace(query) == "" {
+		return datasetScope{}, nil
 	}
-	defer rows.Close()
 
-	ids := make([]int, 0)
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			return nil, workspaceID, fmt.Errorf("scan workspace analytics item: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, workspaceID, rows.Err()
-}
-
-func (s *AnalyticsService) evaluateQLToItemIDs(
-	ctx context.Context,
-	query string,
-	workspaceID, userID int,
-) ([]int, error) {
 	workspaceMap, err := s.buildWorkspaceMap(ctx)
 	if err != nil {
-		return nil, err
+		return datasetScope{}, err
 	}
 	customFieldMap, err := repository.NewItemRepository(s.db).GetCQLCustomFieldMap()
 	if err != nil {
-		return nil, fmt.Errorf("failed to build custom field map: %w", err)
+		return datasetScope{}, fmt.Errorf("failed to build custom field map: %w", err)
 	}
 
 	resolvedQuery := cql.SubstituteFunctions(query, cql.UserContext(userID))
 	evaluator := cql.NewEvaluator(workspaceMap, customFieldMap, s.db.GetDriverName())
 	sqlWhere, sqlArgs, err := evaluator.EvaluateToSQL(resolvedQuery)
 	if err != nil {
-		return nil, fmt.Errorf("CQL evaluation failed: %w", err)
+		return datasetScope{}, fmt.Errorf("CQL evaluation failed: %w", err)
 	}
 	if sqlWhere == "" {
-		return []int{}, nil
+		return datasetScope{}, nil
 	}
 
-	sqlQuery := fmt.Sprintf(`SELECT i.id %s WHERE (%s)`, repository.ItemListFilterFromClause(), sqlWhere)
+	selectSQL := fmt.Sprintf(`SELECT i.id %s WHERE (%s)`, repository.ItemListFilterFromClause(), sqlWhere)
 	if workspaceID > 0 {
-		sqlQuery += ` AND i.workspace_id = ?`
+		selectSQL += ` AND i.workspace_id = ?`
 		sqlArgs = append(sqlArgs, workspaceID)
 	}
-	rows, err := s.db.QueryContext(ctx, sqlQuery, sqlArgs...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	ids := make([]int, 0)
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan CQL analytics item: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return datasetScope{selectSQL: selectSQL, args: sqlArgs}, nil
 }
 
 func (s *AnalyticsService) buildWorkspaceMap(ctx context.Context) (map[string]int, error) {
@@ -276,46 +236,6 @@ func (s *AnalyticsService) buildWorkspaceMap(ctx context.Context) (map[string]in
 		workspaceMap[key] = id
 	}
 	return workspaceMap, rows.Err()
-}
-
-func (s *AnalyticsService) extractIterationIDs(ctx context.Context, itemIDs []int) ([]int, error) {
-	if len(itemIDs) == 0 {
-		return []int{}, nil
-	}
-
-	seen := make(map[int]struct{})
-	for _, chunk := range analyticsIDChunks(itemIDs) {
-		placeholders, args := analyticsIDArgs(chunk)
-		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(
-			`SELECT DISTINCT iteration_id
-			 FROM items
-			 WHERE id IN (%s) AND iteration_id IS NOT NULL`,
-			placeholders,
-		), args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id int
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("scan analytics iteration ID: %w", err)
-			}
-			seen[id] = struct{}{}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-
-	ids := make([]int, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Ints(ids)
-	return ids, nil
 }
 
 func (s *AnalyticsService) loadIterations(

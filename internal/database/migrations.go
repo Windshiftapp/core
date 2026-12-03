@@ -4155,6 +4155,36 @@ END $$;
 			VALUES ('setup_github_provider_id', '', 'string', 'SCM provider created by the setup assistant', 'setup')
 			ON CONFLICT(key) DO NOTHING;
 		`,
+	},
+	{
+		Version: "20261217_item_history_iteration_membership",
+		Name:    "Index iteration membership changes for burndown reconstruction",
+		CheckSQLite: `SELECT CASE WHEN
+				(SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_item_history_iteration_old') > 0
+				AND (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_item_history_iteration_new') > 0
+			THEN 1 ELSE 0 END`,
+		CheckPostgres: `SELECT CASE WHEN
+				(SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+					WHERE c.relkind='i' AND c.relname='idx_item_history_iteration_old' AND n.nspname=current_schema()) > 0
+				AND (SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+					WHERE c.relkind='i' AND c.relname='idx_item_history_iteration_new' AND n.nspname=current_schema()) > 0
+			THEN 1 ELSE 0 END`,
+		SQLite: `
+			CREATE INDEX IF NOT EXISTS idx_item_history_iteration_old
+				ON item_history(old_value, item_id)
+				WHERE field_name = 'iteration_id';
+			CREATE INDEX IF NOT EXISTS idx_item_history_iteration_new
+				ON item_history(new_value, item_id)
+				WHERE field_name = 'iteration_id';
+		`,
+		Postgres: `
+			CREATE INDEX IF NOT EXISTS idx_item_history_iteration_old
+				ON item_history(old_value, item_id)
+				WHERE field_name = 'iteration_id';
+			CREATE INDEX IF NOT EXISTS idx_item_history_iteration_new
+				ON item_history(new_value, item_id)
+				WHERE field_name = 'iteration_id';
+		`,
 	}}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (

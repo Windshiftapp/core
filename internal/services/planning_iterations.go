@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"windshift/internal/database"
 	"windshift/internal/logger"
 	"windshift/internal/repository"
 )
@@ -527,18 +528,33 @@ func (s *PlanningService) GetIterationBurndown(iterationID int, workspaceIDs []i
 	itemArgs := make([]any, 0, 3+len(workspaceArgs))
 	itemArgs = append(itemArgs, iterationID, iterationValue, iterationValue)
 	itemArgs = append(itemArgs, workspaceArgs...)
-	rows, err := s.db.Query(`
+	// Participants are the current members plus every item whose history moved
+	// it into or out of the iteration. Reading the membership changes directly
+	// keeps a sparse iteration from probing iteration history for every item in
+	// the workspace. The partial index on iteration_id changes keeps that
+	// discovery bounded.
+	participantsCTE := `
+		WITH participants AS (
+			SELECT i.id
+			FROM items i
+			WHERE i.iteration_id = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.old_value = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.new_value = ?
+		)`
+	participantsFrom := "FROM participants p CROSS JOIN items i ON i.id = p.id"
+	if database.IsPostgresDriver(s.db.GetDriverName()) {
+		participantsFrom = "FROM participants p JOIN items i ON i.id = p.id"
+	}
+	rows, err := s.db.Query(participantsCTE+`
 		SELECT i.id, i.iteration_id, i.status_id, i.created_at, COALESCE(i.story_points, 0)
-		FROM items i
-		WHERE (
-			i.iteration_id = ?
-			OR EXISTS (
-				SELECT 1 FROM item_history ih
-				WHERE ih.item_id = i.id
-				  AND ih.field_name = 'iteration_id'
-				  AND (ih.old_value = ? OR ih.new_value = ?)
-			)
-		)`+workspaceClause+`
+		`+participantsFrom+`
+		`+workspaceClause+`
 	`, itemArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get historical iteration items: %w", err)
@@ -582,23 +598,29 @@ func (s *PlanningService) GetIterationBurndown(iterationID int, workspaceIDs []i
 		newValue  sql.NullString
 	}
 	historyArgs := make([]any, 0, 4+len(workspaceArgs))
-	historyArgs = append(historyArgs, startDate, iterationID, iterationValue, iterationValue)
+	historyArgs = append(historyArgs, iterationID, iterationValue, iterationValue, startDate)
 	historyArgs = append(historyArgs, workspaceArgs...)
 	historyRows, err := s.db.Query(`
+		WITH participants AS (
+			SELECT i.id
+			FROM items i
+			WHERE i.iteration_id = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.old_value = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.new_value = ?
+		)
 		SELECT ih.item_id, ih.changed_at, ih.field_name, ih.old_value, ih.new_value
 		FROM item_history ih
+		JOIN participants p ON p.id = ih.item_id
 		JOIN items i ON i.id = ih.item_id
 		WHERE ih.field_name IN ('iteration_id', 'status_id', 'story_points')
 		  AND ih.changed_at >= ?
-		  AND (
-			i.iteration_id = ?
-			OR EXISTS (
-				SELECT 1 FROM item_history membership
-				WHERE membership.item_id = i.id
-				  AND membership.field_name = 'iteration_id'
-				  AND (membership.old_value = ? OR membership.new_value = ?)
-			)
-		  )`+workspaceClause+`
+		`+workspaceClause+`
 		ORDER BY ih.changed_at ASC, ih.id ASC
 	`, historyArgs...)
 	if err != nil {

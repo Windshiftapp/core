@@ -125,6 +125,27 @@ func (r *ItemRepository) IsDescendantContext(ctx context.Context, ancestorID, it
 	return count > 0, nil
 }
 
+// hydrateFromDiscoveredIDs builds the FROM clause that joins a CTE of already
+// discovered item IDs to the items table. Driving from the ID set keeps a
+// one-ancestor, one-descendant or leaf lookup to primary-key hits instead of
+// letting the planner scan items and probe the recursive set. SQLite only
+// honors the order through a CROSS JOIN; PostgreSQL rejects CROSS JOIN ... ON
+// and may reorder a plain inner join, so it uses a lateral lookup instead.
+func hydrateFromDiscoveredIDs(driver, set, alias, itemAlias string) string {
+	if database.IsPostgresDriver(driver) {
+		// OFFSET 0 keeps the lateral subquery a barrier so the plan does one
+		// primary-key lookup per discovered row.
+		return fmt.Sprintf(
+			"FROM %s %s CROSS JOIN LATERAL (SELECT * FROM items WHERE id = %s.id OFFSET 0) %s",
+			set, alias, alias, itemAlias,
+		)
+	}
+	return fmt.Sprintf(
+		"FROM %s %s CROSS JOIN items %s ON %s.id = %s.id",
+		set, alias, itemAlias, itemAlias, alias,
+	)
+}
+
 // GetDescendantsWithMaxDepth returns descendants up to maxDepth levels deep.
 func (r *ItemRepository) GetDescendantsWithMaxDepth(parentID, maxDepth int) ([]*models.Item, error) {
 	return r.GetDescendantsWithMaxDepthContext(context.Background(), parentID, maxDepth)
@@ -138,16 +159,8 @@ func (r *ItemRepository) GetDescendantsWithMaxDepthContext(ctx context.Context, 
 	}
 	// Drive hydration from the descendant set so the planner does one
 	// primary-key lookup per descendant instead of scanning every item and
-	// probing the descendant set. SQLite only honors the order through a
-	// CROSS JOIN; PostgreSQL rejects CROSS JOIN ... ON and may reorder a plain
-	// inner join, so it uses a lateral lookup instead.
-	fromClause := "FROM descendants d CROSS JOIN items i ON i.id = d.id"
-	if database.IsPostgresDriver(r.db.GetDriverName()) {
-		// PostgreSQL rejects CROSS JOIN ... ON and flattens a plain lateral
-		// subquery back into a hash join; OFFSET 0 keeps it a barrier so the
-		// plan does one primary-key lookup per descendant.
-		fromClause = "FROM descendants d CROSS JOIN LATERAL (SELECT * FROM items WHERE id = d.id OFFSET 0) i"
-	}
+	// probing the descendant set.
+	fromClause := hydrateFromDiscoveredIDs(r.db.GetDriverName(), "descendants", "d", "i")
 	rows, err := r.db.QueryContext(ctx, `
 		WITH RECURSIVE descendants AS (
 			SELECT id, parent_id, 1 as level
@@ -210,8 +223,7 @@ func (r *ItemRepository) GetAncestors(itemID int) ([]*models.Item, error) {
 		       s.name as status_name, sc.color as status_color,
 		       s.builtin_key as status_builtin_key,
 		       it.name as item_type_name
-		FROM items i
-		INNER JOIN ancestors a ON i.id = a.id
+		`+hydrateFromDiscoveredIDs(r.db.GetDriverName(), "ancestors", "a", "i")+`
 		JOIN workspaces w ON i.workspace_id = w.id
 		LEFT JOIN priorities pri ON i.priority_id = pri.id
 		LEFT JOIN statuses s ON i.status_id = s.id
@@ -779,21 +791,20 @@ func (r *ItemRepository) CountOpenDescendantsContext(ctx context.Context, itemID
 	var count int
 	err := r.db.QueryRowContext(ctx, `
 		WITH RECURSIVE descendants AS (
-			SELECT id, parent_id, 1 as depth
+			SELECT id, parent_id, status_id, 1 as depth
 			FROM items
 			WHERE parent_id = ?
 
 			UNION ALL
 
-			SELECT i.id, i.parent_id, d.depth + 1
+			SELECT i.id, i.parent_id, i.status_id, d.depth + 1
 			FROM items i
 			JOIN descendants d ON i.parent_id = d.id
 			WHERE d.depth < ?
 		)
 		SELECT COUNT(*)
 		FROM descendants d
-		JOIN items i ON i.id = d.id
-		LEFT JOIN statuses s ON i.status_id = s.id
+		LEFT JOIN statuses s ON s.id = d.status_id
 		LEFT JOIN status_categories sc ON s.category_id = sc.id
 		WHERE COALESCE(sc.is_completed, FALSE) = FALSE
 	`, itemID, maxDepth).Scan(&count)
