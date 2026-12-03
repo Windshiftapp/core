@@ -13,8 +13,12 @@ import (
 
 const (
 	analyticsIDBatchSize = 400
-	analyticsItemLimit   = 8
-	analyticsMaxDays     = 366
+	// Status history is read for the exact rows already hydrated. The batch is
+	// large to keep a 100k-item cohort to a handful of statements while staying
+	// well below SQLite's default 32,766 bound parameters.
+	analyticsHistoryIDBatchSize = 10000
+	analyticsItemLimit          = 8
+	analyticsMaxDays            = 366
 )
 
 // AnalyticsItemSummary is a drill-down row used by health, aging, and
@@ -353,55 +357,56 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 	}
 	rows.Close()
 
-	// Keep history on the same membership the report hydrated. This statement
-	// re-evaluates the scope, so an item created or moved into the cohort since
-	// the item read is ignored rather than contributing events.
-	loadedItems := make(map[int]struct{}, len(data.Items))
+	// Query history for exactly the rows the report hydrated. Re-evaluating the
+	// cohort here could drop events for an item that stopped matching the filter
+	// between the two statements (for example a title change against a QL
+	// filter), which would report missing history for work the report counted.
+	itemIDs := make([]int, 0, len(data.Items))
 	for _, item := range data.Items {
-		loadedItems[item.ID] = struct{}{}
+		itemIDs = append(itemIDs, item.ID)
 	}
+	for start := 0; start < len(itemIDs); start += analyticsHistoryIDBatchSize {
+		end := min(start+analyticsHistoryIDBatchSize, len(itemIDs))
+		placeholders, args := analyticsIDArgs(itemIDs[start:end])
+		historyRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+			SELECT ih.item_id, ih.changed_at, ih.old_value, ih.new_value
+			FROM item_history ih
+			JOIN statuses completed_status
+			  ON ih.new_value = CAST(completed_status.id AS TEXT)
+			JOIN status_categories completed_category
+			  ON completed_category.id = completed_status.category_id
+			WHERE ih.item_id IN (%s)
+			  AND ih.field_name = 'status_id'
+			  AND completed_category.is_completed = true
+			ORDER BY ih.item_id, ih.changed_at, ih.id
+		`, placeholders), args...)
+		if err != nil {
+			return nil, fmt.Errorf("load analytics status history: %w", err)
+		}
 
-	rows, err = s.db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT ih.item_id, ih.changed_at, ih.old_value, ih.new_value
-		FROM item_history ih
-		JOIN (%s) cohort ON cohort.id = ih.item_id
-		JOIN statuses completed_status
-		  ON ih.new_value = CAST(completed_status.id AS TEXT)
-		JOIN status_categories completed_category
-		  ON completed_category.id = completed_status.category_id
-		WHERE ih.field_name = 'status_id'
-		  AND completed_category.is_completed = true
-		ORDER BY ih.item_id, ih.changed_at, ih.id
-	`, ds.Scope.selectSQL), ds.Scope.args...)
-	if err != nil {
-		return nil, fmt.Errorf("load analytics status history: %w", err)
-	}
-
-	for rows.Next() {
-		var event analyticsStatusEvent
-		var changedAt any
-		var oldValue, newValue sql.NullString
-		if err := rows.Scan(&event.ItemID, &changedAt, &oldValue, &newValue); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan analytics status history: %w", err)
+		for historyRows.Next() {
+			var event analyticsStatusEvent
+			var changedAt any
+			var oldValue, newValue sql.NullString
+			if err := historyRows.Scan(&event.ItemID, &changedAt, &oldValue, &newValue); err != nil {
+				historyRows.Close()
+				return nil, fmt.Errorf("scan analytics status history: %w", err)
+			}
+			at, ok := analyticsDBTime(changedAt)
+			if !ok {
+				continue
+			}
+			event.At = at
+			event.OldStatusID, event.HasOld = analyticsStatusID(oldValue)
+			event.NewStatusID, event.HasNew = analyticsStatusID(newValue)
+			data.EventsByItem[event.ItemID] = append(data.EventsByItem[event.ItemID], event)
 		}
-		at, ok := analyticsDBTime(changedAt)
-		if !ok {
-			continue
+		if err := historyRows.Err(); err != nil {
+			historyRows.Close()
+			return nil, fmt.Errorf("iterate analytics status history: %w", err)
 		}
-		if _, loaded := loadedItems[event.ItemID]; !loaded {
-			continue
-		}
-		event.At = at
-		event.OldStatusID, event.HasOld = analyticsStatusID(oldValue)
-		event.NewStatusID, event.HasNew = analyticsStatusID(newValue)
-		data.EventsByItem[event.ItemID] = append(data.EventsByItem[event.ItemID], event)
+		historyRows.Close()
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("iterate analytics status history: %w", err)
-	}
-	rows.Close()
 
 	sort.Slice(data.Items, func(i, j int) bool {
 		return data.Items[i].ID < data.Items[j].ID
