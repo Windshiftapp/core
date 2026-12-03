@@ -496,6 +496,8 @@ export default {
     gitlabWebhook: 'Webhook GitLab',
     githubWebhook: 'Webhook GitHub',
     githubWebhookHelp: 'Windshift автоматически регистрирует webhook для этого репозитория. События push, pull request и release запускают целевую синхронизацию.',
+      'giteaWebhook': 'Вебхук Forgejo/Gitea',
+      'giteaWebhookHelp': 'Windshift автоматически регистрирует вебхук для этого репозитория. События push, pull request и release запускают целевую синхронизацию; события задач и комментариев обновляют соответствующую задачу.',
     webhookManaged: 'Управляется автоматически Windshift.',
     reRegisterWebhook: 'Перерегистрировать webhook',
     enableWebhook: 'Включить webhook',

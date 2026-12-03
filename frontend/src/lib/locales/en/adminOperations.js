@@ -488,6 +488,8 @@ export default {
     gitlabWebhook: 'GitLab webhook',
     githubWebhook: 'GitHub webhook',
     githubWebhookHelp: 'Windshift registers a webhook on this repository automatically. Push, pull request and release events trigger a targeted sync.',
+    giteaWebhook: 'Forgejo / Gitea webhook',
+    giteaWebhookHelp: 'Windshift registers a webhook on this repository automatically. Push, pull request and release events trigger a targeted sync; issue and comment events reconcile the affected issue.',
     webhookManaged: 'Managed automatically by Windshift.',
     reRegisterWebhook: 'Re-register webhooks',
     enableWebhook: 'Enable webhooks',

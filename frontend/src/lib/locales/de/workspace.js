@@ -755,6 +755,13 @@ export default {
     darkLogoFallback: 'Wird im dunklen Modus angezeigt. Fällt auf das Logo des hellen Modus zurück, wenn leer.',
   },
   issueSync: {
+    'syncMode': 'Synchronisierungsmodus',
+    'syncModeWebhook': 'Webhook + Polling',
+    'syncModePolling': 'Nur Polling',
+    'pollingInterval': 'Polling-Intervall',
+    'pollingEveryMinutes': 'Alle {count} Min.',
+    'lastWebhookDelivery': 'Letzte Webhook-Zustellung',
+    'webhookSetup': 'Webhook-Einrichtung',
     title: 'GitHub Issue-Synchronisierung',
     subtitle: 'GitHub Issues als Vorgänge in diesen Workspace synchronisieren',
     noConfig: 'Die Issue-Synchronisierung ist für diesen Workspace nicht konfiguriert.',

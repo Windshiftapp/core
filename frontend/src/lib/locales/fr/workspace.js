@@ -971,6 +971,13 @@ export default {
   },
 
   issueSync: {
+    'syncMode': 'Mode de synchronisation',
+    'syncModeWebhook': 'Webhook + interrogation',
+    'syncModePolling': 'Interrogation uniquement',
+    'pollingInterval': 'Intervalle d’interrogation',
+    'pollingEveryMinutes': 'Toutes les {count} min',
+    'lastWebhookDelivery': 'Dernière livraison webhook',
+    'webhookSetup': 'Configuration du webhook',
     title: 'Synchronisation des demandes GitHub',
     subtitle: 'Synchroniser les demandes GitHub dans cet espace sous forme d’éléments',
     noConfig: 'La synchronisation des demandes n’est pas configurée pour cet espace de travail.',

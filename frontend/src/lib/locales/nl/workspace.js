@@ -1402,6 +1402,13 @@ export default {
   },
 
   issueSync: {
+    'syncMode': 'Synchronisatiemodus',
+    'syncModeWebhook': 'Webhook + periodieke controle',
+    'syncModePolling': 'Alleen polling',
+    'pollingInterval': 'Polling-interval',
+    'pollingEveryMinutes': 'Elke {count} min',
+    'lastWebhookDelivery': 'Laatste webhooklevering',
+    'webhookSetup': 'Webhook-instelling',
     title: 'GitHub Issue-synchronisatie',
     subtitle: 'Synchroniseer GitHub Issues als items naar deze werkruimte',
     noConfig: 'Issue-synchronisatie is niet geconfigureerd voor deze werkruimte.',

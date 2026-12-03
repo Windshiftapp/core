@@ -740,6 +740,13 @@ export default {
   },
 
   issueSync: {
+    'syncMode': '同步模式',
+    'syncModeWebhook': 'Webhook + 轮询',
+    'syncModePolling': '仅轮询',
+    'pollingInterval': '轮询间隔',
+    'pollingEveryMinutes': '每 {count} 分钟',
+    'lastWebhookDelivery': '最近一次 Webhook 推送',
+    'webhookSetup': 'Webhook 设置',
     title: 'GitHub 问题同步',
     subtitle: '将 GitHub Issues 同步到此工作区',
     noConfig: '此工作区未配置问题同步。',

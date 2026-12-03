@@ -495,6 +495,8 @@ export default {
     "gitlabWebhook": "webhook گیت‌لب",
     "githubWebhook": "Webhook GitHub",
     "githubWebhookHelp": "Windshift به‌طور خودکار یک webhook برای این مخزن ثبت می‌کند. رویدادهای push، pull request و release همگام‌سازی هدفمند را آغاز می‌کنند.",
+      "giteaWebhook": "وب‌هوک Forgejo / Gitea",
+      "giteaWebhookHelp": "Windshift به‌طور خودکار یک وب‌هوک برای این مخزن ثبت می‌کند. رویدادهای push، pull request و release همگام‌سازی هدفمند را آغاز می‌کنند؛ رویدادهای مسئله و نظر، مسئله مربوط را همگام می‌کنند.",
     "webhookManaged": "به‌طور خودکار توسط Windshift مدیریت می‌شود.",
     "reRegisterWebhook": "ثبت مجدد webhookها",
     "enableWebhook": "فعال‌سازی webhookها",

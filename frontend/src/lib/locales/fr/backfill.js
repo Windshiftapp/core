@@ -634,6 +634,8 @@ export default {
     "gitlabWebhook": "Webhook GitLab",
     "githubWebhook": "Webhook GitHub",
     "githubWebhookHelp": "Windshift enregistre automatiquement un webhook sur ce dépôt. Les événements push, pull request et release déclenchent une synchronisation ciblée.",
+      "giteaWebhook": "Webhook Forgejo / Gitea",
+      "giteaWebhookHelp": "Windshift enregistre automatiquement un webhook sur ce dépôt. Les événements push, pull request et release déclenchent une synchronisation ciblée ; les événements issue et commentaire réconcilient le ticket concerné.",
     "webhookManaged": "Géré automatiquement par Windshift.",
     "reRegisterWebhook": "Réenregistrer les webhooks",
     "enableWebhook": "Activer les webhooks",
