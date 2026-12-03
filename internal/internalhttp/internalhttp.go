@@ -10,14 +10,18 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"windshift/internal/utils"
 )
 
 // BaseURL returns the base URL the internal listener is reachable at: the
 // dial address for the configured bind host, the given port, the normalized
-// context path, and the https scheme when direct TLS is configured.
+// context path, and the https scheme when direct TLS is configured. The URL is
+// serialized through net/url so an IPv6 zone identifier is escaped as %25.
 func BaseURL(host, port, contextPath string, directTLS bool) string {
 	if strings.TrimSpace(port) == "" {
 		port = "8080"
@@ -26,7 +30,11 @@ func BaseURL(host, port, contextPath string, directTLS bool) string {
 	if directTLS {
 		scheme = "https"
 	}
-	return scheme + "://" + net.JoinHostPort(HostForDial(host), port) + NormalizeContextPath(contextPath)
+	return (&url.URL{
+		Scheme: scheme,
+		Host:   net.JoinHostPort(HostForDial(host), port),
+		Path:   NormalizeContextPath(contextPath),
+	}).String()
 }
 
 // HostForDial resolves the address an in-process client (the healthcheck and
@@ -35,13 +43,10 @@ func BaseURL(host, port, contextPath string, directTLS bool) string {
 // reached over loopback of the same IP family: 127.0.0.1 for IPv4/empty and
 // ::1 for IPv6. Hostnames pass through unchanged.
 func HostForDial(bindHost string) string {
-	host := strings.TrimSpace(bindHost)
+	host := utils.NormalizeBindHost(bindHost)
 	if host == "" {
 		return "127.0.0.1"
 	}
-	// net.Listen accepts bracketed IPv6 literals; net.JoinHostPort re-adds the
-	// brackets, so strip them before inspecting the address.
-	host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
 	ipPart := host
 	if zone := strings.IndexByte(ipPart, '%'); zone >= 0 {
 		ipPart = ipPart[:zone]
@@ -65,33 +70,39 @@ func NormalizeContextPath(contextPath string) string {
 	return "/" + strings.Trim(p, "/")
 }
 
-// Client returns a loopback HTTP client that pins certPath when set.
+// Client returns an HTTP client for the internal listener that pins certPath
+// when set. The transport is cloned from the default and has its proxy
+// disabled: the internal listener is always dialed directly, even when the bind
+// is a non-loopback address that HTTP_PROXY would otherwise capture.
 func Client(certPath string, timeout time.Duration) (*http.Client, error) {
-	if strings.TrimSpace(certPath) == "" {
-		return &http.Client{Timeout: timeout}, nil
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("internal HTTP: http.DefaultTransport is not *http.Transport")
 	}
-	leaf, err := loadLeafCertificate(certPath)
-	if err != nil {
-		return nil, err
-	}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion:         tls.VersionTLS12,
-				InsecureSkipVerify: true, //nolint:gosec // pinned in VerifyConnection
-				VerifyConnection: func(cs tls.ConnectionState) error {
-					if len(cs.PeerCertificates) == 0 {
-						return errors.New("internal TLS: server presented no certificate")
-					}
-					if !cs.PeerCertificates[0].Equal(leaf) {
-						return errors.New("internal TLS: presented certificate does not match the configured certificate")
-					}
-					return nil
-				},
+	transport := defaultTransport.Clone()
+	transport.Proxy = nil
+
+	if strings.TrimSpace(certPath) != "" {
+		leaf, err := loadLeafCertificate(certPath)
+		if err != nil {
+			return nil, err
+		}
+		transport.TLSClientConfig = &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true, //nolint:gosec // pinned in VerifyConnection
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 {
+					return errors.New("internal TLS: server presented no certificate")
+				}
+				if !cs.PeerCertificates[0].Equal(leaf) {
+					return errors.New("internal TLS: presented certificate does not match the configured certificate")
+				}
+				return nil
 			},
-		},
-	}, nil
+		}
+	}
+
+	return &http.Client{Timeout: timeout, Transport: transport}, nil
 }
 
 func loadLeafCertificate(certPath string) (*x509.Certificate, error) {

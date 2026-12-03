@@ -12,7 +12,9 @@ windshift --host ::1 --port 8080         # IPv6 loopback
 
 The flag is opt-in: omitting it preserves the wildcard bind. Port `0` still
 works (the OS picks a free port). An address the host cannot assign fails
-startup instead of silently widening the bind back to the wildcard.
+startup instead of silently widening the bind back to the wildcard. IPv6
+literals are accepted with or without brackets (`::1` or `[::1]`), and a
+scoped address such as `fe80::1%eth0` binds on that interface.
 
 `HOST` is the environment equivalent for service and container deployments. The
 built-in `healthcheck` and the SSH TUI resolve their target from the same
@@ -45,7 +47,10 @@ Both in-process clients derive their target from the configured bind:
 - An empty or wildcard `HOST` (`0.0.0.0`, `::`, or unset) is reached over
   loopback of the same IP family: `127.0.0.1` for IPv4/empty and `::1` for IPv6.
 
-The context path and direct-TLS certificate pinning are unchanged.
+The context path and direct-TLS certificate pinning are unchanged. Both clients
+disable the proxy environment (`HTTP_PROXY`/`HTTPS_PROXY`): the internal
+listener is always dialed directly, so a non-loopback bind is never routed
+through an outbound proxy.
 
 The `healthcheck` command runs as a **separate process**, so it only knows the
 address from its own environment. When the server was started with `--host`
@@ -80,11 +85,13 @@ public proxy reaches the same address over the VPN.
 windshift --host 10.8.0.4 --port 8080 --base-url https://windshift.example.com
 ```
 
-With Docker, publish the port on the same address:
+With Docker, keep the in-container bind and the host-side publish distinct: the
+container usually binds the wildcard (`HOST` unset) and the host-side
+`BIND_ADDRESS` restricts where the published port is reachable.
 
 ```yaml
 ports:
-  - "10.8.0.4:8080:8080"
+  - "10.8.0.4:8080:8080"   # host-side address (BIND_ADDRESS)
 environment:
-  - HOST=0.0.0.0
+  - HOST=0.0.0.0           # in-container bind (default)
 ```

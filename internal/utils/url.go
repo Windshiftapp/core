@@ -178,6 +178,17 @@ func ValidateExternalURL(rawURL string) error {
 	return nil
 }
 
+// NormalizeBindHost strips one pair of surrounding brackets from an IPv6 bind
+// literal, so net.JoinHostPort (which re-adds them) and IP parsing see the bare
+// address. A host without brackets is returned trimmed.
+func NormalizeBindHost(host string) string {
+	host = strings.TrimSpace(host)
+	if len(host) >= 2 && host[0] == '[' && host[len(host)-1] == ']' {
+		return host[1 : len(host)-1]
+	}
+	return host
+}
+
 // NewSSRFSafeHTTPClient returns an *http.Client that blocks redirects and
 // refuses loopback/private/metadata destinations at connect time (DNS rebinding
 // defense), using the shared SSRF-safe transport.

@@ -2473,10 +2473,11 @@ func (s *Server) Start() error {
 		return errors.New("server already started")
 	}
 
-	// Create listener. JoinHostPort keeps IPv6 literals bracketed; an empty
-	// host (the default) yields the wildcard bind ":port". An unavailable
+	// Create listener. Normalize brackets before JoinHostPort (which re-adds
+	// them) so a bracketed IPv6 literal like [::1] is not double-bracketed; an
+	// empty host (the default) yields the wildcard bind ":port". An unavailable
 	// address fails here instead of silently widening the bind.
-	addr := net.JoinHostPort(s.config.Host, s.config.Port)
+	addr := net.JoinHostPort(utils.NormalizeBindHost(s.config.Host), s.config.Port)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("failed to listen on %s: %w", addr, err)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -59,14 +58,17 @@ func main() {
 		tlsCert := os.Getenv("TLS_CERT")
 		directTLS := tlsCert != "" && os.Getenv("TLS_KEY") != ""
 
-		var client *http.Client
+		// Always use the internal client, even without direct TLS: its transport
+		// disables the proxy environment so a non-loopback bind is dialed
+		// directly instead of through an outbound proxy.
+		certPath := ""
 		if directTLS {
-			c, clientErr := internalhttp.Client(tlsCert, 5*time.Second)
-			if clientErr != nil {
-				fmt.Fprintln(os.Stderr, clientErr)
-				os.Exit(1)
-			}
-			client = c
+			certPath = tlsCert
+		}
+		client, clientErr := internalhttp.Client(certPath, 5*time.Second)
+		if clientErr != nil {
+			fmt.Fprintln(os.Stderr, clientErr)
+			os.Exit(1)
 		}
 
 		target := internalhttp.BaseURL(os.Getenv("HOST"), os.Getenv("PORT"), os.Getenv("WINDSHIFT_CONTEXT_PATH"), directTLS) + "/readyz"
@@ -136,14 +138,16 @@ func main() {
 	if cfg.SSH.Enabled {
 		directTLS := cfg.TLSCertPath != "" && cfg.TLSKeyPath != ""
 		apiURL := internalhttp.BaseURL(cfg.Host, strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
-		var tuiClient *http.Client
+		// The TUI always uses the internal client so its bearer-authenticated
+		// requests go straight to the configured listener rather than through
+		// an outbound proxy.
+		certPath := ""
 		if directTLS {
-			c, clientErr := internalhttp.Client(cfg.TLSCertPath, 10*time.Second)
-			if clientErr != nil {
-				slog.Error("failed to build internal TUI client", "error", clientErr)
-			} else {
-				tuiClient = c
-			}
+			certPath = cfg.TLSCertPath
+		}
+		tuiClient, clientErr := internalhttp.Client(certPath, 10*time.Second)
+		if clientErr != nil {
+			slog.Error("failed to build internal TUI client", "error", clientErr)
 		}
 
 		if cfg.DB.PostgresConn != "" {
