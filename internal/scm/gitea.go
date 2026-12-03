@@ -418,12 +418,13 @@ func (g *GiteaProvider) CreatePullRequest(ctx context.Context, owner, repo strin
 // comments live on the issue-comments endpoint (a PR shares its issue index),
 // so the same shape covers both.
 type giteaComment struct {
-	ID        int64     `json:"id"`
-	Body      string    `json:"body"`
-	User      giteaUser `json:"user"`
-	IssueURL  string    `json:"issue_url"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID             int64     `json:"id"`
+	Body           string    `json:"body"`
+	User           giteaUser `json:"user"`
+	IssueURL       string    `json:"issue_url"`
+	PullRequestURL string    `json:"pull_request_url"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 func (c giteaComment) toIssueComment() IssueComment {
@@ -508,6 +509,11 @@ func (g *GiteaProvider) ListRepoCommentsPage(ctx context.Context, owner, repo st
 
 	comments := make([]RepoComment, 0, len(rows))
 	for _, row := range rows {
+		// Forgejo returns PR conversation comments in this feed with an empty
+		// issue_url and pull_request_url set. They have no issue to map to.
+		if row.PullRequestURL != "" {
+			continue
+		}
 		number, ok := issueNumberFromURL(row.IssueURL)
 		if !ok {
 			return nil, false, fmt.Errorf("comment %d has unusable issue URL %q", row.ID, row.IssueURL)
