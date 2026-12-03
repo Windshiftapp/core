@@ -840,7 +840,7 @@ func (h *SCMItemLinksHandler) acceptWebhookDelivery(w http.ResponseWriter, r *ht
 		}
 		updateErr := h.webhookRepo.CompleteDelivery(ctx, target.ID, deliveryID, status, errorMessage, time.Since(started))
 		if updateErr != nil {
-			slog.Warn("SCM webhook delivery update failed", slog.Any("error", updateErr), slog.String("delivery_id", deliveryID))
+			slog.Warn("SCM webhook delivery update failed", slog.Int("webhook_id", target.ID), slog.Any("error", updateErr))
 		}
 	}()
 }
@@ -865,6 +865,6 @@ func (h *SCMItemLinksHandler) acceptIssueWebhookDelivery(w http.ResponseWriter, 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
 	if err := h.webhookRepo.CompleteDelivery(ctx, target.ID, deliveryID, "processed", "", 0); err != nil {
-		slog.Warn("issue webhook delivery update failed", slog.Any("error", err), slog.String("delivery_id", deliveryID))
+		slog.Warn("issue webhook delivery update failed", slog.Int("webhook_id", target.ID), slog.Any("error", err))
 	}
 }

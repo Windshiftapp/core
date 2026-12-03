@@ -187,7 +187,7 @@ func (r *IssueReconciler) flush(key IssueKey, generation int) {
 		for _, delivery := range deliveries {
 			if completeErr := r.complete(ctx, delivery.WebhookID, delivery.DeliveryID, status, errorMessage, elapsed); completeErr != nil {
 				slog.Warn("issue webhook delivery update failed",
-					slog.Any("error", completeErr), slog.String("delivery_id", delivery.DeliveryID))
+					slog.Any("error", completeErr), slog.Int("webhook_id", delivery.WebhookID))
 			}
 		}
 	}()
