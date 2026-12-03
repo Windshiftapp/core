@@ -133,6 +133,9 @@ func (s *AnalyticsService) resolveDataset(ctx context.Context, params ResolveDat
 		scope = workspaceAnalyticsScope(params.WorkspaceID)
 	}
 
+	// The summary counts and iterations are filled from the hydrated item rows in
+	// GetAnalyticsContext. Deriving them from a separate COUNT or ID scan could
+	// describe a different cohort than the one the report aggregates.
 	summary := DatasetSummary{
 		TotalItems: 0,
 		Iterations: []DatasetIteration{},
@@ -140,30 +143,6 @@ func (s *AnalyticsService) resolveDataset(ctx context.Context, params ResolveDat
 		DateTo:     params.EndDate.Format("2006-01-02"),
 		CohortMode: analyticsCohortMode(params),
 	}
-	if scope.empty() {
-		return &dataset{Summary: summary, Scope: datasetScope{}}, nil
-	}
-
-	total, err := s.countScopeItems(ctx, scope)
-	if err != nil {
-		return nil, fmt.Errorf("failed to count dataset items: %w", err)
-	}
-	if total == 0 {
-		return &dataset{Summary: summary, Scope: datasetScope{}}, nil
-	}
-	summary.TotalItems = total
-
-	iterationIDs, err := s.scopeIterationIDs(ctx, scope)
-	if err != nil {
-		return nil, fmt.Errorf("failed to extract iteration IDs: %w", err)
-	}
-	iterations, err := s.loadIterations(ctx, iterationIDs, params.StartDate, params.EndDate)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load iterations: %w", err)
-	}
-	summary.IterationCount = len(iterations)
-	summary.Iterations = iterations
-
 	return &dataset{Summary: summary, Scope: scope}, nil
 }
 
@@ -236,45 +215,6 @@ func (s *AnalyticsService) compileQLScope(
 		sqlArgs = append(sqlArgs, workspaceID)
 	}
 	return datasetScope{selectSQL: selectSQL, args: sqlArgs}, nil
-}
-
-func (s *AnalyticsService) countScopeItems(ctx context.Context, scope datasetScope) (int, error) {
-	var count int
-	if err := s.db.QueryRowContext(
-		ctx,
-		fmt.Sprintf(`SELECT COUNT(*) FROM (%s) cohort`, scope.selectSQL),
-		scope.args...,
-	).Scan(&count); err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
-func (s *AnalyticsService) scopeIterationIDs(ctx context.Context, scope datasetScope) ([]int, error) {
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT DISTINCT i.iteration_id
-		FROM items i
-		JOIN (%s) cohort ON cohort.id = i.id
-		WHERE i.iteration_id IS NOT NULL
-	`, scope.selectSQL), scope.args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	ids := make([]int, 0)
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan analytics iteration ID: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.Ints(ids)
-	return ids, nil
 }
 
 func (s *AnalyticsService) buildWorkspaceMap(ctx context.Context) (map[string]int, error) {

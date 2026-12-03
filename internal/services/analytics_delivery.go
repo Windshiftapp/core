@@ -132,6 +132,7 @@ type analyticsItem struct {
 	WorkspaceItemNumber int
 	Title               string
 	StatusID            int
+	IterationID         int
 	Status              string
 	CurrentCompleted    bool
 	DueDate             *time.Time
@@ -180,6 +181,28 @@ func (s *AnalyticsService) GetAnalyticsContext(ctx context.Context, params Resol
 	if err != nil {
 		return nil, err
 	}
+	// Derive the summary from the rows the report actually analyzed. A separate
+	// COUNT or ID scan could observe a different cohort between statements.
+	ds.Summary.TotalItems = len(data.Items)
+	iterationIDs := make([]int, 0, len(data.Items))
+	seenIterations := make(map[int]struct{}, len(data.Items))
+	for _, item := range data.Items {
+		if item.IterationID == 0 {
+			continue
+		}
+		if _, ok := seenIterations[item.IterationID]; ok {
+			continue
+		}
+		seenIterations[item.IterationID] = struct{}{}
+		iterationIDs = append(iterationIDs, item.IterationID)
+	}
+	iterations, err := s.loadIterations(ctx, iterationIDs, params.StartDate, params.EndDate)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load iterations: %w", err)
+	}
+	ds.Summary.IterationCount = len(iterations)
+	ds.Summary.Iterations = iterations
+
 	stalenessSettings, err := s.workItemStaleness.Get()
 	if err != nil {
 		return nil, err
@@ -273,7 +296,7 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 	statusRows.Close()
 
 	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT i.id, i.workspace_item_number, i.title, i.status_id,
+		SELECT i.id, i.workspace_item_number, i.title, i.status_id, i.iteration_id,
 		       i.due_date, i.assignee_id, i.priority_id, i.story_points,
 		       i.estimate_minutes, i.created_at, i.updated_at, i.last_active_at,
 		       COALESCE(st.name, ''), COALESCE(sc.is_completed, false)
@@ -288,11 +311,11 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 
 	for rows.Next() {
 		var item analyticsItem
-		var statusID, assigneeID, priorityID, estimateMinutes sql.NullInt64
+		var statusID, iterationID, assigneeID, priorityID, estimateMinutes sql.NullInt64
 		var storyPoints sql.NullFloat64
 		var dueDate, lastActiveAt sql.NullTime
 		if err := rows.Scan(
-			&item.ID, &item.WorkspaceItemNumber, &item.Title, &statusID,
+			&item.ID, &item.WorkspaceItemNumber, &item.Title, &statusID, &iterationID,
 			&dueDate, &assigneeID, &priorityID, &storyPoints,
 			&estimateMinutes, &item.CreatedAt, &item.UpdatedAt, &lastActiveAt,
 			&item.Status, &item.CurrentCompleted,
@@ -302,6 +325,9 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 		}
 		if statusID.Valid {
 			item.StatusID = int(statusID.Int64)
+		}
+		if iterationID.Valid {
+			item.IterationID = int(iterationID.Int64)
 		}
 		if dueDate.Valid {
 			due := dueDate.Time
@@ -326,6 +352,14 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 		return nil, fmt.Errorf("iterate analytics items: %w", err)
 	}
 	rows.Close()
+
+	// Keep history on the same membership the report hydrated. This statement
+	// re-evaluates the scope, so an item created or moved into the cohort since
+	// the item read is ignored rather than contributing events.
+	loadedItems := make(map[int]struct{}, len(data.Items))
+	for _, item := range data.Items {
+		loadedItems[item.ID] = struct{}{}
+	}
 
 	rows, err = s.db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT ih.item_id, ih.changed_at, ih.old_value, ih.new_value
@@ -353,6 +387,9 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 		}
 		at, ok := analyticsDBTime(changedAt)
 		if !ok {
+			continue
+		}
+		if _, loaded := loadedItems[event.ItemID]; !loaded {
 			continue
 		}
 		event.At = at
