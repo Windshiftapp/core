@@ -604,6 +604,9 @@ func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, 
 // rel="next" is authoritative even when the page looks full, which keeps a
 // server-side cap from silently truncating a cold import.
 func pageHasNext(headers http.Header, rowCount, requestedLimit int) bool {
+	if rowCount == 0 {
+		return false
+	}
 	if next, hasLink := paginationNext(headers); hasLink {
 		return next
 	}
@@ -734,7 +737,11 @@ func (g *GiteaProvider) ListRepoLabels(ctx context.Context, owner, repo string) 
 		for _, label := range pageRows {
 			labels = append(labels, label.toIssueLabel())
 		}
-		if !hasMorePages(headers, len(labels), len(pageRows), giteaMaxPageLimit) {
+		more, err := hasMorePages(headers, len(labels), len(pageRows), giteaMaxPageLimit)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
 			break
 		}
 	}
@@ -756,7 +763,11 @@ func (g *GiteaProvider) ListRepoMilestones(ctx context.Context, owner, repo stri
 		for _, milestone := range pageRows {
 			milestones = append(milestones, milestone.toIssueMilestone())
 		}
-		if !hasMorePages(headers, len(milestones), len(pageRows), giteaMaxPageLimit) {
+		more, err := hasMorePages(headers, len(milestones), len(pageRows), giteaMaxPageLimit)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
 			break
 		}
 	}

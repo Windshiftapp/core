@@ -14,8 +14,12 @@ var (
 	ErrInvalidWebhook           = errors.New("invalid webhook signature")
 	ErrWebhookUpdateUnsupported = errors.New("webhook update unsupported")
 	ErrProviderError            = errors.New("provider error")
-	ErrAlreadyExists            = errors.New("resource already exists")
-	ErrUserSCMNotConnected      = errors.New("user has not connected their SCM account")
+	// ErrPaginationInconsistent reports pagination metadata that cannot be
+	// reconciled with the returned rows, such as a total count promising rows
+	// that an empty page does not deliver. The read is retryable.
+	ErrPaginationInconsistent = errors.New("inconsistent pagination metadata")
+	ErrAlreadyExists          = errors.New("resource already exists")
+	ErrUserSCMNotConnected    = errors.New("user has not connected their SCM account")
 
 	// ErrRepositoryNotInWorkspace is returned by issue-sync helpers that take a
 	// workspaceRepositoryID together with a workspaceID when the repo does not

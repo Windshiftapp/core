@@ -3,6 +3,7 @@ package scm
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -127,14 +128,24 @@ func totalCount(header http.Header) (int, bool) {
 
 // hasMorePages prefers the Link header, then X-Total-Count (Forgejo emits the
 // count without a Link header for labels and milestones), then a full page.
-func hasMorePages(header http.Header, accumulated, pageRows, requestedLimit int) bool {
+// An empty page is terminal: a concurrent insert can make the total count exceed
+// the pages actually returned, and continuing would issue GETs forever. When
+// that happens the read is incomplete, so it fails as retryable instead of
+// silently returning part of the collection.
+func hasMorePages(header http.Header, accumulated, pageRows, requestedLimit int) (bool, error) {
+	if pageRows == 0 {
+		if total, ok := totalCount(header); ok && accumulated < total {
+			return false, fmt.Errorf("%w: empty page after %d of %d rows", ErrPaginationInconsistent, accumulated, total)
+		}
+		return false, nil
+	}
 	if next, hasLink := paginationNext(header); hasLink {
-		return next
+		return next, nil
 	}
 	if total, ok := totalCount(header); ok {
-		return accumulated < total
+		return accumulated < total, nil
 	}
-	return pageRows == requestedLimit
+	return pageRows == requestedLimit, nil
 }
 
 // paginationNext reports whether the response announced a next page. hasLink
