@@ -34,13 +34,6 @@
   } = $props();
 
   const totalSteps = 5;
-  const steps = $derived([
-    { number: 1, key: 'language', label: t('setup.stepLanguage') },
-    { number: 2, key: 'admin', label: t('setup.stepAdmin') },
-    { number: 3, key: 'modules', label: t('setup.stepModules') },
-    { number: 4, key: 'source', label: t('setup.stepSourceControl') },
-    { number: 5, key: 'workspace', label: t('setup.stepWorkspace') },
-  ]);
 
   let currentStep = $state(continuation ? Math.min(totalSteps, Math.max(4, resumeStep || 4)) : 1);
   let submitting = $state(false);
@@ -598,38 +591,13 @@
           <p class="text-base sm:text-lg text-ds-text-subtle" >{t('setup.setupMessage')}</p>
         </div>
 
-        <!-- Progress + step rail -->
-        <div class="mb-6 rounded-lg border p-3 sm:p-4 bg-ds-surface-raised border-ds-border" >
+        <!-- Progress -->
+        <div class="mb-8">
           <div class="flex items-center justify-between mb-2">
-            <span class="text-sm font-medium text-ds-text" >{t('setup.setupProgress')}</span>
-            <span class="text-sm text-ds-text-subtle" >{t('setup.step')} {currentStep} {t('setup.of')} {totalSteps}</span>
+            <span class="text-sm font-medium text-ds-text">{t('setup.setupProgress')}</span>
+            <span class="text-sm text-ds-text-subtle">{t('setup.step')} {currentStep} {t('setup.of')} {totalSteps}</span>
           </div>
           <Progress value={progressPercentage} />
-          <div class="hidden sm:flex items-start justify-between gap-1 mt-3">
-            {#each steps as step (step.key)}
-              <div class="flex-1 flex flex-col items-center text-center gap-1">
-                <div
-                  class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold border"
-                  style={step.number < currentStep
-                    ? 'background-color: var(--ds-interactive); border-color: var(--ds-interactive); color: white;'
-                    : step.number === currentStep
-                      ? 'background-color: var(--ds-surface-information); border-color: var(--ds-interactive); color: var(--ds-text-information);'
-                      : 'background-color: var(--ds-surface); border-color: var(--ds-border); color: var(--ds-text-subtle);'}
-                >
-                  {#if step.number < currentStep}
-                    <Check class="w-3.5 h-3.5" />
-                  {:else}
-                    {step.number}
-                  {/if}
-                </div>
-                <span
-                  class="text-[11px] leading-tight"
-                  style={step.number === currentStep ? 'color: var(--ds-text); font-weight: 600;' : 'color: var(--ds-text-subtle);'}
-                >{step.label}</span>
-              </div>
-            {/each}
-          </div>
-          <div class="sm:hidden text-xs mt-2 text-ds-text-subtle" >{steps[currentStep - 1]?.label}</div>
         </div>
 
         {#if error}
