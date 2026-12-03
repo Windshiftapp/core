@@ -71,40 +71,48 @@ func NormalizeContextPath(contextPath string) string {
 }
 
 // Client returns an HTTP client for the internal listener that pins certPath
-// when set. The transport is cloned from the default and has its proxy
-// disabled: the internal listener is always dialed directly, even when the bind
-// is a non-loopback address that HTTP_PROXY would otherwise capture.
+// when set. Both branches dial the listener directly: the plain transport
+// disables the proxy environment, and the pinned transport uses a zero-value
+// transport with no proxy.
 func Client(certPath string, timeout time.Duration) (*http.Client, error) {
+	if strings.TrimSpace(certPath) == "" {
+		return &http.Client{Timeout: timeout, Transport: internalTransport()}, nil
+	}
+	leaf, err := loadLeafCertificate(certPath)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion:         tls.VersionTLS12,
+				InsecureSkipVerify: true, //nolint:gosec // pinned in VerifyConnection
+				VerifyConnection: func(cs tls.ConnectionState) error {
+					if len(cs.PeerCertificates) == 0 {
+						return errors.New("internal TLS: server presented no certificate")
+					}
+					if !cs.PeerCertificates[0].Equal(leaf) {
+						return errors.New("internal TLS: presented certificate does not match the configured certificate")
+					}
+					return nil
+				},
+			},
+		},
+	}, nil
+}
+
+// internalTransport clones the default transport with the proxy disabled: the
+// internal listener is always dialed directly, even when the bind is a
+// non-loopback address that HTTP_PROXY would otherwise capture.
+func internalTransport() *http.Transport {
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
-		return nil, errors.New("internal HTTP: http.DefaultTransport is not *http.Transport")
+		return &http.Transport{}
 	}
 	transport := defaultTransport.Clone()
 	transport.Proxy = nil
-
-	if strings.TrimSpace(certPath) != "" {
-		leaf, err := loadLeafCertificate(certPath)
-		if err != nil {
-			return nil, err
-		}
-		transport.TLSClientConfig = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			// codeql[go/disabled-certificate-check] standard verification is
-			// replaced by an exact leaf pin in VerifyConnection.
-			InsecureSkipVerify: true, //nolint:gosec // pinned in VerifyConnection
-			VerifyConnection: func(cs tls.ConnectionState) error {
-				if len(cs.PeerCertificates) == 0 {
-					return errors.New("internal TLS: server presented no certificate")
-				}
-				if !cs.PeerCertificates[0].Equal(leaf) {
-					return errors.New("internal TLS: presented certificate does not match the configured certificate")
-				}
-				return nil
-			},
-		}
-	}
-
-	return &http.Client{Timeout: timeout, Transport: transport}, nil
+	return transport
 }
 
 func loadLeafCertificate(certPath string) (*x509.Certificate, error) {
