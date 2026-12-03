@@ -19,10 +19,11 @@ services:
         soft: 65536
         hard: 65536
     ports:
-      # Host-side bind address and port (default: all interfaces). Restricts
-      # where the published port is reachable; independent of HOST, which binds
+      # Host-side bind address and port. When BIND_ADDRESS is unset, Docker's
+      # configured default bind address applies (the original behavior);
+      # setting it prepends that address. Independent of HOST, which binds
       # inside the container. See deploy/bind-address.md.
-      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8080}:8080"
+      - "${BIND_ADDRESS:+${BIND_ADDRESS}:}${PORT:-8080}:8080"
     environment:
       - BASE_URL=https://${DOMAIN}
       - PORT=8080

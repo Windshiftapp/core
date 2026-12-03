@@ -146,18 +146,20 @@ func main() {
 			certPath = cfg.TLSCertPath
 		}
 		tuiClient, clientErr := internalhttp.Client(certPath, 10*time.Second)
-		if clientErr != nil {
-			slog.Error("failed to build internal TUI client", "error", clientErr)
-		}
-
-		if cfg.DB.PostgresConn != "" {
+		switch {
+		case clientErr != nil:
+			// Never fall back to the default transport: it would drop the leaf
+			// pin and route authenticated TUI requests through an outbound
+			// proxy. Skip the SSH server instead.
+			slog.Error("SSH TUI disabled: failed to build internal client", "error", clientErr)
+		case cfg.DB.PostgresConn != "":
 			sshDB, err = database.NewDatabase("postgres", cfg.DB.PostgresConn, config.SSHDatabaseMaxConnections, cfg.DB.MaxWriteConns)
-		} else {
+		default:
 			sshDB, err = database.NewDatabase("sqlite3", cfg.DB.SQLitePath, config.SSHDatabaseMaxConnections, cfg.DB.MaxWriteConns)
 		}
 		if err != nil {
 			slog.Error("failed to create SSH database connection", "error", err)
-		} else {
+		} else if clientErr == nil {
 			if registerErr := srv.RegisterDatabasePool("ssh", sshDB); registerErr != nil {
 				slog.Warn("failed to register SSH database pool for diagnostics", "error", registerErr)
 			}
@@ -198,7 +200,7 @@ func main() {
 		}
 	}
 
-	if cfg.SSH.Enabled {
+	if sshServer != nil {
 		slog.Info("SSH TUI available", "command", "ssh "+cfg.SSH.Host+" -p "+cfg.SSH.Port)
 	}
 

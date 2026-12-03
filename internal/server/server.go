@@ -2477,7 +2477,11 @@ func (s *Server) Start() error {
 	// them) so a bracketed IPv6 literal like [::1] is not double-bracketed; an
 	// empty host (the default) yields the wildcard bind ":port". An unavailable
 	// address fails here instead of silently widening the bind.
-	addr := net.JoinHostPort(utils.NormalizeBindHost(s.config.Host), s.config.Port)
+	host := utils.NormalizeBindHost(s.config.Host)
+	if s.config.Host != "" && host == "" {
+		return fmt.Errorf("invalid bind host %q: normalizes to the empty wildcard", s.config.Host)
+	}
+	addr := net.JoinHostPort(host, s.config.Port)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("failed to listen on %s: %w", addr, err)
