@@ -16,6 +16,7 @@ import (
 	"windshift/internal/repository"
 	"windshift/internal/sanitize"
 	"windshift/internal/scm"
+	"windshift/internal/scmhooks"
 	"windshift/internal/services"
 	"windshift/internal/sso"
 	"windshift/internal/utils"
@@ -30,7 +31,16 @@ type SCMItemLinksHandler struct {
 	credResolver      *scm.CredentialResolver
 	permissionService *services.PermissionService
 	baseURL           string
+	issueReconciler   *scmhooks.IssueReconciler
 }
+
+// Errors returned when a managed webhook cannot be provisioned.
+var (
+	// ErrManagedWebhookUnsupported marks providers whose hooks stay manual.
+	ErrManagedWebhookUnsupported = errors.New("connection cannot manage repository webhooks")
+	// ErrWebhookCallbackUnavailable marks a deployment without a public URL.
+	ErrWebhookCallbackUnavailable = errors.New("no public callback URL is configured (BASE_URL)")
+)
 
 // getItemURL constructs the URL to an item based on the request context
 func getItemURL(r *http.Request, workspaceID, itemID int) string {
@@ -111,6 +121,27 @@ func NewSCMItemLinksHandler(db database.Database, encryption *sso.SecretEncrypti
 		credResolver:      scm.NewCredentialResolver(db, encryption, pools...),
 		permissionService: permissionService,
 		baseURL:           strings.TrimRight(baseURL, "/"),
+	}
+}
+
+// SetIssueSync connects issue sync so inbound issue webhooks reconcile just
+// the affected issue. Call before serving traffic; a nil service disables the
+// issue-event path and leaves deliveries as accepted no-ops.
+func (h *SCMItemLinksHandler) SetIssueSync(service *scm.IssueSyncService) {
+	if service == nil {
+		return
+	}
+	h.issueReconciler = scmhooks.NewIssueReconciler(scmhooks.IssueReconcilerOptions{
+		SyncIssue: service.SyncIssueByNumber,
+		Complete:  h.webhookRepo.CompleteDelivery,
+	})
+}
+
+// StopIssueReconciler cancels pending issue bursts and waits for in-flight
+// reconciliations during shutdown.
+func (h *SCMItemLinksHandler) StopIssueReconciler() {
+	if h.issueReconciler != nil {
+		h.issueReconciler.Stop()
 	}
 }
 
