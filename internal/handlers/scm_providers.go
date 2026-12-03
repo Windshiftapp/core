@@ -11,41 +11,56 @@ import (
 	"windshift/internal/database"
 	"windshift/internal/logger"
 	"windshift/internal/models"
+	"windshift/internal/repository"
 	"windshift/internal/sanitize"
 	"windshift/internal/scm"
+	"windshift/internal/scmhooks"
+	"windshift/internal/services"
 	"windshift/internal/sso"
 	"windshift/internal/utils"
 )
 
 // SCMProviderHandler handles SCM provider management endpoints
 type SCMProviderHandler struct {
-	httpClients *scm.HTTPClientPool
-	db          database.Database
-	encryption  *sso.SecretEncryption
-	baseURL     string
+	httpClients      *scm.HTTPClientPool
+	db               database.Database
+	encryption       *sso.SecretEncryption
+	baseURL          string
+	githubAPIBaseURL string
+	githubWebBaseURL string
+	githubStateRepo  *repository.SCMGitHubAppStateRepository
+	githubRepo       *repository.SCMGitHubAppRepository
+	webhookRepo      *repository.SCMWebhookRepository
+	settings         *repository.SystemSettingRepository
+	permissions      *services.PermissionService
 }
 
 // SCMProviderResponse represents a provider for API responses (without secrets)
 type SCMProviderResponse struct {
-	ID                       int                    `json:"id"`
-	Slug                     string                 `json:"slug"`
-	Name                     string                 `json:"name"`
-	ProviderType             models.SCMProviderType `json:"provider_type"`
-	AuthMethod               models.SCMAuthMethod   `json:"auth_method"`
-	Enabled                  bool                   `json:"enabled"`
-	IsDefault                bool                   `json:"is_default"`
-	BaseURL                  string                 `json:"base_url,omitempty"`
-	OAuthClientID            string                 `json:"oauth_client_id,omitempty"`
-	HasOAuthClientSecret     bool                   `json:"has_oauth_client_secret"`
-	HasPAT                   bool                   `json:"has_pat"`
-	GitHubAppID              string                 `json:"github_app_id,omitempty"`
-	HasGitHubAppPrivateKey   bool                   `json:"has_github_app_private_key"`
-	GitHubAppInstallationID  string                 `json:"github_app_installation_id,omitempty"`
-	GitHubOrgID              *int64                 `json:"github_org_id,omitempty"`
-	Scopes                   string                 `json:"scopes"`
-	WorkspaceRestrictionMode string                 `json:"workspace_restriction_mode"` // 'unrestricted' or 'restricted'
-	CreatedAt                time.Time              `json:"created_at"`
-	UpdatedAt                time.Time              `json:"updated_at"`
+	ID                         int                    `json:"id"`
+	Slug                       string                 `json:"slug"`
+	Name                       string                 `json:"name"`
+	ProviderType               models.SCMProviderType `json:"provider_type"`
+	AuthMethod                 models.SCMAuthMethod   `json:"auth_method"`
+	Enabled                    bool                   `json:"enabled"`
+	IsDefault                  bool                   `json:"is_default"`
+	BaseURL                    string                 `json:"base_url,omitempty"`
+	OAuthClientID              string                 `json:"oauth_client_id,omitempty"`
+	HasOAuthClientSecret       bool                   `json:"has_oauth_client_secret"`
+	HasPAT                     bool                   `json:"has_pat"`
+	GitHubAppID                string                 `json:"github_app_id,omitempty"`
+	HasGitHubAppPrivateKey     bool                   `json:"has_github_app_private_key"`
+	GitHubAppInstallationID    string                 `json:"github_app_installation_id,omitempty"`
+	GitHubOrgID                *int64                 `json:"github_org_id,omitempty"`
+	GitHubAppSlug              string                 `json:"github_app_slug,omitempty"`
+	GitHubAppHTMLURL           string                 `json:"github_app_html_url,omitempty"`
+	GitHubAppOwnerLogin        string                 `json:"github_app_owner_login,omitempty"`
+	GitHubAppInstallationLogin string                 `json:"github_app_installation_login,omitempty"`
+	HasGitHubAppWebhookSecret  bool                   `json:"has_github_app_webhook_secret"`
+	Scopes                     string                 `json:"scopes"`
+	WorkspaceRestrictionMode   string                 `json:"workspace_restriction_mode"` // 'unrestricted' or 'restricted'
+	CreatedAt                  time.Time              `json:"created_at"`
+	UpdatedAt                  time.Time              `json:"updated_at"`
 }
 
 // NewSCMProviderHandler creates a new SCM provider handler.
@@ -64,11 +79,23 @@ func NewSCMProviderHandler(db database.Database, sessionSecret, baseURL string, 
 		pool = scm.NewHTTPClientPool()
 	}
 	return &SCMProviderHandler{
-		httpClients: pool,
-		db:          db,
-		encryption:  sso.NewSecretEncryption(sessionSecret),
-		baseURL:     baseURL,
+		httpClients:      pool,
+		db:               db,
+		encryption:       sso.NewSecretEncryption(sessionSecret),
+		baseURL:          baseURL,
+		githubAPIBaseURL: scm.GitHubAPIURL,
+		githubWebBaseURL: "https://github.com",
+		githubStateRepo:  repository.NewSCMGitHubAppStateRepository(db),
+		githubRepo:       repository.NewSCMGitHubAppRepository(db),
+		webhookRepo:      repository.NewSCMWebhookRepository(db),
+		settings:         repository.NewSystemSettingRepository(db),
 	}
+}
+
+// SetPermissionService wires the shared permission service used to re-check
+// admin rights on browser callbacks, where OptionalAuth cannot enforce them.
+func (h *SCMProviderHandler) SetPermissionService(permissions *services.PermissionService) {
+	h.permissions = permissions
 }
 
 // GetEncryption returns the encryption service for use by other handlers
@@ -402,6 +429,18 @@ func (h *SCMProviderHandler) DeleteProvider(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
+
+	hasManaged, err := h.webhookRepo.HasManagedForProvider(r.Context(), id)
+	if err != nil {
+		respondInternalError(w, r, err)
+		return
+	}
+	if hasManaged {
+		respondConflict(w, r, "Remove managed source-control webhooks from this provider's workspaces before deleting it.")
+		return
+	}
 
 	result, err := h.db.ExecWrite("DELETE FROM scm_providers WHERE id = ?", id)
 	if err != nil {
@@ -572,6 +611,11 @@ type providerRowScanResult struct {
 	GHAppKeyEnc              sql.NullString
 	GHAppInstallID           sql.NullString
 	GHOrgID                  sql.NullInt64
+	GHAppSlug                sql.NullString
+	GHAppHTMLURL             sql.NullString
+	GHAppOwnerLogin          sql.NullString
+	GHAppInstallationLogin   sql.NullString
+	GHAppWebhookSecretEnc    sql.NullString
 	WorkspaceRestrictionMode sql.NullString
 }
 
@@ -581,6 +625,8 @@ func (r *providerRowScanResult) scanDestinations() []any {
 		&r.Provider.ID, &r.Provider.Slug, &r.Provider.Name, &r.Provider.ProviderType, &r.Provider.AuthMethod,
 		&r.Provider.Enabled, &r.Provider.IsDefault, &r.BaseURL, &r.OAuthClientID, &r.OAuthClientSecretEnc,
 		&r.PATEnc, &r.GHAppID, &r.GHAppKeyEnc, &r.GHAppInstallID, &r.GHOrgID,
+		&r.GHAppSlug, &r.GHAppHTMLURL, &r.GHAppOwnerLogin, &r.GHAppInstallationLogin,
+		&r.GHAppWebhookSecretEnc,
 		&r.Provider.Scopes, &r.WorkspaceRestrictionMode, &r.Provider.CreatedAt, &r.Provider.UpdatedAt,
 	}
 }
@@ -594,24 +640,29 @@ func (r *providerRowScanResult) toResponse() SCMProviderResponse {
 	}
 
 	resp := SCMProviderResponse{
-		ID:                       r.Provider.ID,
-		Slug:                     r.Provider.Slug,
-		Name:                     r.Provider.Name,
-		ProviderType:             r.Provider.ProviderType,
-		AuthMethod:               r.Provider.AuthMethod,
-		Enabled:                  r.Provider.Enabled,
-		IsDefault:                r.Provider.IsDefault,
-		BaseURL:                  r.BaseURL.String,
-		OAuthClientID:            r.OAuthClientID.String,
-		HasOAuthClientSecret:     r.OAuthClientSecretEnc.Valid && r.OAuthClientSecretEnc.String != "",
-		HasPAT:                   r.PATEnc.Valid && r.PATEnc.String != "",
-		GitHubAppID:              r.GHAppID.String,
-		HasGitHubAppPrivateKey:   r.GHAppKeyEnc.Valid && r.GHAppKeyEnc.String != "",
-		GitHubAppInstallationID:  r.GHAppInstallID.String,
-		Scopes:                   r.Provider.Scopes,
-		WorkspaceRestrictionMode: restrictionMode,
-		CreatedAt:                r.Provider.CreatedAt,
-		UpdatedAt:                r.Provider.UpdatedAt,
+		ID:                         r.Provider.ID,
+		Slug:                       r.Provider.Slug,
+		Name:                       r.Provider.Name,
+		ProviderType:               r.Provider.ProviderType,
+		AuthMethod:                 r.Provider.AuthMethod,
+		Enabled:                    r.Provider.Enabled,
+		IsDefault:                  r.Provider.IsDefault,
+		BaseURL:                    r.BaseURL.String,
+		OAuthClientID:              r.OAuthClientID.String,
+		HasOAuthClientSecret:       r.OAuthClientSecretEnc.Valid && r.OAuthClientSecretEnc.String != "",
+		HasPAT:                     r.PATEnc.Valid && r.PATEnc.String != "",
+		GitHubAppID:                r.GHAppID.String,
+		HasGitHubAppPrivateKey:     r.GHAppKeyEnc.Valid && r.GHAppKeyEnc.String != "",
+		GitHubAppInstallationID:    r.GHAppInstallID.String,
+		GitHubAppSlug:              r.GHAppSlug.String,
+		GitHubAppHTMLURL:           r.GHAppHTMLURL.String,
+		GitHubAppOwnerLogin:        r.GHAppOwnerLogin.String,
+		GitHubAppInstallationLogin: r.GHAppInstallationLogin.String,
+		HasGitHubAppWebhookSecret:  r.GHAppWebhookSecretEnc.Valid && r.GHAppWebhookSecretEnc.String != "",
+		Scopes:                     r.Provider.Scopes,
+		WorkspaceRestrictionMode:   restrictionMode,
+		CreatedAt:                  r.Provider.CreatedAt,
+		UpdatedAt:                  r.Provider.UpdatedAt,
 	}
 
 	if r.GHOrgID.Valid {
@@ -627,6 +678,8 @@ const providerListQuery = `
 		   base_url, oauth_client_id, oauth_client_secret_encrypted,
 		   personal_access_token_encrypted, github_app_id,
 		   github_app_private_key_encrypted, github_app_installation_id, github_org_id,
+		   github_app_slug, github_app_html_url, github_app_owner_login, github_app_installation_login,
+		   github_app_webhook_secret_encrypted,
 		   scopes, workspace_restriction_mode, created_at, updated_at
 	FROM scm_providers`
 

@@ -104,6 +104,12 @@
   /** @type {Record<string, string>} */
   let formErrors = $state({});
 
+  // Automatic GitHub App provisioning state
+  let githubSetupOrg = $state('');
+  let githubSetupBusy = $state(false);
+  let githubSetupError = $state('');
+  let githubInstallBusyId = $state(null);
+
   // GitHub App discovery state
   let discoveredInstallations = $state([]);
   let discoveringInstallations = $state(false);
@@ -124,6 +130,18 @@
     const params = new URLSearchParams(window.location.search);
     if (params.get('oauth') === 'error') {
       error = params.get('message') || t('settings.scmProviders.oauthCallbackError');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    const githubOutcome = params.get('github_app');
+    if (githubOutcome) {
+      if (githubOutcome === 'connected') {
+        successToast(t('settings.scmProviders.githubSetupConnected'), t('settings.scmProviders.githubSetupTitle'));
+      } else if (githubOutcome === 'pending') {
+        successToast(t('settings.scmProviders.githubSetupPending'), t('settings.scmProviders.githubSetupTitle'));
+      } else {
+        const code = params.get('code') || 'unknown';
+        error = `${t('settings.scmProviders.githubSetupFailed')} (${code})`;
+      }
       window.history.replaceState({}, '', window.location.pathname);
     }
     await loadProviders();
@@ -169,6 +187,9 @@
     discoveredInstallations = [];
     discoveringInstallations = false;
     discoveryError = null;
+    githubSetupOrg = '';
+    githubSetupError = '';
+    githubSetupBusy = false;
     showCreateModal = true;
   }
 
@@ -336,6 +357,44 @@
     }
   }
 
+  async function createGitHubAppAutomatically() {
+    githubSetupBusy = true;
+    githubSetupError = '';
+    try {
+      const result = await scmProviders.startGitHubAppManifest({
+        organization: githubSetupOrg.trim(),
+        flow: 'settings',
+      });
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = result.action_url;
+      form.style.display = 'none';
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = 'manifest';
+      input.value = JSON.stringify(result.manifest);
+      form.appendChild(input);
+      document.body.appendChild(form);
+      form.submit();
+    } catch (err) {
+      console.error('Failed to start GitHub App registration:', err);
+      githubSetupError = err?.message || t('settings.scmProviders.githubSetupFailed');
+      githubSetupBusy = false;
+    }
+  }
+
+  async function installGitHubApp(provider) {
+    githubInstallBusyId = provider.id;
+    try {
+      const result = await scmProviders.startGitHubAppInstall(provider.id, { flow: 'settings' });
+      window.location.assign(result.install_url);
+    } catch (err) {
+      console.error('Failed to start GitHub App installation:', err);
+      errorToast(err?.message || t('settings.scmProviders.githubInstallFailed'));
+      githubInstallBusyId = null;
+    }
+  }
+
   async function discoverGitHubAppInstallations() {
     if (!formData.github_app_id || !formData.github_app_private_key) {
       discoveryError = 'App ID and Private Key are required for discovery';
@@ -473,6 +532,10 @@
                   <span>•</span>
                   <span class="truncate max-w-xs">{provider.base_url}</span>
                 {/if}
+                {#if provider.auth_method === 'github_app' && provider.github_app_installation_login}
+                  <span>•</span>
+                  <span>{t('settings.scmProviders.githubInstalledOn', { account: provider.github_app_installation_login })}</span>
+                {/if}
               </div>
               {#if provider.auth_method === 'pat'}
                 <!-- PAT Configuration Status -->
@@ -493,6 +556,11 @@
             </div>
           </div>
           <div class="flex items-center space-x-2">
+            {#if provider.auth_method === 'github_app' && provider.github_app_id && !provider.github_app_installation_id}
+              <Button variant="secondary" size="sm" onclick={() => installGitHubApp(provider)} disabled={githubInstallBusyId === provider.id} loading={githubInstallBusyId === provider.id}>
+                {t('settings.scmProviders.githubInstallApp')}
+              </Button>
+            {/if}
             {#if provider.auth_method !== 'oauth'}
               <Button variant="ghost" size="sm" title={`${t('connections.testConnection')}: ${provider.name}`} onclick={() => testConnection(provider.id)} disabled={testLoading} dataTestid={`scm-provider-test-${provider.id}`}>
                 <TestTube class="w-4 h-4" />
@@ -634,6 +702,24 @@
       <!-- GitHub App Settings -->
       {#if formData.auth_method === 'github_app'}
         {@render callbackUrlBlock()}
+
+        {#if !editingProvider}
+          <div class="p-3 rounded-lg border space-y-3 bg-ds-surface border-ds-interactive">
+            <div>
+              <h4 class="text-sm font-medium text-ds-text">{t('settings.scmProviders.githubSetupTitle')}</h4>
+              <p class="text-xs mt-1 text-ds-text-subtle">{t('settings.scmProviders.githubSetupHelp')}</p>
+            </div>
+            <FormField label={t('settings.scmProviders.githubOrganizationOptional')} helper={t('settings.scmProviders.githubOrganizationHelp')}>
+              <Input bind:value={githubSetupOrg} placeholder="windshift-hq" />
+            </FormField>
+            {#if githubSetupError}
+              <AlertBox type="error" size="sm">{githubSetupError}</AlertBox>
+            {/if}
+            <Button type="button" variant="primary" size="sm" onclick={createGitHubAppAutomatically} disabled={githubSetupBusy} loading={githubSetupBusy}>
+              {t('settings.scmProviders.githubCreateApp')}
+            </Button>
+          </div>
+        {/if}
 
         <FormField label={t('settings.scmProviders.githubAppId')} error={formErrors.github_app_id}>
           <Input bind:value={formData.github_app_id} />

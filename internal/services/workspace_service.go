@@ -13,9 +13,15 @@ import (
 	"windshift/internal/database"
 	"windshift/internal/models"
 	"windshift/internal/repository"
+	"windshift/internal/scmhooks"
 )
 
 var ErrWorkspaceHasProtectedIntegrationLinks = errors.New("workspace has provider-managed integration links")
+
+// ErrWorkspaceHasManagedWebhooks blocks deletion while a linked repository has
+// a remote GitHub hook; the admin must disconnect/remove it first so the hook
+// can be cleaned up with its credentials.
+var ErrWorkspaceHasManagedWebhooks = errors.New("workspace has managed source-control webhooks")
 
 // ErrPersonalWorkspaceDeactivation guards baseline provisioning: the owner
 // cannot deactivate a personal workspace, only offboarding/SCIM flows may.
@@ -617,6 +623,8 @@ func nullableUpdateValue[T any](update NullableUpdate[T]) any {
 
 // Delete removes a workspace by ID.
 func (s *WorkspaceService) Delete(id int) error {
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
 	if err := database.WithTx(s.db, func(tx database.Tx) error {
 		exists, err := s.repo.LockForDeleteTx(tx, id)
 		if err != nil {
@@ -635,6 +643,14 @@ func (s *WorkspaceService) Delete(id int) error {
 		}
 		if hasProtectedLinks {
 			return ErrWorkspaceHasProtectedIntegrationLinks
+		}
+
+		hasManagedWebhooks, err := repository.NewSCMWebhookRepository(s.db).HasManagedForWorkspaceTx(context.Background(), tx, id)
+		if err != nil {
+			return err
+		}
+		if hasManagedWebhooks {
+			return ErrWorkspaceHasManagedWebhooks
 		}
 
 		// Remove SLA configuration first so goal targets are gone before the

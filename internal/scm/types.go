@@ -214,6 +214,12 @@ type OAuthTokens struct {
 	Scope        string     `json:"scope,omitempty"`
 }
 
+// WebhookUpdater is implemented by providers that can update an existing
+// webhook in place. Rotation uses it to avoid orphaning the previous hook.
+type WebhookUpdater interface {
+	UpdateWebhook(ctx context.Context, owner, repo, webhookID string, opts WebhookOptions) error
+}
+
 // WebhookRegistration represents a registered webhook
 type WebhookRegistration struct {
 	ID        string    `json:"id"`
@@ -261,6 +267,7 @@ type ProviderConfig struct {
 // GitHubAppInstallation represents a GitHub App installation
 type GitHubAppInstallation struct {
 	ID               int64  `json:"id"`
+	AppID            int64  `json:"app_id,omitempty"`
 	AccountLogin     string `json:"account_login"`
 	AccountType      string `json:"account_type"` // "Organization" or "User"
 	AccountID        int64  `json:"account_id"`
@@ -348,6 +355,10 @@ type GitHubAppProvider interface {
 
 	// ListAppInstallations lists all installations for the GitHub App
 	ListAppInstallations(ctx context.Context) ([]GitHubAppInstallation, error)
+
+	// GetAppInstallation fetches one installation by ID and verifies it belongs
+	// to this app. Used to validate the spoofable installation_id on setup URLs.
+	GetAppInstallation(ctx context.Context, installationID int64) (*GitHubAppInstallation, error)
 
 	// GetInstallationAccessToken gets an access token for a specific installation
 	GetInstallationAccessToken(ctx context.Context, installationID int64) (string, *time.Time, error)

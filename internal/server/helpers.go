@@ -342,7 +342,7 @@ func createSecurityHeadersWithTrust(enableHTTPS bool, trust utils.TrustPolicy, j
 				"frame-ancestors " + frameAncestors + "; " +
 				"frame-src 'self'; " +
 				"base-uri 'self'; " +
-				"form-action 'self'"
+				"form-action 'self' https://github.com"
 			w.Header().Set("Content-Security-Policy", csp)
 
 			permissionsPolicy := "geolocation=(), microphone=(), camera=(), payment=(), usb=()"

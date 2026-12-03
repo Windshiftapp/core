@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS scm_providers (
 	github_app_private_key_encrypted TEXT,
 	github_app_installation_id TEXT,
 	github_org_id BIGINT,                         -- Stable org ID for GitHub App discovery (survives org renames)
+	github_app_slug TEXT,                         -- GitHub App URL slug, used for the install URL
+	github_app_html_url TEXT,                     -- Canonical GitHub App page (github.com/apps/<slug>)
+	github_app_owner_login TEXT,                  -- Account that owns the app registration
+	github_app_installation_login TEXT,           -- Account the app is installed on
+	github_app_webhook_secret_encrypted TEXT,     -- Encrypted manifest-generated webhook secret
 	-- OAuth token storage (after OAuth flow completion - DEPRECATED, use workspace_scm_connections)
 	oauth_access_token_encrypted TEXT,
 	oauth_refresh_token_encrypted TEXT,
@@ -37,6 +42,26 @@ CREATE TABLE IF NOT EXISTS scm_providers (
 CREATE INDEX IF NOT EXISTS idx_scm_providers_type ON scm_providers(provider_type);
 CREATE INDEX IF NOT EXISTS idx_scm_providers_enabled ON scm_providers(enabled);
 CREATE INDEX IF NOT EXISTS idx_scm_providers_default ON scm_providers(is_default);
+
+-- One-time state for the GitHub App Manifest and installation handshakes.
+-- The plaintext state travels through GitHub; only its SHA-256 hash is stored.
+CREATE TABLE IF NOT EXISTS scm_github_app_setup_states (
+	id SERIAL PRIMARY KEY,
+	state_hash TEXT NOT NULL UNIQUE,
+	provider_id INTEGER NOT NULL,
+	user_id INTEGER NOT NULL,
+	action TEXT NOT NULL,                         -- 'manifest' | 'install'
+	flow TEXT NOT NULL,                           -- 'setup' | 'settings'
+	consumed_at TIMESTAMPTZ,
+	created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+	expires_at TIMESTAMPTZ NOT NULL,
+	FOREIGN KEY (provider_id) REFERENCES scm_providers(id) ON DELETE CASCADE,
+	FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_scm_github_app_setup_states_expires
+	ON scm_github_app_setup_states(expires_at);
+
 
 -- SCM OAuth State Tokens (temporary storage for OAuth flow)
 -- Similar to sso_state_tokens

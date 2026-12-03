@@ -27,6 +27,7 @@ type SCMItemLinksHandler struct {
 	encryption        *sso.SecretEncryption
 	syncService       *scm.SyncService
 	webhookRepo       *repository.SCMWebhookRepository
+	credResolver      *scm.CredentialResolver
 	permissionService *services.PermissionService
 	baseURL           string
 }
@@ -107,6 +108,7 @@ func NewSCMItemLinksHandler(db database.Database, encryption *sso.SecretEncrypti
 		encryption:        encryption,
 		syncService:       scm.NewSyncService(db, encryption, pools...),
 		webhookRepo:       repository.NewSCMWebhookRepository(db),
+		credResolver:      scm.NewCredentialResolver(db, encryption, pools...),
 		permissionService: permissionService,
 		baseURL:           strings.TrimRight(baseURL, "/"),
 	}

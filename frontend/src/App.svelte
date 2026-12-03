@@ -46,6 +46,10 @@
   let setupLoading = $state(true);
   let appInitialized = $state(false);
   let showWelcomeAssistant = $state(false);
+  let setupContinuation = $state(false);
+  let setupResumeStep = $state(1);
+  let setupWizardState = $state(null);
+  let setupWizardCheckedFor = null;
   let startupError = $state('');
   let startupSlow = $state(false);
   let i18nReady = $state(false);
@@ -142,6 +146,7 @@
       if (!setupCompleted) {
         moduleSettings.ensureLoaded();
       } else if ($authStore.isAuthenticated) {
+        void checkSetupWizardState();
         // An OAuth callback just landed here: send the user back to the
         // page that started the flow (replaces the callback redirect entry).
         const oauthReturn = consumeOAuthReturnURL(window.location.search);
@@ -234,6 +239,7 @@
       showLoginDialog = false;
       appInitialized = true;
       void prepareAuthenticatedShellUI(authStore.currentUser?.id);
+      void checkSetupWizardState();
     } else if (
       authenticatedShellUIAudience !== null ||
       authenticatedShellUIReady ||
@@ -254,6 +260,26 @@
     const returnTo = safeLoginReturnPath(window.location.search);
     if (returnTo) navigate(returnTo);
     else maybeRedirectToMobile();
+    void checkSetupWizardState();
+  }
+
+  async function checkSetupWizardState() {
+    if (!setupCompleted || !$authStore.isAuthenticated || enrollmentRequired) return;
+    const userId = $authStore.currentUser?.id ?? null;
+    if (userId == null || setupWizardCheckedFor === userId) return;
+    setupWizardCheckedFor = userId;
+    try {
+      const state = await setup.getWizardState();
+      if (state?.pending) {
+        setupContinuation = true;
+        setupWizardState = state;
+        setupResumeStep = state.step === 'workspace' ? 5 : 4;
+        showWelcomeAssistant = true;
+      }
+    } catch {
+      // Non-admin users and upgraded instances without the check endpoint
+      // must not see the continuation assistant.
+    }
   }
 
   // Theme loading follows the authenticated audience rather than only the
@@ -570,7 +596,12 @@
     loader={ROOT_VIEW_LOADERS.welcome}
     label="setup assistant"
     bind:isOpen={showWelcomeAssistant}
-    componentProps={{ 'onsetup-completed': () => moduleSettings.reload() }}
+    componentProps={{
+      'onsetup-completed': () => moduleSettings.reload(),
+      resumeStep: setupResumeStep,
+      continuation: setupContinuation,
+      initialWizardState: setupWizardState,
+    }}
   />
 {/if}
 

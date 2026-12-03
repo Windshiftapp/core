@@ -60,6 +60,9 @@ type AIFeaturesConfig map[string]AIFeatureConfig
 type SetupRequest struct {
 	AdminUser      SetupUser      `json:"admin_user"`
 	ModuleSettings ModuleSettings `json:"module_settings"`
+	// ContinueWizard requests the post-setup source-control/workspace steps.
+	// API-driven provisioning omits it and finishes setup immediately.
+	ContinueWizard bool `json:"continue_wizard"`
 }
 
 // SetupUser represents a user for initial setup (includes password)

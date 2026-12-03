@@ -280,7 +280,7 @@
       const config = await workspaceSCM.getWebhookConfig(repoId);
       webhookConfigs = { ...webhookConfigs, [repoId]: config };
     } catch (error) {
-      console.error('Failed to load GitLab webhook config:', error);
+      console.error('Failed to load repository webhook config:', error);
       errorToast(t('scmSettings.webhookLoadFailed'));
     } finally {
       loadingWebhooks.delete(repoId);
@@ -294,7 +294,7 @@
       webhookConfigs = { ...webhookConfigs, [repoId]: config };
       successToast(t('scmSettings.webhookSecretRotated'));
     } catch (error) {
-      console.error('Failed to rotate GitLab webhook secret:', error);
+      console.error('Failed to update repository webhook:', error);
       errorToast(t('scmSettings.webhookRotateFailed'));
     } finally {
       loadingWebhooks.delete(repoId);
@@ -450,11 +450,11 @@
                       <div class="rounded-md" style="background-color: var(--ds-surface);">
                         <div class="flex items-center justify-between px-3 py-2">
                           <div class="flex items-center gap-2">
-                            {#if conn.provider_type === 'gitlab'}
+                            {#if conn.provider_type === 'gitlab' || conn.provider_type === 'github'}
                               <button
                                 class="p-1 rounded hover:bg-opacity-50"
                                 style="color: var(--ds-text-subtle);"
-                                title={t('scmSettings.gitlabWebhook')}
+                                title={conn.provider_type === 'github' ? t('scmSettings.githubWebhook') : t('scmSettings.gitlabWebhook')}
                                 onclick={() => loadWebhookConfig(repo.id)}
                               >
                                 {#if loadingWebhooks.has(repo.id)}
@@ -541,12 +541,12 @@
                             </div>
                           </div>
                         {/if}
-                        {#if conn.provider_type === 'gitlab' && webhookConfigs[repo.id]}
+                        {#if (conn.provider_type === 'gitlab' || conn.provider_type === 'github') && webhookConfigs[repo.id]}
                           {@const webhookConfig = webhookConfigs[repo.id]}
                           <div class="px-3 py-3 border-t space-y-3" style="border-color: var(--ds-border);">
                             <div>
-                              <p class="text-sm font-medium" style="color: var(--ds-text);">{t('scmSettings.gitlabWebhook')}</p>
-                              <p class="text-xs" style="color: var(--ds-text-subtle);">{t('scmSettings.webhookHelp')}</p>
+                              <p class="text-sm font-medium" style="color: var(--ds-text);">{conn.provider_type === 'github' ? t('scmSettings.githubWebhook') : t('scmSettings.gitlabWebhook')}</p>
+                              <p class="text-xs" style="color: var(--ds-text-subtle);">{conn.provider_type === 'github' ? t('scmSettings.githubWebhookHelp') : t('scmSettings.webhookHelp')}</p>
                             </div>
                             {#if webhookConfig.configured}
                               <div class="space-y-2">
@@ -554,17 +554,20 @@
                                   <code class="flex-1 text-xs p-2 rounded break-all" style="background-color: var(--ds-background-input);">{webhookConfig.callback_url}</code>
                                   <CopyButton text={webhookConfig.callback_url} size="sm" />
                                 </div>
-                                {#if webhookConfig.secret}
+                                {#if webhookConfig.secret && !webhookConfig.managed}
                                   <div class="flex items-center gap-2">
                                     <code class="flex-1 text-xs p-2 rounded break-all" style="background-color: var(--ds-background-input);">{webhookConfig.secret}</code>
                                     <CopyButton text={webhookConfig.secret} size="sm" />
                                   </div>
                                   <p class="text-xs" style="color: var(--ds-text-warning);">{t('scmSettings.webhookSecretOnce')}</p>
                                 {/if}
+                                {#if webhookConfig.managed}
+                                  <p class="text-xs text-ds-text-success">{t('scmSettings.webhookManaged')}</p>
+                                {/if}
                               </div>
                             {/if}
                             <Button size="sm" variant="secondary" icon={RotateCw} onclick={() => rotateWebhookSecret(repo.id)} disabled={loadingWebhooks.has(repo.id)}>
-                              {webhookConfig.configured ? t('scmSettings.rotateWebhookSecret') : t('scmSettings.configureWebhook')}
+                              {webhookConfig.configured ? (webhookConfig.managed ? t('scmSettings.reRegisterWebhook') : t('scmSettings.rotateWebhookSecret')) : (webhookConfig.managed ? t('scmSettings.enableWebhook') : t('scmSettings.configureWebhook'))}
                             </Button>
                           </div>
                         {/if}

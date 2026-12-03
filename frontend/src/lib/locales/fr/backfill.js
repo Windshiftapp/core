@@ -632,6 +632,11 @@ export default {
   "scmSettings": {
     "configureWebhook": "Générer les détails du webhook",
     "gitlabWebhook": "Webhook GitLab",
+    "githubWebhook": "Webhook GitHub",
+    "githubWebhookHelp": "Windshift enregistre automatiquement un webhook sur ce dépôt. Les événements push, pull request et release déclenchent une synchronisation ciblée.",
+    "webhookManaged": "Géré automatiquement par Windshift.",
+    "reRegisterWebhook": "Réenregistrer les webhooks",
+    "enableWebhook": "Activer les webhooks",
     "oauthConnected": "Compte de gestion de code source connecté",
     "oauthFailedCallback": "Échec de la connexion au gestionnaire de code source",
     "rotateWebhookSecret": "Renouveler le secret",

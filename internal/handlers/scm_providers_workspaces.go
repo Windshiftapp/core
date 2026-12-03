@@ -453,9 +453,11 @@ func (h *SCMProviderHandler) RefreshGitHubAppInstallation(w http.ResponseWriter,
 	_, err = h.db.ExecWrite(`
 		UPDATE scm_providers SET
 			github_app_installation_id = ?,
+			github_app_installation_login = ?,
+			enabled = true,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
-	`, fmt.Sprintf("%d", foundInstallation.ID), id)
+	`, fmt.Sprintf("%d", foundInstallation.ID), foundInstallation.AccountLogin, id)
 	if err != nil {
 		respondInternalError(w, r, err)
 		return

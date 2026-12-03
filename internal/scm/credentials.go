@@ -445,6 +445,76 @@ func (r *CredentialResolver) CreateProvider(creds *ProviderCredentials) (Provide
 	return NewProvider(cfg)
 }
 
+// GetCredentialsByProviderID resolves provider-level credentials without a
+// workspace connection. GitHub App and PAT providers use this for admin-only
+// operations such as repository listing during setup. OAuth is intentionally
+// unsupported because provider-level OAuth tokens are legacy storage.
+func (r *CredentialResolver) GetCredentialsByProviderID(ctx context.Context, providerID int) (*ProviderCredentials, error) {
+	var creds ProviderCredentials
+	var baseURL, oauthClientID, oauthClientSecretEnc sql.NullString
+	var patEnc, ghAppID, ghAppKeyEnc, ghAppInstallID sql.NullString
+
+	err := r.db.QueryRow(`
+		SELECT provider_type, auth_method, base_url, oauth_client_id,
+		       oauth_client_secret_encrypted, personal_access_token_encrypted,
+		       github_app_id, github_app_private_key_encrypted, github_app_installation_id
+		FROM scm_providers WHERE id = ?
+	`, providerID).Scan(
+		&creds.ProviderType, &creds.AuthMethod, &baseURL, &oauthClientID,
+		&oauthClientSecretEnc, &patEnc, &ghAppID, &ghAppKeyEnc, &ghAppInstallID,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("provider not found")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get provider: %w", err)
+	}
+
+	creds.BaseURL = baseURL.String
+	creds.OAuthClientID = oauthClientID.String
+	creds.AuthSource = "provider"
+
+	if oauthClientSecretEnc.Valid && oauthClientSecretEnc.String != "" {
+		secret, decryptErr := r.encryption.Decrypt(oauthClientSecretEnc.String)
+		if decryptErr != nil {
+			return nil, fmt.Errorf("failed to decrypt OAuth client secret: %w", decryptErr)
+		}
+		creds.OAuthClientSecret = secret
+	}
+
+	switch creds.AuthMethod {
+	case models.SCMAuthMethodGitHubApp:
+		if err := r.applyGitHubAppCredentials(&creds, ghAppID, ghAppInstallID, ghAppKeyEnc); err != nil {
+			return nil, err
+		}
+	case models.SCMAuthMethodPAT:
+		if !patEnc.Valid || patEnc.String == "" {
+			return nil, fmt.Errorf("access token not configured for this provider")
+		}
+		token, decryptErr := r.encryption.Decrypt(patEnc.String)
+		if decryptErr != nil {
+			return nil, fmt.Errorf("failed to decrypt provider access token: %w", decryptErr)
+		}
+		creds.PersonalAccessToken = token
+	case models.SCMAuthMethodOAuth:
+		return nil, fmt.Errorf("provider-level OAuth credentials are not supported")
+	default:
+		return nil, fmt.Errorf("unsupported SCM auth method: %s", creds.AuthMethod)
+	}
+
+	return &creds, nil
+}
+
+// GetProviderForProviderID is a convenience method that resolves
+// provider-level credentials and creates a provider in one call.
+func (r *CredentialResolver) GetProviderForProviderID(ctx context.Context, providerID int) (Provider, error) {
+	creds, err := r.GetCredentialsByProviderID(ctx, providerID)
+	if err != nil {
+		return nil, err
+	}
+	return r.CreateProvider(creds)
+}
+
 // GetProviderForConnection is a convenience method that resolves credentials
 // and creates a provider in one call
 func (r *CredentialResolver) GetProviderForConnection(ctx context.Context, connectionID int) (Provider, error) {
