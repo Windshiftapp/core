@@ -246,6 +246,9 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 		StatusByID:   make(map[int]analyticsStatusMeta),
 		EventsByItem: make(map[int][]analyticsStatusEvent),
 	}
+	if ds.Scope.empty() {
+		return data, nil
+	}
 
 	statusRows, err := s.db.QueryContext(ctx, `
 		SELECT st.id, sc.is_completed
@@ -269,105 +272,99 @@ func (s *AnalyticsService) loadAnalyticsDeliveryData(ctx context.Context, ds *da
 	}
 	statusRows.Close()
 
-	for _, chunk := range analyticsIDChunks(ds.ItemIDs) {
-		placeholders, args := analyticsIDArgs(chunk)
-		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-			SELECT i.id, i.workspace_item_number, i.title, i.status_id,
-			       i.due_date, i.assignee_id, i.priority_id, i.story_points,
-			       i.estimate_minutes, i.created_at, i.updated_at, i.last_active_at,
-			       COALESCE(st.name, ''), COALESCE(sc.is_completed, false)
-			FROM items i
-			LEFT JOIN statuses st ON st.id = i.status_id
-			LEFT JOIN status_categories sc ON sc.id = st.category_id
-			WHERE i.id IN (%s)
-		`, placeholders), args...)
-		if err != nil {
-			return nil, fmt.Errorf("load analytics items: %w", err)
-		}
-
-		for rows.Next() {
-			var item analyticsItem
-			var statusID, assigneeID, priorityID, estimateMinutes sql.NullInt64
-			var storyPoints sql.NullFloat64
-			var dueDate, lastActiveAt sql.NullTime
-			if err := rows.Scan(
-				&item.ID, &item.WorkspaceItemNumber, &item.Title, &statusID,
-				&dueDate, &assigneeID, &priorityID, &storyPoints,
-				&estimateMinutes, &item.CreatedAt, &item.UpdatedAt, &lastActiveAt,
-				&item.Status, &item.CurrentCompleted,
-			); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("scan analytics item: %w", err)
-			}
-			if statusID.Valid {
-				item.StatusID = int(statusID.Int64)
-			}
-			if dueDate.Valid {
-				due := dueDate.Time
-				item.DueDate = &due
-			}
-			item.HasAssignee = assigneeID.Valid
-			item.HasPriority = priorityID.Valid
-			item.HasEstimate = (storyPoints.Valid && storyPoints.Float64 > 0) ||
-				(estimateMinutes.Valid && estimateMinutes.Int64 > 0)
-			switch {
-			case lastActiveAt.Valid:
-				item.LastActiveAt = lastActiveAt.Time
-			case !item.UpdatedAt.IsZero():
-				item.LastActiveAt = item.UpdatedAt
-			default:
-				item.LastActiveAt = item.CreatedAt
-			}
-			data.Items = append(data.Items, item)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("iterate analytics items: %w", err)
-		}
-		rows.Close()
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT i.id, i.workspace_item_number, i.title, i.status_id,
+		       i.due_date, i.assignee_id, i.priority_id, i.story_points,
+		       i.estimate_minutes, i.created_at, i.updated_at, i.last_active_at,
+		       COALESCE(st.name, ''), COALESCE(sc.is_completed, false)
+		FROM items i
+		JOIN (%s) cohort ON cohort.id = i.id
+		LEFT JOIN statuses st ON st.id = i.status_id
+		LEFT JOIN status_categories sc ON sc.id = st.category_id
+	`, ds.Scope.selectSQL), ds.Scope.args...)
+	if err != nil {
+		return nil, fmt.Errorf("load analytics items: %w", err)
 	}
 
-	for _, chunk := range analyticsIDChunks(ds.ItemIDs) {
-		placeholders, args := analyticsIDArgs(chunk)
-		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-			SELECT ih.item_id, ih.changed_at, ih.old_value, ih.new_value
-			FROM item_history ih
-			JOIN statuses completed_status
-			  ON ih.new_value = CAST(completed_status.id AS TEXT)
-			JOIN status_categories completed_category
-			  ON completed_category.id = completed_status.category_id
-			WHERE ih.item_id IN (%s)
-			  AND ih.field_name = 'status_id'
-			  AND completed_category.is_completed = true
-			ORDER BY ih.item_id, ih.changed_at, ih.id
-		`, placeholders), args...)
-		if err != nil {
-			return nil, fmt.Errorf("load analytics status history: %w", err)
-		}
-
-		for rows.Next() {
-			var event analyticsStatusEvent
-			var changedAt any
-			var oldValue, newValue sql.NullString
-			if err := rows.Scan(&event.ItemID, &changedAt, &oldValue, &newValue); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("scan analytics status history: %w", err)
-			}
-			at, ok := analyticsDBTime(changedAt)
-			if !ok {
-				continue
-			}
-			event.At = at
-			event.OldStatusID, event.HasOld = analyticsStatusID(oldValue)
-			event.NewStatusID, event.HasNew = analyticsStatusID(newValue)
-			data.EventsByItem[event.ItemID] = append(data.EventsByItem[event.ItemID], event)
-		}
-		if err := rows.Err(); err != nil {
+	for rows.Next() {
+		var item analyticsItem
+		var statusID, assigneeID, priorityID, estimateMinutes sql.NullInt64
+		var storyPoints sql.NullFloat64
+		var dueDate, lastActiveAt sql.NullTime
+		if err := rows.Scan(
+			&item.ID, &item.WorkspaceItemNumber, &item.Title, &statusID,
+			&dueDate, &assigneeID, &priorityID, &storyPoints,
+			&estimateMinutes, &item.CreatedAt, &item.UpdatedAt, &lastActiveAt,
+			&item.Status, &item.CurrentCompleted,
+		); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("iterate analytics status history: %w", err)
+			return nil, fmt.Errorf("scan analytics item: %w", err)
 		}
-		rows.Close()
+		if statusID.Valid {
+			item.StatusID = int(statusID.Int64)
+		}
+		if dueDate.Valid {
+			due := dueDate.Time
+			item.DueDate = &due
+		}
+		item.HasAssignee = assigneeID.Valid
+		item.HasPriority = priorityID.Valid
+		item.HasEstimate = (storyPoints.Valid && storyPoints.Float64 > 0) ||
+			(estimateMinutes.Valid && estimateMinutes.Int64 > 0)
+		switch {
+		case lastActiveAt.Valid:
+			item.LastActiveAt = lastActiveAt.Time
+		case !item.UpdatedAt.IsZero():
+			item.LastActiveAt = item.UpdatedAt
+		default:
+			item.LastActiveAt = item.CreatedAt
+		}
+		data.Items = append(data.Items, item)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate analytics items: %w", err)
+	}
+	rows.Close()
+
+	rows, err = s.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT ih.item_id, ih.changed_at, ih.old_value, ih.new_value
+		FROM item_history ih
+		JOIN (%s) cohort ON cohort.id = ih.item_id
+		JOIN statuses completed_status
+		  ON ih.new_value = CAST(completed_status.id AS TEXT)
+		JOIN status_categories completed_category
+		  ON completed_category.id = completed_status.category_id
+		WHERE ih.field_name = 'status_id'
+		  AND completed_category.is_completed = true
+		ORDER BY ih.item_id, ih.changed_at, ih.id
+	`, ds.Scope.selectSQL), ds.Scope.args...)
+	if err != nil {
+		return nil, fmt.Errorf("load analytics status history: %w", err)
+	}
+
+	for rows.Next() {
+		var event analyticsStatusEvent
+		var changedAt any
+		var oldValue, newValue sql.NullString
+		if err := rows.Scan(&event.ItemID, &changedAt, &oldValue, &newValue); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan analytics status history: %w", err)
+		}
+		at, ok := analyticsDBTime(changedAt)
+		if !ok {
+			continue
+		}
+		event.At = at
+		event.OldStatusID, event.HasOld = analyticsStatusID(oldValue)
+		event.NewStatusID, event.HasNew = analyticsStatusID(newValue)
+		data.EventsByItem[event.ItemID] = append(data.EventsByItem[event.ItemID], event)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate analytics status history: %w", err)
+	}
+	rows.Close()
 
 	sort.Slice(data.Items, func(i, j int) bool {
 		return data.Items[i].ID < data.Items[j].ID
