@@ -33,6 +33,8 @@ var (
 	_ PaginatedIssueProvider       = (*GitHubProvider)(nil)
 	_ PullRequestReviewProvider    = (*GitHubProvider)(nil)
 	_ RepositoryPermissionProvider = (*GitHubProvider)(nil)
+	_ WebhookUpdater               = (*GitHubProvider)(nil)
+	_ WebhookGetter                = (*GitHubProvider)(nil)
 )
 
 func githubRepoPath(owner, repo string) string {
@@ -345,6 +347,9 @@ func (g *GitHubProvider) ensureInstallationToken(ctx context.Context) error {
 func (g *GitHubProvider) GetType() models.SCMProviderType {
 	return models.SCMProviderTypeGitHub
 }
+
+// ProviderDisplayName returns the forge name used in user-visible sync text.
+func (g *GitHubProvider) ProviderDisplayName() string { return "GitHub" }
 
 // TestConnection tests if the provider connection is working
 func (g *GitHubProvider) TestConnection(ctx context.Context) error {
@@ -979,6 +984,7 @@ func (g *GitHubProvider) RegisterWebhook(ctx context.Context, owner, repo string
 }
 
 // UpdateWebhook updates an existing repository webhook in place.
+// UpdateWebhook updates a registered webhook in place.
 func (g *GitHubProvider) UpdateWebhook(ctx context.Context, owner, repo, webhookID string, opts WebhookOptions) error {
 	if err := g.ensureInstallationToken(ctx); err != nil {
 		return err
@@ -999,6 +1005,35 @@ func (g *GitHubProvider) UpdateWebhook(ctx context.Context, owner, repo, webhook
 	}
 	bodyJSON, _ := json.Marshal(body)
 	return g.doJSON(ctx, "PATCH", updateURL, strings.NewReader(string(bodyJSON)), http.StatusOK, nil)
+}
+
+// GetWebhook returns one registered webhook so callers can preserve events
+// they do not manage.
+func (g *GitHubProvider) GetWebhook(ctx context.Context, owner, repo, webhookID string) (*WebhookRegistration, error) {
+	if err := g.ensureInstallationToken(ctx); err != nil {
+		return nil, err
+	}
+
+	getURL := fmt.Sprintf("%s/repos/%s/hooks/%s", g.baseURL, githubRepoPath(owner, repo), webhookID)
+	var hook struct {
+		ID        int       `json:"id"`
+		Active    bool      `json:"active"`
+		Events    []string  `json:"events"`
+		CreatedAt time.Time `json:"created_at"`
+		Config    struct {
+			URL string `json:"url"`
+		} `json:"config"`
+	}
+	if err := g.doJSON(ctx, "GET", getURL, http.NoBody, http.StatusOK, &hook); err != nil {
+		return nil, err
+	}
+	return &WebhookRegistration{
+		ID:        fmt.Sprintf("%d", hook.ID),
+		URL:       hook.Config.URL,
+		Events:    hook.Events,
+		IsActive:  hook.Active,
+		CreatedAt: hook.CreatedAt,
+	}, nil
 }
 
 // DeleteWebhook removes a registered webhook
@@ -1749,16 +1784,17 @@ type githubIssue struct {
 
 func (gi githubIssue) toIssue() Issue {
 	issue := Issue{
-		ID:        gi.ID,
-		Number:    gi.Number,
-		Title:     gi.Title,
-		Body:      gi.Body,
-		State:     gi.State,
-		URL:       gi.HTMLURL,
-		Author:    gi.User.toUser(),
-		CreatedAt: gi.CreatedAt,
-		UpdatedAt: gi.UpdatedAt,
-		ClosedAt:  gi.ClosedAt,
+		ID:            gi.ID,
+		Number:        gi.Number,
+		Title:         gi.Title,
+		Body:          gi.Body,
+		State:         gi.State,
+		URL:           gi.HTMLURL,
+		Author:        gi.User.toUser(),
+		IsPullRequest: gi.PullRequest != nil,
+		CreatedAt:     gi.CreatedAt,
+		UpdatedAt:     gi.UpdatedAt,
+		ClosedAt:      gi.ClosedAt,
 	}
 
 	for _, l := range gi.Labels {

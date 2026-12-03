@@ -220,6 +220,12 @@ type WebhookUpdater interface {
 	UpdateWebhook(ctx context.Context, owner, repo, webhookID string, opts WebhookOptions) error
 }
 
+// WebhookGetter is implemented by providers whose managed webhook can be read
+// back. Rotation uses it to preserve subscriptions it does not manage.
+type WebhookGetter interface {
+	GetWebhook(ctx context.Context, owner, repo, webhookID string) (*WebhookRegistration, error)
+}
+
 // WebhookRegistration represents a registered webhook
 type WebhookRegistration struct {
 	ID        string    `json:"id"`
@@ -475,21 +481,24 @@ type UpdateIssueOptions struct {
 	Milestone *int     // Set milestone number (0 to clear)
 }
 
-// Issue represents a GitHub issue
+// Issue represents an issue on a forge. Pull requests share this shape on
+// GitHub and Forgejo, so IsPullRequest distinguishes them for callers that
+// cannot rely on the list endpoint's server-side filtering.
 type Issue struct {
-	ID        int64           `json:"id"`
-	Number    int             `json:"number"`
-	Title     string          `json:"title"`
-	Body      string          `json:"body,omitempty"`
-	State     string          `json:"state"` // open, closed
-	URL       string          `json:"url"`
-	Labels    []IssueLabel    `json:"labels,omitempty"`
-	Assignees []User          `json:"assignees,omitempty"`
-	Milestone *IssueMilestone `json:"milestone,omitempty"`
-	Author    User            `json:"author"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
-	ClosedAt  *time.Time      `json:"closed_at,omitempty"`
+	ID            int64           `json:"id"`
+	Number        int             `json:"number"`
+	Title         string          `json:"title"`
+	Body          string          `json:"body,omitempty"`
+	State         string          `json:"state"` // open, closed
+	URL           string          `json:"url"`
+	Labels        []IssueLabel    `json:"labels,omitempty"`
+	Assignees     []User          `json:"assignees,omitempty"`
+	Milestone     *IssueMilestone `json:"milestone,omitempty"`
+	Author        User            `json:"author"`
+	IsPullRequest bool            `json:"is_pull_request,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	ClosedAt      *time.Time      `json:"closed_at,omitempty"`
 }
 
 // IssueLabel represents a label on a GitHub issue
