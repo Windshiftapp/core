@@ -18,6 +18,7 @@ import (
 	"windshift/internal/restapi"
 	"windshift/internal/sanitize"
 	"windshift/internal/scm"
+	"windshift/internal/scmhooks"
 	"windshift/internal/services"
 	"windshift/internal/sso"
 	"windshift/internal/utils"
@@ -361,6 +362,8 @@ func (h *SCMWorkspaceHandler) DeleteWorkspaceSCMConnection(w http.ResponseWriter
 		respondNotFound(w, r, "connection")
 		return
 	}
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
 
 	// Remove managed GitHub hooks before the cascade drops their IDs. A
 	// remote failure keeps the connection and links so the admin can retry.
@@ -637,6 +640,8 @@ func (h *SCMWorkspaceHandler) UnlinkRepository(w http.ResponseWriter, r *http.Re
 	if !RequireWorkspacePermission(w, r, user.ID, workspaceID, models.PermissionWorkspaceAdmin, h.permissionService) {
 		return
 	}
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
 
 	if err := h.deleteRepositoryWebhook(r.Context(), repoID); err != nil {
 		respondServiceUnavailable(w, r, "Could not remove the repository webhook from GitHub. Retry the unlink.")

@@ -15,34 +15,22 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"windshift/internal/models"
 	"windshift/internal/repository"
 	"windshift/internal/scm"
+	"windshift/internal/scmhooks"
 	"windshift/internal/utils"
 )
 
 var (
 	gitLabWebhookEvents = []string{"push", "tag_push", "merge_request", "note", "release"}
 	gitHubWebhookEvents = []string{"push", "pull_request", "release"}
-
-	// rotationLocks serializes remote PATCH and local key writes per repository.
-	// Without it, two rotations can commit in the opposite order from GitHub's
-	// last PATCH and leave the persisted key behind the remote URL.
-	rotationLocks sync.Map // map[int]*sync.Mutex
 )
 
-func lockWebhookRotation(repoID int) func() {
-	value, _ := rotationLocks.LoadOrStore(repoID, &sync.Mutex{})
-	mu, ok := value.(*sync.Mutex)
-	if !ok {
-		panic("rotationLocks stores only *sync.Mutex")
-	}
-	mu.Lock()
-	return mu.Unlock
-}
+// The lifecycle lock is shared with deletion paths so a remote registration
+// cannot complete after its parent rows have already been cascaded away.
 
 type repoWebhookConfigResponse struct {
 	ProviderType   string     `json:"provider_type"`
@@ -172,7 +160,7 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 		respondBadRequest(w, r, "Webhooks are not supported for this provider")
 		return
 	}
-	unlock := lockWebhookRotation(repoID)
+	unlock := scmhooks.LockLifecycle()
 	defer unlock()
 
 	secret, err := randomWebhookValue(32)
@@ -301,6 +289,8 @@ func (h *SCMItemLinksHandler) DeleteRepoWebhookConfig(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
 
 	config, configErr := h.webhookRepo.GetConfig(r.Context(), repoID)
 	if configErr != nil && !errors.Is(configErr, repository.ErrNotFound) {

@@ -14,6 +14,7 @@ import (
 	"windshift/internal/repository"
 	"windshift/internal/sanitize"
 	"windshift/internal/scm"
+	"windshift/internal/scmhooks"
 	"windshift/internal/services"
 	"windshift/internal/sso"
 	"windshift/internal/utils"
@@ -428,6 +429,8 @@ func (h *SCMProviderHandler) DeleteProvider(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
 
 	hasManaged, err := h.webhookRepo.HasManagedForProvider(r.Context(), id)
 	if err != nil {

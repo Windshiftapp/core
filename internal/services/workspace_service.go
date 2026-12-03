@@ -13,6 +13,7 @@ import (
 	"windshift/internal/database"
 	"windshift/internal/models"
 	"windshift/internal/repository"
+	"windshift/internal/scmhooks"
 )
 
 var ErrWorkspaceHasProtectedIntegrationLinks = errors.New("workspace has provider-managed integration links")
@@ -622,6 +623,8 @@ func nullableUpdateValue[T any](update NullableUpdate[T]) any {
 
 // Delete removes a workspace by ID.
 func (s *WorkspaceService) Delete(id int) error {
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
 	if err := database.WithTx(s.db, func(tx database.Tx) error {
 		exists, err := s.repo.LockForDeleteTx(tx, id)
 		if err != nil {
