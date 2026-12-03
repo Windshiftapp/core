@@ -216,6 +216,12 @@ CREATE INDEX IF NOT EXISTS idx_item_history_milestones
 	ON item_history(changed_at DESC, id DESC)
 	WHERE field_name = 'milestones';
 
+-- Iteration membership changes for burndown reconstruction. The partial
+-- predicate keeps the index to 'iteration_id' rows only.
+CREATE INDEX IF NOT EXISTS idx_item_history_iteration_membership
+	ON item_history(item_id)
+	WHERE field_name = 'iteration_id';
+
 -- Index for querying history by user
 CREATE INDEX IF NOT EXISTS idx_item_history_user_id ON item_history(user_id);
 

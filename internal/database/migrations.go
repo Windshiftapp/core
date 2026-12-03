@@ -4155,6 +4155,22 @@ END $$;
 			VALUES ('setup_github_provider_id', '', 'string', 'SCM provider created by the setup assistant', 'setup')
 			ON CONFLICT(key) DO NOTHING;
 		`,
+	},
+	{
+		Version:       "20261217_item_history_iteration_membership",
+		Name:          "Index iteration membership changes for burndown reconstruction",
+		CheckSQLite:   sqliteIndexCheck("idx_item_history_iteration_membership"),
+		CheckPostgres: pgIndexCheck("idx_item_history_iteration_membership"),
+		SQLite: `
+			CREATE INDEX IF NOT EXISTS idx_item_history_iteration_membership
+				ON item_history(item_id)
+				WHERE field_name = 'iteration_id';
+		`,
+		Postgres: `
+			CREATE INDEX IF NOT EXISTS idx_item_history_iteration_membership
+				ON item_history(item_id)
+				WHERE field_name = 'iteration_id';
+		`,
 	}}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (
