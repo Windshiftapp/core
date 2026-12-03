@@ -71,6 +71,46 @@ func (r *SCMWebhookRepository) GetRepositoryAccess(ctx context.Context, repoID i
 	return access, nil
 }
 
+// HasManagedForProvider reports whether any linked repository for the
+// provider has a managed remote webhook. Provider deletion must stop before
+// the cascade loses those hook IDs.
+func (r *SCMWebhookRepository) HasManagedForProvider(ctx context.Context, providerID int) (bool, error) {
+	return r.hasManaged(ctx, nil, "wsc.scm_provider_id = ?", providerID)
+}
+
+// HasManagedForWorkspaceTx reports whether a workspace has managed remote
+// webhooks. It runs inside the workspace-delete transaction so the check and
+// delete cannot interleave with a link.
+func (r *SCMWebhookRepository) HasManagedForWorkspaceTx(ctx context.Context, tx database.Tx, workspaceID int) (bool, error) {
+	return r.hasManaged(ctx, tx, "wsc.workspace_id = ?", workspaceID)
+}
+
+func (r *SCMWebhookRepository) hasManaged(ctx context.Context, tx database.Tx, filter string, value int) (bool, error) {
+	query := `
+		SELECT EXISTS(
+			SELECT 1
+			FROM scm_webhooks sw
+			JOIN workspace_repositories wr ON wr.id = sw.workspace_repository_id
+			JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
+			JOIN scm_providers sp ON sp.id = wsc.scm_provider_id
+			WHERE ` + filter + `
+			  AND sp.provider_type = 'github'
+			  AND sw.webhook_external_id IS NOT NULL
+			  AND sw.webhook_external_id <> ''
+		)`
+	var exists bool
+	var err error
+	if tx != nil {
+		err = tx.QueryRowContext(ctx, query, value).Scan(&exists)
+	} else {
+		err = r.db.QueryRowContext(ctx, query, value).Scan(&exists)
+	}
+	if err != nil {
+		return false, fmt.Errorf("check managed SCM webhooks: %w", err)
+	}
+	return exists, nil
+}
+
 // GetConfig returns the webhook configuration for a linked repository.
 func (r *SCMWebhookRepository) GetConfig(ctx context.Context, repoID int) (SCMWebhookConfig, error) {
 	var config SCMWebhookConfig

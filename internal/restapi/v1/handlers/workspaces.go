@@ -474,6 +474,14 @@ func (h *WorkspaceHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			))
 			return
 		}
+		if errors.Is(err, services.ErrWorkspaceHasManagedWebhooks) {
+			h.RespondError(w, r, restapi.NewAPIError(
+				http.StatusConflict,
+				restapi.ErrCodeConflict,
+				"Disconnect source control and remove managed webhooks from this workspace before deleting it.",
+			))
+			return
+		}
 		h.RespondInternalError(w, r)
 		return
 	}

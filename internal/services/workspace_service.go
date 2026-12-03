@@ -17,6 +17,11 @@ import (
 
 var ErrWorkspaceHasProtectedIntegrationLinks = errors.New("workspace has provider-managed integration links")
 
+// ErrWorkspaceHasManagedWebhooks blocks deletion while a linked repository has
+// a remote GitHub hook; the admin must disconnect/remove it first so the hook
+// can be cleaned up with its credentials.
+var ErrWorkspaceHasManagedWebhooks = errors.New("workspace has managed source-control webhooks")
+
 // ErrPersonalWorkspaceDeactivation guards baseline provisioning: the owner
 // cannot deactivate a personal workspace, only offboarding/SCIM flows may.
 var ErrPersonalWorkspaceDeactivation = errors.New("personal workspaces cannot be deactivated")
@@ -635,6 +640,14 @@ func (s *WorkspaceService) Delete(id int) error {
 		}
 		if hasProtectedLinks {
 			return ErrWorkspaceHasProtectedIntegrationLinks
+		}
+
+		hasManagedWebhooks, err := repository.NewSCMWebhookRepository(s.db).HasManagedForWorkspaceTx(context.Background(), tx, id)
+		if err != nil {
+			return err
+		}
+		if hasManagedWebhooks {
+			return ErrWorkspaceHasManagedWebhooks
 		}
 
 		// Remove SLA configuration first so goal targets are gone before the

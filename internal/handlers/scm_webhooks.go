@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"windshift/internal/models"
@@ -26,7 +27,22 @@ import (
 var (
 	gitLabWebhookEvents = []string{"push", "tag_push", "merge_request", "note", "release"}
 	gitHubWebhookEvents = []string{"push", "pull_request", "release"}
+
+	// rotationLocks serializes remote PATCH and local key writes per repository.
+	// Without it, two rotations can commit in the opposite order from GitHub's
+	// last PATCH and leave the persisted key behind the remote URL.
+	rotationLocks sync.Map // map[int]*sync.Mutex
 )
+
+func lockWebhookRotation(repoID int) func() {
+	value, _ := rotationLocks.LoadOrStore(repoID, &sync.Mutex{})
+	mu, ok := value.(*sync.Mutex)
+	if !ok {
+		panic("rotationLocks stores only *sync.Mutex")
+	}
+	mu.Lock()
+	return mu.Unlock
+}
 
 type repoWebhookConfigResponse struct {
 	ProviderType   string     `json:"provider_type"`
@@ -156,6 +172,8 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 		respondBadRequest(w, r, "Webhooks are not supported for this provider")
 		return
 	}
+	unlock := lockWebhookRotation(repoID)
+	defer unlock()
 
 	secret, err := randomWebhookValue(32)
 	if err != nil {
@@ -181,6 +199,9 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 	if manageGitHub {
 		if cfg, cfgErr := h.webhookRepo.GetConfig(r.Context(), repoID); cfgErr == nil {
 			oldConfig = &cfg
+		} else if !errors.Is(cfgErr, repository.ErrNotFound) {
+			respondInternalError(w, r, cfgErr)
+			return
 		}
 
 		if oldConfig != nil && oldConfig.ExternalID != "" {
@@ -213,17 +234,20 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 	key, err := h.webhookRepo.RotateConfig(r.Context(), repoID, newKey, encrypted, string(eventsJSON), externalID, manageGitHub)
 	if err != nil {
 		if manageGitHub {
+			// Compensation must survive the request context that just failed.
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+			defer cancel()
 			if updatedRemote && oldConfig != nil {
 				// Restore the previous remote config so the still-current local
 				// row keeps working after a store failure.
 				oldSecret, decryptErr := h.encryption.Decrypt(oldConfig.EncryptedSecret)
 				if decryptErr == nil {
-					if rollbackErr := h.updateGitHubWebhook(r.Context(), access, oldConfig.ExternalID, oldConfig.WebhookKey, oldSecret, webhookEventsFromConfig(oldConfig.Events)); rollbackErr != nil {
+					if rollbackErr := h.updateGitHubWebhook(cleanupCtx, access, oldConfig.ExternalID, oldConfig.WebhookKey, oldSecret, webhookEventsFromConfig(oldConfig.Events)); rollbackErr != nil {
 						slog.Warn("rollback of updated GitHub webhook failed", slog.String("component", "scm"), slog.Any("error", rollbackErr))
 					}
 				}
 			} else if externalID != "" {
-				if cleanupErr := h.deleteGitHubWebhook(r.Context(), access, externalID); cleanupErr != nil {
+				if cleanupErr := h.deleteGitHubWebhook(cleanupCtx, access, externalID); cleanupErr != nil {
 					slog.Warn("cleanup of failed GitHub webhook registration failed", slog.String("component", "scm"), slog.Any("error", cleanupErr))
 				}
 			}

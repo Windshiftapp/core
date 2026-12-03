@@ -29,6 +29,7 @@ type SCMProviderHandler struct {
 	githubWebBaseURL string
 	githubStateRepo  *repository.SCMGitHubAppStateRepository
 	githubRepo       *repository.SCMGitHubAppRepository
+	webhookRepo      *repository.SCMWebhookRepository
 	settings         *repository.SystemSettingRepository
 	permissions      *services.PermissionService
 }
@@ -85,6 +86,7 @@ func NewSCMProviderHandler(db database.Database, sessionSecret, baseURL string, 
 		githubWebBaseURL: "https://github.com",
 		githubStateRepo:  repository.NewSCMGitHubAppStateRepository(db),
 		githubRepo:       repository.NewSCMGitHubAppRepository(db),
+		webhookRepo:      repository.NewSCMWebhookRepository(db),
 		settings:         repository.NewSystemSettingRepository(db),
 	}
 }
@@ -424,6 +426,16 @@ func (h *SCMProviderHandler) UpdateProvider(w http.ResponseWriter, r *http.Reque
 func (h *SCMProviderHandler) DeleteProvider(w http.ResponseWriter, r *http.Request) {
 	id, ok := requireIDParam(w, r, "id")
 	if !ok {
+		return
+	}
+
+	hasManaged, err := h.webhookRepo.HasManagedForProvider(r.Context(), id)
+	if err != nil {
+		respondInternalError(w, r, err)
+		return
+	}
+	if hasManaged {
+		respondConflict(w, r, "Remove managed source-control webhooks from this provider's workspaces before deleting it.")
 		return
 	}
 

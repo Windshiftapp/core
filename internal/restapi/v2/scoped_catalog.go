@@ -310,6 +310,8 @@ func workspaceMutationError(err error) error {
 		return newError(http.StatusConflict, "conflict", "Workspace key already exists")
 	case errors.Is(err, services.ErrWorkspaceHasProtectedIntegrationLinks):
 		return newError(http.StatusConflict, "conflict", "Remove all protected integration links from this workspace before deleting it.")
+	case errors.Is(err, services.ErrWorkspaceHasManagedWebhooks):
+		return newError(http.StatusConflict, "conflict", "Disconnect source control and remove managed webhooks from this workspace before deleting it.")
 	case errors.Is(err, services.ErrInvalidWorkspaceTemplate), errors.Is(err, services.ErrWorkspaceTemplateTooLarge), errors.Is(err, services.ErrPersonalWorkspaceTemplate),
 		errors.Is(err, services.ErrPersonalWorkspaceDeactivation), errors.Is(err, services.ErrWorkspaceKeyImmutable):
 		return newError(http.StatusUnprocessableEntity, "unprocessable_entity", err.Error())
