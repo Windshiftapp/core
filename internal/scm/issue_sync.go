@@ -218,6 +218,12 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 		opts.Labels = filterLabels
 	}
 
+	// Comment sync is deferred to a repository-level pass when the provider can
+	// page repository comments, so a cold import reads comments in repo pages
+	// instead of one thread request per issue.
+	repoComments, hasRepoComments := provider.(RepositoryCommentProvider)
+	deferComments := config.SyncComments && hasRepoComments
+
 	// Paginate through all issues. Per-issue errors are collected and returned
 	// together so callers do NOT advance last_full_sync_at when any issue fails
 	// — otherwise a broken issue would be silently skipped forever (the next
@@ -246,7 +252,7 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 			if err := ctx.Err(); err != nil {
 				return runStarted, fmt.Errorf("sync interrupted: %w", err)
 			}
-			if err := s.syncIssue(ctx, provider, config, owner, repo, &issues[i], false); err != nil {
+			if err := s.syncIssue(ctx, provider, config, owner, repo, &issues[i], false, deferComments); err != nil {
 				slog.Error("sync issue", "config_id", config.ID, "issue_number", issues[i].Number, "error", err)
 				issueErrs = append(issueErrs, fmt.Errorf("issue #%d: %w", issues[i].Number, err))
 			}
@@ -258,8 +264,19 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 		page++
 	}
 
+	var commentErrs []error
+	if deferComments {
+		if err := s.syncRepoComments(ctx, repoComments, config, owner, repo, opts.Since); err != nil {
+			slog.Error("sync repository comments", "config_id", config.ID, "error", err)
+			commentErrs = append(commentErrs, err)
+		}
+	}
+
 	if len(issueErrs) > 0 {
 		return runStarted, fmt.Errorf("sync config %d: %d issue(s) failed: %w", config.ID, len(issueErrs), errors.Join(issueErrs...))
+	}
+	if len(commentErrs) > 0 {
+		return runStarted, fmt.Errorf("sync config %d: %w", config.ID, errors.Join(commentErrs...))
 	}
 	return runStarted, nil
 }
@@ -324,7 +341,7 @@ func (s *IssueSyncService) SyncIssueByNumber(ctx context.Context, workspaceRepos
 		return nil
 	}
 
-	if err := s.syncIssue(ctx, issueProvider, config, parts[0], parts[1], issue, true); err != nil {
+	if err := s.syncIssue(ctx, issueProvider, config, parts[0], parts[1], issue, true, false); err != nil {
 		s.recordSyncError(config.ID, err.Error())
 		return err
 	}
@@ -408,8 +425,9 @@ func issueMatchesFilter(config *models.IssueSyncConfig, issue *Issue) bool {
 
 // syncIssue syncs a single remote issue to a Windshift item. force ignores the
 // per-item updated_at equality check so webhook- and comment-driven runs still
-// reconcile the issue's discussion.
-func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue, force bool) error {
+// reconcile the issue's discussion. skipComments leaves the comment thread to a
+// repository-level pass.
+func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue, force, skipComments bool) error {
 	// Serialize per issue within this process so an overlapping poll and
 	// webhook cannot both create the item. The mapping's unique constraint
 	// remains the cross-process backstop.
@@ -430,7 +448,7 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 		if err := s.createItemFromIssue(ctx, config, issue); err != nil {
 			return err
 		}
-		if config.SyncComments {
+		if config.SyncComments && !skipComments {
 			var newSyncItemID, newItemID int
 			if lookupErr := s.db.QueryRowContext(ctx,
 				"SELECT id, item_id FROM issue_sync_items WHERE issue_sync_config_id = ? AND github_issue_number = ?",
@@ -460,7 +478,7 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 	// reconciliation below is independent and still runs.
 	staleSnapshot := lastGHUpdated.Valid && issue.UpdatedAt.Before(lastGHUpdated.Time)
 	if staleSnapshot || (!force && lastGHUpdated.Valid && !issue.UpdatedAt.After(lastGHUpdated.Time)) {
-		if config.SyncComments {
+		if config.SyncComments && !skipComments {
 			return s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
 		}
 		return nil
@@ -470,7 +488,7 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 		return err
 	}
 
-	if config.SyncComments {
+	if config.SyncComments && !skipComments {
 		return s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
 	}
 
@@ -815,12 +833,39 @@ func (s *IssueSyncService) syncComments(ctx context.Context, provider IssueProvi
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	commentSvc := services.NewCommentService(s.db)
+	commentsChanged, writeErrs := reconcileComments(ctx, tx, commentSvc, provider, syncItemID, itemID, comments)
+	if len(writeErrs) > 0 {
+		return fmt.Errorf("sync comments for #%d: %w", issueNumber, errors.Join(writeErrs...))
+	}
+	if commentsChanged {
+		if err := repository.NewItemRepository(s.db).TouchActivity(tx, itemID, time.Now()); err != nil {
+			return fmt.Errorf("bump item activity for synced comments: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit comment sync tx: %w", err)
+	}
+
+	// Live-update publish (WI-483): provider-sourced comments committed; refresh
+	// the item's comment list for anyone viewing it.
+	if commentsChanged {
+		services.PublishItemChange(itemID)
+	}
+	return nil
+}
+
+// reconcileComments writes a fetched comment batch for one synced issue inside
+// tx and reports whether any comment was inserted or updated. Failures are
+// returned without partial success so the caller's checkpoint stays behind
+// retryable work; replays are idempotent on the remote comment id and
+// updated_at.
+func reconcileComments(ctx context.Context, tx database.Tx, commentSvc *services.CommentService, provider Provider, syncItemID, itemID int, comments []IssueComment) (bool, []error) {
 	remoteName := providerDisplayName(provider)
 	// All comment-table writes go through CommentService (the single
 	// comment-write chokepoint); the tx-aware variants keep the comment and its
-	// sync-tracking row atomic. We publish once after commit below.
-	commentSvc := services.NewCommentService(s.db)
-	commentsChanged := false
+	// sync-tracking row atomic. Callers publish once after commit.
+	changed := false
 	var writeErrs []error
 	for _, remoteComment := range comments {
 		if strings.Contains(remoteComment.Body, "commented in Windshift:") && strings.HasPrefix(remoteComment.Body, "**") {
@@ -854,7 +899,7 @@ func (s *IssueSyncService) syncComments(ctx context.Context, provider IssueProvi
 				continue
 			}
 
-			commentsChanged = true
+			changed = true
 			continue
 		}
 		if err != nil {
@@ -881,27 +926,133 @@ func (s *IssueSyncService) syncComments(ctx context.Context, provider IssueProvi
 			writeErrs = append(writeErrs, fmt.Errorf("track updated comment %d: %w", remoteComment.ID, trackErr))
 			continue
 		}
-		commentsChanged = true
+		changed = true
+	}
+	return changed, writeErrs
+}
+
+// syncRepoComments pages the provider's repository-level comment feed and
+// reconciles only comments whose issue is already tracked by this config. Since
+// is the run-start checkpoint, so rows that arrive late are read on the next run.
+func (s *IssueSyncService) syncRepoComments(ctx context.Context, provider RepositoryCommentProvider, config *models.IssueSyncConfig, owner, repo string, since *time.Time) error {
+	const perPage = 100
+	var pageErrs []error
+	for page := 1; ; page++ {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("sync interrupted: %w", err)
+		}
+		rows, hasNext, err := provider.ListRepoCommentsPage(ctx, owner, repo, since, page, perPage)
+		if err != nil {
+			return fmt.Errorf("list repository comments page %d: %w", page, err)
+		}
+		if len(rows) > 0 {
+			if err := s.syncRepoCommentPage(ctx, provider, config, rows); err != nil {
+				pageErrs = append(pageErrs, fmt.Errorf("page %d: %w", page, err))
+			}
+		}
+		if !hasNext {
+			break
+		}
+	}
+	if len(pageErrs) > 0 {
+		return fmt.Errorf("sync repository comments for %s/%s: %w", owner, repo, errors.Join(pageErrs...))
+	}
+	return nil
+}
+
+// syncRepoCommentPage writes one repository comment page in a single
+// transaction. Issues the config does not track are read but never written.
+func (s *IssueSyncService) syncRepoCommentPage(ctx context.Context, provider Provider, config *models.IssueSyncConfig, rows []RepoComment) error {
+	byIssue := make(map[int][]IssueComment, len(rows))
+	numbers := make([]int, 0, len(rows))
+	for _, row := range rows {
+		if _, seen := byIssue[row.IssueNumber]; !seen {
+			numbers = append(numbers, row.IssueNumber)
+		}
+		byIssue[row.IssueNumber] = append(byIssue[row.IssueNumber], row.Comment)
 	}
 
-	if len(writeErrs) > 0 {
-		return fmt.Errorf("sync comments for #%d: %w", issueNumber, errors.Join(writeErrs...))
+	tracked, err := s.trackedSyncItems(ctx, config.ID, numbers)
+	if err != nil {
+		return err
 	}
-	if commentsChanged {
-		if err := repository.NewItemRepository(s.db).TouchActivity(tx, itemID, time.Now()); err != nil {
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin repository comment tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	commentSvc := services.NewCommentService(s.db)
+	var changedItemIDs []int
+	var writeErrs []error
+	for _, number := range numbers {
+		trackedItem, ok := tracked[number]
+		if !ok {
+			continue
+		}
+		changed, errs := reconcileComments(ctx, tx, commentSvc, provider, trackedItem.syncItemID, trackedItem.itemID, byIssue[number])
+		writeErrs = append(writeErrs, errs...)
+		if changed {
+			changedItemIDs = append(changedItemIDs, trackedItem.itemID)
+		}
+	}
+	if len(writeErrs) > 0 {
+		return fmt.Errorf("write repository comments: %w", errors.Join(writeErrs...))
+	}
+
+	now := time.Now()
+	for _, itemID := range changedItemIDs {
+		if err := repository.NewItemRepository(s.db).TouchActivity(tx, itemID, now); err != nil {
 			return fmt.Errorf("bump item activity for synced comments: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit comment sync tx: %w", err)
+		return fmt.Errorf("commit repository comment tx: %w", err)
 	}
-
-	// Live-update publish (WI-483): provider-sourced comments committed; refresh
-	// the item's comment list for anyone viewing it.
-	if commentsChanged {
+	for _, itemID := range changedItemIDs {
 		services.PublishItemChange(itemID)
 	}
 	return nil
+}
+
+type trackedSyncItem struct {
+	syncItemID int
+	itemID     int
+}
+
+// trackedSyncItems batch-resolves issue numbers to their synced items so a
+// repository comment page needs one query instead of one per issue.
+func (s *IssueSyncService) trackedSyncItems(ctx context.Context, configID int, numbers []int) (map[int]trackedSyncItem, error) {
+	tracked := make(map[int]trackedSyncItem, len(numbers))
+	if len(numbers) == 0 {
+		return tracked, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(numbers)), ",")
+	args := make([]any, 0, len(numbers)+1)
+	args = append(args, configID)
+	for _, number := range numbers {
+		args = append(args, number)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT github_issue_number, id, item_id FROM issue_sync_items WHERE issue_sync_config_id = ? AND github_issue_number IN ("+placeholders+")",
+		args...)
+	if err != nil {
+		return nil, fmt.Errorf("look up tracked issues for comment page: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var number int
+		var item trackedSyncItem
+		if err := rows.Scan(&number, &item.syncItemID, &item.itemID); err != nil {
+			return nil, fmt.Errorf("scan tracked issue: %w", err)
+		}
+		tracked[number] = item
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tracked issues: %w", err)
+	}
+	return tracked, nil
 }
 
 // ProviderNamer is an optional provider extension for user-visible sync text.

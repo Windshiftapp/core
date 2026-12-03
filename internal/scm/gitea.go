@@ -24,6 +24,7 @@ var (
 	_ RefProvider                  = (*GiteaProvider)(nil)
 	_ IssueProvider                = (*GiteaProvider)(nil) // Forgejo/Gitea issue↔item sync
 	_ PaginatedIssueProvider       = (*GiteaProvider)(nil)
+	_ RepositoryCommentProvider    = (*GiteaProvider)(nil)
 	_ IssueCommentProvider         = (*GiteaProvider)(nil) // WI-426: drives the "@agent" PR-comment trigger
 	_ PullRequestReviewProvider    = (*GiteaProvider)(nil)
 	_ RepositoryPermissionProvider = (*GiteaProvider)(nil)
@@ -420,6 +421,7 @@ type giteaComment struct {
 	ID        int64     `json:"id"`
 	Body      string    `json:"body"`
 	User      giteaUser `json:"user"`
+	IssueURL  string    `json:"issue_url"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -476,6 +478,43 @@ func (g *GiteaProvider) ListIssueComments(ctx context.Context, owner, repo strin
 		}
 	}
 	return comments, nil
+}
+
+// ListRepoCommentsPage reads one page of the repository's issue comments.
+// Forgejo caps response rows below the requested limit and reports the total
+// with X-Total-Count, which repoCommentsPageHasNext uses for paging.
+func (g *GiteaProvider) ListRepoCommentsPage(ctx context.Context, owner, repo string, since *time.Time, page, perPage int) ([]RepoComment, bool, error) {
+	if page < 1 {
+		page = 1
+	}
+	limit := perPage
+	if limit <= 0 || limit > giteaMaxPageLimit {
+		limit = giteaMaxPageLimit
+	}
+
+	query := url.Values{}
+	query.Set("page", fmt.Sprintf("%d", page))
+	query.Set("limit", fmt.Sprintf("%d", limit))
+	if since != nil {
+		query.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues/comments", url.PathEscape(owner), url.PathEscape(repo))) + "?" + query.Encode()
+
+	var rows []giteaComment
+	headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &rows)
+	if err != nil {
+		return nil, false, err
+	}
+
+	comments := make([]RepoComment, 0, len(rows))
+	for _, row := range rows {
+		number, ok := issueNumberFromURL(row.IssueURL)
+		if !ok {
+			return nil, false, fmt.Errorf("comment %d has unusable issue URL %q", row.ID, row.IssueURL)
+		}
+		comments = append(comments, RepoComment{IssueNumber: number, Comment: row.toIssueComment()})
+	}
+	return comments, repoCommentsPageHasNext(headers, page, len(rows), limit), nil
 }
 
 // ListPullRequestReviewEvents normalizes Gitea review bodies and their inline

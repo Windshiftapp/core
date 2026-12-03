@@ -399,6 +399,26 @@ type IssueComment struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 
+// RepoComment is an issue comment read from a repository-level comment feed.
+// IssueNumber ties it to its issue so a sync run can filter to tracked issues
+// without fetching each issue's thread.
+type RepoComment struct {
+	IssueNumber int
+	Comment     IssueComment
+}
+
+// RepositoryCommentProvider is an optional extension for providers that can
+// page issue comments across a repository. The issue sync uses it to read
+// comments in repository pages instead of one thread request per issue.
+type RepositoryCommentProvider interface {
+	Provider
+
+	// ListRepoCommentsPage returns comments updated at or after since (nil for
+	// the whole history) for one page. hasNext reports whether the feed has
+	// more rows for the caller's page loop.
+	ListRepoCommentsPage(ctx context.Context, owner, repo string, since *time.Time, page, perPage int) ([]RepoComment, bool, error)
+}
+
 // IssueCommentProvider is the narrow slice of issue operations that the
 // "@agent" PR-comment trigger (WI-426) needs: read a PR's comments and reply on
 // it (a PR is an issue on both GitHub and Gitea). It is split out from the full

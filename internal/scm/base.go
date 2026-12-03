@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -161,4 +162,42 @@ func paginationNext(header http.Header) (next, hasLink bool) {
 		}
 	}
 	return false, hasLink
+}
+
+// repoCommentsPageHasNext reports whether a repository comment feed has more
+// rows. It compares the total with page*pageRows rather than a caller-tracked
+// accumulation because providers cap page sizes below the requested limit; a
+// short final page can cost one extra request but never drops rows. An empty
+// page is terminal: comments written during the sweep are read by the next run
+// from its run-start checkpoint.
+func repoCommentsPageHasNext(header http.Header, page, pageRows, requestedLimit int) bool {
+	if pageRows == 0 {
+		return false
+	}
+	if next, hasLink := paginationNext(header); hasLink {
+		return next
+	}
+	if total, ok := totalCount(header); ok {
+		return page*pageRows < total
+	}
+	return pageRows == requestedLimit
+}
+
+// issueNumberFromURL extracts the issue number from a provider issue URL such
+// as https://host/owner/repo/issues/123. Repository comment feeds identify the
+// issue only by URL.
+func issueNumberFromURL(raw string) (int, bool) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return 0, false
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) < 2 || parts[len(parts)-2] != "issues" {
+		return 0, false
+	}
+	number, err := strconv.Atoi(parts[len(parts)-1])
+	if err != nil || number <= 0 {
+		return 0, false
+	}
+	return number, true
 }
