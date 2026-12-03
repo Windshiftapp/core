@@ -346,7 +346,8 @@ func (s *IssueSyncService) loadConfigForRepository(ctx context.Context, workspac
 			   isc.assignee_mappings, isc.milestone_mappings,
 			   isc.default_item_type_id, isc.default_priority_id, isc.sync_comments,
 			   isc.last_full_sync_at, isc.last_sync_error,
-			   wr.repository_name, wr.workspace_scm_connection_id
+			   wr.repository_name, wr.workspace_scm_connection_id,
+			   wsc.workspace_id
 		FROM issue_sync_configs isc
 		JOIN workspace_repositories wr ON wr.id = isc.workspace_repository_id
 		JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
@@ -359,7 +360,7 @@ func (s *IssueSyncService) loadConfigForRepository(ctx context.Context, workspac
 		&config.AssigneeMappings, &config.MilestoneMappings,
 		&defaultItemType, &defaultPriority, &config.SyncComments,
 		&lastSync, &lastError,
-		&repoName, &connectionID,
+		&repoName, &connectionID, &config.WorkspaceID,
 	)
 	if err != nil {
 		return nil, "", 0, err
@@ -381,8 +382,10 @@ func (s *IssueSyncService) loadConfigForRepository(ctx context.Context, workspac
 	return config, repoName, connectionID, nil
 }
 
-// issueMatchesFilter mirrors the server-side label filter for targeted reads.
-// An unfiltered config accepts every issue.
+// issueMatchesFilter mirrors the provider's repository-list filter for targeted
+// reads. GitHub and Forgejo both require every requested label, so a partial
+// match must stay excluded here as well. An unfiltered config accepts every
+// issue.
 func issueMatchesFilter(config *models.IssueSyncConfig, issue *Issue) bool {
 	if config.FilterLabels == "" || config.FilterLabels == "[]" {
 		return true
@@ -391,16 +394,16 @@ func issueMatchesFilter(config *models.IssueSyncConfig, issue *Issue) bool {
 	if err := json.Unmarshal([]byte(config.FilterLabels), &labels); err != nil || len(labels) == 0 {
 		return true
 	}
-	wanted := make(map[string]struct{}, len(labels))
-	for _, label := range labels {
-		wanted[label] = struct{}{}
-	}
+	present := make(map[string]struct{}, len(issue.Labels))
 	for _, label := range issue.Labels {
-		if _, ok := wanted[label.Name]; ok {
-			return true
+		present[label.Name] = struct{}{}
+	}
+	for _, label := range labels {
+		if _, ok := present[label]; !ok {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // syncIssue syncs a single remote issue to a Windshift item. force ignores the
@@ -452,8 +455,11 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 		return nil
 	}
 
-	if !force && lastGHUpdated.Valid && !issue.UpdatedAt.After(lastGHUpdated.Time) {
-		// Comments have their own update cadence.
+	// A forced run still refuses to move item fields backwards: a webhook can
+	// read an older snapshot before a poll commits a newer one. Comment
+	// reconciliation below is independent and still runs.
+	staleSnapshot := lastGHUpdated.Valid && issue.UpdatedAt.Before(lastGHUpdated.Time)
+	if staleSnapshot || (!force && lastGHUpdated.Valid && !issue.UpdatedAt.After(lastGHUpdated.Time)) {
 		if config.SyncComments {
 			return s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
 		}

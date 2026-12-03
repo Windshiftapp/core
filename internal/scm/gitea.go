@@ -535,9 +535,9 @@ func (g *GiteaProvider) ListIssues(ctx context.Context, owner, repo string, opts
 }
 
 // ListIssuesPage lists one issue page. Forgejo's issues endpoint also returns
-// pull requests unless type=issues is set, and the page size is capped by
-// MAX_RESPONSE_ITEMS, so hasNext compares against the effective limit rather
-// than the caller's requested page size.
+// pull requests unless type=issues is set, and the page size is capped by the
+// configurable MAX_RESPONSE_ITEMS. hasNext follows the Link header and only
+// falls back to a full-page comparison when the server sends no Link header.
 func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, opts ListIssueOptions) ([]Issue, bool, error) {
 	page := opts.Page
 	if page == 0 {
@@ -567,7 +567,8 @@ func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, 
 	reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues", url.PathEscape(owner), url.PathEscape(repo))) + "?" + query.Encode()
 
 	var giteaIssues []giteaIssue
-	if err := g.doJSON(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &giteaIssues); err != nil {
+	headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &giteaIssues)
+	if err != nil {
 		return nil, false, err
 	}
 
@@ -578,7 +579,17 @@ func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, 
 		}
 		issues = append(issues, gi.toIssue())
 	}
-	return issues, len(giteaIssues) == limit, nil
+	return issues, pageHasNext(headers, len(giteaIssues), limit), nil
+}
+
+// pageHasNext prefers the provider's pagination metadata. A Link header without
+// rel="next" is authoritative even when the page looks full, which keeps a
+// server-side cap from silently truncating a cold import.
+func pageHasNext(headers http.Header, rowCount, requestedLimit int) bool {
+	if next, hasLink := paginationNext(headers); hasLink {
+		return next
+	}
+	return rowCount == requestedLimit
 }
 
 // GetIssue gets details about a specific issue.
@@ -611,18 +622,18 @@ func (g *GiteaProvider) UpdateIssue(ctx context.Context, owner, repo string, num
 	if opts.Body != nil {
 		body["body"] = *opts.Body
 	}
+	var labelIDs []int64
 	if opts.Labels != nil {
-		labelIDs, err := g.labelIDsByName(ctx, owner, repo)
+		byName, err := g.labelIDsByName(ctx, owner, repo)
 		if err != nil {
 			return nil, err
 		}
-		ids := make([]int64, 0, len(opts.Labels))
+		labelIDs = make([]int64, 0, len(opts.Labels))
 		for _, name := range opts.Labels {
-			if id, ok := labelIDs[name]; ok {
-				ids = append(ids, id)
+			if id, ok := byName[name]; ok {
+				labelIDs = append(labelIDs, id)
 			}
 		}
-		body["labels"] = ids
 	}
 	if opts.Assignees != nil {
 		body["assignees"] = opts.Assignees
@@ -641,8 +652,35 @@ func (g *GiteaProvider) UpdateIssue(ctx context.Context, owner, repo string, num
 		return nil, err
 	}
 
+	if opts.Labels != nil {
+		// Forgejo's EditIssueOption has no labels field, so PATCH would silently
+		// ignore them. The dedicated endpoint replaces the full set, including
+		// clearing it with an empty list.
+		if err := g.replaceIssueLabels(ctx, owner, repo, number, labelIDs); err != nil {
+			return nil, err
+		}
+		refreshed, err := g.GetIssue(ctx, owner, repo, number)
+		if err != nil {
+			return nil, err
+		}
+		return refreshed, nil
+	}
+
 	issue := gi.toIssue()
 	return &issue, nil
+}
+
+// replaceIssueLabels sets the issue's labels to exactly ids.
+func (g *GiteaProvider) replaceIssueLabels(ctx context.Context, owner, repo string, number int, ids []int64) error {
+	reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues/%d/labels", url.PathEscape(owner), url.PathEscape(repo), number))
+	if ids == nil {
+		ids = []int64{}
+	}
+	bodyJSON, err := json.Marshal(map[string]any{"labels": ids})
+	if err != nil {
+		return fmt.Errorf("failed to marshal label replacement: %w", err)
+	}
+	return g.doJSON(ctx, "PUT", reqURL, strings.NewReader(string(bodyJSON)), http.StatusOK, nil)
 }
 
 // labelIDsByName pages the repository labels once and returns name→ID.
@@ -666,13 +704,14 @@ func (g *GiteaProvider) ListRepoLabels(ctx context.Context, owner, repo string) 
 			url.PathEscape(owner), url.PathEscape(repo), page, giteaMaxPageLimit))
 
 		var pageRows []giteaLabel
-		if err := g.doJSON(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows); err != nil {
+		headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows)
+		if err != nil {
 			return nil, err
 		}
 		for _, label := range pageRows {
 			labels = append(labels, label.toIssueLabel())
 		}
-		if len(pageRows) < giteaMaxPageLimit {
+		if !pageHasNext(headers, len(pageRows), giteaMaxPageLimit) {
 			break
 		}
 	}
@@ -687,13 +726,14 @@ func (g *GiteaProvider) ListRepoMilestones(ctx context.Context, owner, repo stri
 			url.PathEscape(owner), url.PathEscape(repo), page, giteaMaxPageLimit))
 
 		var pageRows []giteaMilestone
-		if err := g.doJSON(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows); err != nil {
+		headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows)
+		if err != nil {
 			return nil, err
 		}
 		for _, milestone := range pageRows {
 			milestones = append(milestones, milestone.toIssueMilestone())
 		}
-		if len(pageRows) < giteaMaxPageLimit {
+		if !pageHasNext(headers, len(pageRows), giteaMaxPageLimit) {
 			break
 		}
 	}

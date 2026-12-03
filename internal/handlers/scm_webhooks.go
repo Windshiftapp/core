@@ -105,23 +105,48 @@ func (h *SCMItemLinksHandler) webhookEventsForRepository(ctx context.Context, re
 	return events
 }
 
-// mergeWebhookEvents keeps every managed event and appends subscriptions the
-// admin configured outside Windshift so rotation never removes them.
-func mergeWebhookEvents(managed, existing []string) []string {
-	merged := make([]string, 0, len(managed)+len(existing))
-	seen := make(map[string]struct{}, len(managed)+len(existing))
-	for _, event := range append(append([]string{}, managed...), existing...) {
+// mergeWebhookEvents returns the desired managed events followed by remote
+// subscriptions Windshift does not manage. Managed events that are no longer
+// desired are dropped, so disabling issue sync unsubscribes issue traffic while
+// an admin's unrelated subscriptions survive.
+func mergeWebhookEvents(desired, existing []string) []string {
+	managed := managedWebhookEventSet()
+	merged := make([]string, 0, len(desired)+len(existing))
+	seen := make(map[string]struct{}, len(desired)+len(existing))
+	appendEvent := func(event string) {
 		event = strings.TrimSpace(event)
 		if event == "" {
-			continue
+			return
 		}
 		if _, ok := seen[event]; ok {
-			continue
+			return
 		}
 		seen[event] = struct{}{}
 		merged = append(merged, event)
 	}
+	for _, event := range desired {
+		appendEvent(event)
+	}
+	for _, event := range existing {
+		if _, isManaged := managed[strings.TrimSpace(event)]; isManaged {
+			continue
+		}
+		appendEvent(event)
+	}
 	return merged
+}
+
+// managedWebhookEventSet is every event Windshift may add to or remove from a
+// hook. Everything else is the admin's.
+func managedWebhookEventSet() map[string]struct{} {
+	set := make(map[string]struct{}, len(managedBaseWebhookEvents)+len(managedIssueWebhookEvents))
+	for _, event := range managedBaseWebhookEvents {
+		set[event] = struct{}{}
+	}
+	for _, event := range managedIssueWebhookEvents {
+		set[event] = struct{}{}
+	}
+	return set
 }
 
 func (h *SCMItemLinksHandler) webhookCallbackURL(r *http.Request, providerType, key string) string {
@@ -229,9 +254,15 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 
 	externalID := ""
 	managedRemote := managedWebhookProvider(access.ProviderType)
+	// Forgejo's and Gitea's hook edit handler ignores config.secret, so a
+	// rotation must register a replacement hook and delete the old one. PATCH
+	// stays in use for subscription-only changes on both providers.
+	inPlaceSecretRotation := access.ProviderType == string(models.SCMProviderTypeGitHub)
 	events := h.webhookEventsForRepository(r.Context(), repoID, access.ProviderType)
 	var oldConfig *repository.SCMWebhookConfig
 	updatedRemote := false
+	registeredReplacement := false
+	replacedExternalID := ""
 	if managedRemote {
 		if cfg, cfgErr := h.webhookRepo.GetConfig(r.Context(), repoID); cfgErr == nil {
 			oldConfig = &cfg
@@ -240,7 +271,7 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 			return
 		}
 
-		if oldConfig != nil && oldConfig.ExternalID != "" {
+		if inPlaceSecretRotation && oldConfig != nil && oldConfig.ExternalID != "" {
 			// Update the existing hook in place. The old ID and URL stay valid
 			// until the new config is committed, so a failure never strands it.
 			err = h.updateManagedWebhook(r.Context(), access, oldConfig.ExternalID, newKey, secret, events)
@@ -262,6 +293,10 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 				respondBadRequest(w, r, "Failed to register the repository webhook. Ensure the connection can manage repository hooks and still has access to this repository.")
 				return
 			}
+			registeredReplacement = true
+			if oldConfig != nil && oldConfig.ExternalID != "" && oldConfig.ExternalID != externalID {
+				replacedExternalID = oldConfig.ExternalID
+			}
 		}
 	}
 
@@ -281,7 +316,7 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 						slog.Warn("rollback of updated managed webhook failed", slog.String("component", "scm"), slog.Any("error", rollbackErr))
 					}
 				}
-			} else if externalID != "" {
+			} else if registeredReplacement && externalID != "" {
 				if cleanupErr := h.deleteManagedWebhook(cleanupCtx, access, externalID); cleanupErr != nil {
 					slog.Warn("cleanup of failed managed webhook registration failed", slog.String("component", "scm"), slog.Any("error", cleanupErr))
 				}
@@ -289,6 +324,16 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 		}
 		respondInternalError(w, r, err)
 		return
+	}
+
+	if replacedExternalID != "" {
+		// The local row now points at the replacement; the old hook can go.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		defer cancel()
+		if cleanupErr := h.deleteManagedWebhook(cleanupCtx, access, replacedExternalID); cleanupErr != nil {
+			slog.Warn("delete of replaced managed webhook failed",
+				slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", cleanupErr))
+		}
 	}
 
 	respondJSONOK(w, repoWebhookConfigResponse{
@@ -325,13 +370,19 @@ func (h *SCMItemLinksHandler) EnsureManagedWebhook(ctx context.Context, repoID i
 
 	config, err := h.webhookRepo.GetConfig(ctx, repoID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return h.registerManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON))
+		return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), "", "", "")
 	}
 	if err != nil {
 		return err
 	}
 	if config.ExternalID == "" {
-		return h.registerManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON))
+		// Repair after the remote hook disappeared: keep the key the receiver
+		// already serves and only replace the remote registration.
+		secret, decryptErr := h.encryption.Decrypt(config.EncryptedSecret)
+		if decryptErr != nil {
+			return decryptErr
+		}
+		return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), config.WebhookKey, secret, config.EncryptedSecret)
 	}
 
 	secret, err := h.encryption.Decrypt(config.EncryptedSecret)
@@ -340,8 +391,9 @@ func (h *SCMItemLinksHandler) EnsureManagedWebhook(ctx context.Context, repoID i
 	}
 	if err := h.updateManagedWebhook(ctx, access, config.ExternalID, config.WebhookKey, secret, events); err != nil {
 		if errors.Is(err, scm.ErrNotFound) {
-			// The hook was removed outside Windshift; register a fresh one.
-			return h.registerManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON))
+			// The hook was removed outside Windshift; register a fresh one with
+			// the same callback key and secret.
+			return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), config.WebhookKey, secret, config.EncryptedSecret)
 		}
 		return err
 	}
@@ -359,6 +411,13 @@ func (h *SCMItemLinksHandler) RefreshManagedWebhookEvents(ctx context.Context, r
 	if !managedWebhookProvider(access.ProviderType) {
 		return nil
 	}
+
+	// Take the lifecycle lock before reading credentials: a rotation between
+	// the read and the remote update would otherwise push the old callback URL
+	// back to the provider.
+	unlock := scmhooks.LockLifecycle()
+	defer unlock()
+
 	config, err := h.webhookRepo.GetConfig(ctx, repoID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil
@@ -374,9 +433,6 @@ func (h *SCMItemLinksHandler) RefreshManagedWebhookEvents(ctx context.Context, r
 		return err
 	}
 
-	unlock := scmhooks.LockLifecycle()
-	defer unlock()
-
 	events := h.webhookEventsForRepository(ctx, repoID, access.ProviderType)
 	if err := h.updateManagedWebhook(ctx, access, config.ExternalID, config.WebhookKey, secret, events); err != nil {
 		return err
@@ -385,18 +441,30 @@ func (h *SCMItemLinksHandler) RefreshManagedWebhookEvents(ctx context.Context, r
 	return h.webhookRepo.UpdateEvents(ctx, repoID, string(eventsJSON))
 }
 
-func (h *SCMItemLinksHandler) registerManagedWebhookConfig(ctx context.Context, repoID int, access repository.SCMWebhookRepositoryAccess, events []string, eventsJSON string) error {
-	secret, err := randomWebhookValue(32)
-	if err != nil {
-		return err
+// provisionManagedWebhookConfig registers a hook. Empty key/secret generate
+// fresh credentials; repair passes the existing ones so the local row and the
+// receiver keep matching.
+func (h *SCMItemLinksHandler) provisionManagedWebhookConfig(ctx context.Context, repoID int, access repository.SCMWebhookRepositoryAccess, events []string, eventsJSON, key, secret, encrypted string) error {
+	if key == "" || secret == "" {
+		generatedSecret, err := randomWebhookValue(32)
+		if err != nil {
+			return err
+		}
+		secret = generatedSecret
 	}
-	encrypted, err := h.encryption.Encrypt(secret)
-	if err != nil {
-		return err
+	if encrypted == "" {
+		var err error
+		encrypted, err = h.encryption.Encrypt(secret)
+		if err != nil {
+			return err
+		}
 	}
-	key, err := randomWebhookValue(18)
-	if err != nil {
-		return err
+	if key == "" {
+		var err error
+		key, err = randomWebhookValue(18)
+		if err != nil {
+			return err
+		}
 	}
 	externalID, err := h.registerManagedWebhook(ctx, access, key, secret, events)
 	if err != nil {

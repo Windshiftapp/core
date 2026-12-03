@@ -29,10 +29,11 @@ type IssueReconciler struct {
 	syncIssue func(ctx context.Context, repositoryID, issueNumber int) error
 	complete  func(ctx context.Context, webhookID int, deliveryID, status, errorMessage string, elapsed time.Duration) error
 
-	debounce   time.Duration
-	maxWait    time.Duration
-	timeout    time.Duration
-	maxWorkers int
+	debounce        time.Duration
+	maxWait         time.Duration
+	timeout         time.Duration
+	completeTimeout time.Duration
+	maxWorkers      int
 
 	now       func() time.Time
 	afterFunc func(time.Duration, func()) *time.Timer
@@ -52,14 +53,15 @@ type pendingIssue struct {
 }
 
 type IssueReconcilerOptions struct {
-	SyncIssue  func(ctx context.Context, repositoryID, issueNumber int) error
-	Complete   func(ctx context.Context, webhookID int, deliveryID, status, errorMessage string, elapsed time.Duration) error
-	Debounce   time.Duration
-	MaxWait    time.Duration
-	Timeout    time.Duration
-	MaxWorkers int
-	Now        func() time.Time
-	AfterFunc  func(time.Duration, func()) *time.Timer
+	SyncIssue       func(ctx context.Context, repositoryID, issueNumber int) error
+	Complete        func(ctx context.Context, webhookID int, deliveryID, status, errorMessage string, elapsed time.Duration) error
+	Debounce        time.Duration
+	MaxWait         time.Duration
+	Timeout         time.Duration
+	CompleteTimeout time.Duration
+	MaxWorkers      int
+	Now             func() time.Time
+	AfterFunc       func(time.Duration, func()) *time.Timer
 }
 
 // NewIssueReconciler builds a reconciler. Debounce defaults to one second and
@@ -74,6 +76,9 @@ func NewIssueReconciler(opts IssueReconcilerOptions) *IssueReconciler {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 45 * time.Second
 	}
+	if opts.CompleteTimeout <= 0 {
+		opts.CompleteTimeout = 10 * time.Second
+	}
 	if opts.MaxWorkers <= 0 {
 		opts.MaxWorkers = 4
 	}
@@ -84,16 +89,17 @@ func NewIssueReconciler(opts IssueReconcilerOptions) *IssueReconciler {
 		opts.AfterFunc = time.AfterFunc
 	}
 	return &IssueReconciler{
-		syncIssue:  opts.SyncIssue,
-		complete:   opts.Complete,
-		debounce:   opts.Debounce,
-		maxWait:    opts.MaxWait,
-		timeout:    opts.Timeout,
-		maxWorkers: opts.MaxWorkers,
-		now:        opts.Now,
-		afterFunc:  opts.AfterFunc,
-		pending:    make(map[IssueKey]*pendingIssue),
-		sem:        make(chan struct{}, opts.MaxWorkers),
+		syncIssue:       opts.SyncIssue,
+		complete:        opts.Complete,
+		debounce:        opts.Debounce,
+		maxWait:         opts.MaxWait,
+		timeout:         opts.Timeout,
+		completeTimeout: opts.CompleteTimeout,
+		maxWorkers:      opts.MaxWorkers,
+		now:             opts.Now,
+		afterFunc:       opts.AfterFunc,
+		pending:         make(map[IssueKey]*pendingIssue),
+		sem:             make(chan struct{}, opts.MaxWorkers),
 	}
 }
 
@@ -137,18 +143,33 @@ func (r *IssueReconciler) Enqueue(webhookID, repositoryID, issueNumber int, deli
 	return true
 }
 
-// Stop prevents new bursts, cancels pending timers, and waits for in-flight
-// reconciliations to finish.
+// Stop prevents new bursts, cancels pending timers, settles the deliveries that
+// were queued but never reconciled, and waits for in-flight reconciliations.
 func (r *IssueReconciler) Stop() {
 	r.mu.Lock()
 	r.stopped = true
+	var abandoned []Delivery
 	for key, pending := range r.pending {
 		if pending.timer != nil {
 			pending.timer.Stop()
 		}
+		abandoned = append(abandoned, pending.deliveries...)
 		delete(r.pending, key)
 	}
 	r.mu.Unlock()
+
+	if len(abandoned) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), r.completeTimeout)
+		for _, delivery := range abandoned {
+			if err := r.complete(ctx, delivery.WebhookID, delivery.DeliveryID, "failed",
+				"reconciler stopped before the delivery was processed", 0); err != nil {
+				slog.Warn("issue webhook delivery update failed",
+					slog.Any("error", err), slog.Int("webhook_id", delivery.WebhookID))
+			}
+		}
+		cancel()
+	}
+
 	r.wg.Wait()
 }
 
@@ -172,9 +193,8 @@ func (r *IssueReconciler) flush(key IssueKey, generation int) {
 
 		started := r.now()
 		ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
-		defer cancel()
-
 		err := r.syncIssue(ctx, key.RepositoryID, key.IssueNumber)
+		cancel()
 		status, errorMessage := "processed", ""
 		if err != nil {
 			status, errorMessage = "failed", err.Error()
@@ -184,8 +204,12 @@ func (r *IssueReconciler) flush(key IssueKey, generation int) {
 				slog.Any("error", err))
 		}
 		elapsed := r.now().Sub(started)
+		// Recording the outcome needs its own bounded context: a timed-out
+		// reconciliation would otherwise fail to mark its deliveries failed.
+		completeCtx, completeCancel := context.WithTimeout(context.Background(), r.completeTimeout)
+		defer completeCancel()
 		for _, delivery := range deliveries {
-			if completeErr := r.complete(ctx, delivery.WebhookID, delivery.DeliveryID, status, errorMessage, elapsed); completeErr != nil {
+			if completeErr := r.complete(completeCtx, delivery.WebhookID, delivery.DeliveryID, status, errorMessage, elapsed); completeErr != nil {
 				slog.Warn("issue webhook delivery update failed",
 					slog.Any("error", completeErr), slog.Int("webhook_id", delivery.WebhookID))
 			}
