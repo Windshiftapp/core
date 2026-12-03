@@ -34,13 +34,6 @@
   } = $props();
 
   const totalSteps = 5;
-  const steps = $derived([
-    { number: 1, key: 'language', label: t('setup.stepLanguage') },
-    { number: 2, key: 'admin', label: t('setup.stepAdmin') },
-    { number: 3, key: 'modules', label: t('setup.stepModules') },
-    { number: 4, key: 'source', label: t('setup.stepSourceControl') },
-    { number: 5, key: 'workspace', label: t('setup.stepWorkspace') },
-  ]);
 
   let currentStep = $state(continuation ? Math.min(totalSteps, Math.max(4, resumeStep || 4)) : 1);
   let submitting = $state(false);
@@ -83,7 +76,6 @@
   let repositoriesHasMore = $state(false);
   let repoSearch = $state('');
   let selectedRepoIds = $state([]);
-  let useRepoForWorkspace = $state(true);
   /** @type {{name: string, key: string, description: string}} */
   let workspaceForm = $state({ name: '', key: '', description: '' });
   let createdWorkspaceId = $state(null);
@@ -184,7 +176,7 @@
 
       repositoriesLoaded = true;
       if (repositories.length > 0 && !workspaceForm.name) {
-        applyPrimaryRepo(true);
+        applyPrimaryRepo();
       }
     } catch (err) {
       console.error('Failed to load repositories:', err);
@@ -210,7 +202,7 @@
       repositoriesPage = nextPage;
       repositoriesHasMore = pageRepositories.length === 100;
       repositoriesLoaded = true;
-      if (!workspaceForm.name) applyPrimaryRepo(true);
+      if (!workspaceForm.name) applyPrimaryRepo();
     } catch (err) {
       console.error('Failed to load more repositories:', err);
       githubError = err?.message || t('setup.githubRepositoriesLoadFailed');
@@ -422,11 +414,13 @@
     } else {
       selectedRepoIds = [...selectedRepoIds, id];
     }
-    applyPrimaryRepo(true);
+    applyPrimaryRepo();
   }
 
-  function applyPrimaryRepo(force = false) {
-    if (!useRepoForWorkspace && !force) return;
+  function applyPrimaryRepo() {
+    // Prefill from the primary repo only until the admin has a workspace name;
+    // later edits must never be overwritten by loading more repositories.
+    if (workspaceForm.name) return;
     const repo = primaryRepo;
     if (!repo) return;
     const nextKey = deriveKey(repo.name || repo.full_name || '');
@@ -598,38 +592,13 @@
           <p class="text-base sm:text-lg text-ds-text-subtle" >{t('setup.setupMessage')}</p>
         </div>
 
-        <!-- Progress + step rail -->
-        <div class="mb-6 rounded-lg border p-3 sm:p-4 bg-ds-surface-raised border-ds-border" >
+        <!-- Progress -->
+        <div class="mb-8">
           <div class="flex items-center justify-between mb-2">
-            <span class="text-sm font-medium text-ds-text" >{t('setup.setupProgress')}</span>
-            <span class="text-sm text-ds-text-subtle" >{t('setup.step')} {currentStep} {t('setup.of')} {totalSteps}</span>
+            <span class="text-sm font-medium text-ds-text">{t('setup.setupProgress')}</span>
+            <span class="text-sm text-ds-text-subtle">{t('setup.step')} {currentStep} {t('setup.of')} {totalSteps}</span>
           </div>
           <Progress value={progressPercentage} />
-          <div class="hidden sm:flex items-start justify-between gap-1 mt-3">
-            {#each steps as step (step.key)}
-              <div class="flex-1 flex flex-col items-center text-center gap-1">
-                <div
-                  class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold border"
-                  style={step.number < currentStep
-                    ? 'background-color: var(--ds-interactive); border-color: var(--ds-interactive); color: white;'
-                    : step.number === currentStep
-                      ? 'background-color: var(--ds-surface-information); border-color: var(--ds-interactive); color: var(--ds-text-information);'
-                      : 'background-color: var(--ds-surface); border-color: var(--ds-border); color: var(--ds-text-subtle);'}
-                >
-                  {#if step.number < currentStep}
-                    <Check class="w-3.5 h-3.5" />
-                  {:else}
-                    {step.number}
-                  {/if}
-                </div>
-                <span
-                  class="text-[11px] leading-tight"
-                  style={step.number === currentStep ? 'color: var(--ds-text); font-weight: 600;' : 'color: var(--ds-text-subtle);'}
-                >{step.label}</span>
-              </div>
-            {/each}
-          </div>
-          <div class="sm:hidden text-xs mt-2 text-ds-text-subtle" >{steps[currentStep - 1]?.label}</div>
         </div>
 
         {#if error}
@@ -897,20 +866,6 @@
               </div>
             {/if}
 
-            {#if selectedRepositories.length > 0}
-              <div class="rounded-lg border p-3 border-ds-border bg-ds-surface-raised" >
-                <div class="flex items-center justify-between gap-3">
-                  <div>
-                    <p class="text-sm font-medium text-ds-text" >{t('setup.useRepoForWorkspace')}</p>
-                    <p class="text-xs text-ds-text-subtle" >{primaryRepo?.full_name || primaryRepo?.name}</p>
-                  </div>
-                  <Toggle
-                    bind:checked={useRepoForWorkspace}
-                    onchange={(value) => { if (value) applyPrimaryRepo(true); }}
-                  />
-                </div>
-              </div>
-            {/if}
 
             <TextField label={t('setup.workspaceName')} id="workspace-name" required labelColor="default" placeholder={t('setup.workspaceNamePlaceholder')} size="small" bind:value={workspaceForm.name} error={fieldErrors.name} />
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
