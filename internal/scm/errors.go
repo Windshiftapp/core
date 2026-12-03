@@ -28,6 +28,10 @@ var (
 	// at most one config per workspace.
 	ErrSyncConfigExists = errors.New("issue sync config already exists for workspace")
 
+	// ErrSyncInProgress reports that a manual trigger overlapped an active run
+	// for the same configuration. Runs never queue up for one config.
+	ErrSyncInProgress = errors.New("issue sync already running for this configuration")
+
 	// ErrRefreshTokenInvalid signals that the refresh token cannot be used
 	// to obtain a new access token — typically because the user revoked the
 	// authorization, the OAuth app's secrets rotated, or (Gitea-specific)
