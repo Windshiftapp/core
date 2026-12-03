@@ -541,8 +541,11 @@ func (s *PlanningService) GetIterationBurndown(iterationID int, workspaceIDs []i
 			UNION
 			SELECT ih.item_id
 			FROM item_history ih
-			WHERE ih.field_name = 'iteration_id'
-			  AND (ih.old_value = ? OR ih.new_value = ?)
+			WHERE ih.field_name = 'iteration_id' AND ih.old_value = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.new_value = ?
 		)`
 	participantsFrom := "FROM participants p CROSS JOIN items i ON i.id = p.id"
 	if database.IsPostgresDriver(s.db.GetDriverName()) {
@@ -605,8 +608,11 @@ func (s *PlanningService) GetIterationBurndown(iterationID int, workspaceIDs []i
 			UNION
 			SELECT ih.item_id
 			FROM item_history ih
-			WHERE ih.field_name = 'iteration_id'
-			  AND (ih.old_value = ? OR ih.new_value = ?)
+			WHERE ih.field_name = 'iteration_id' AND ih.old_value = ?
+			UNION
+			SELECT ih.item_id
+			FROM item_history ih
+			WHERE ih.field_name = 'iteration_id' AND ih.new_value = ?
 		)
 		SELECT ih.item_id, ih.changed_at, ih.field_name, ih.old_value, ih.new_value
 		FROM item_history ih
