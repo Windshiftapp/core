@@ -45,7 +45,7 @@
         </button>
         <a
           data-testid="footer-report-problem"
-          href="https://github.com/Windshiftapp/core/issues" target="_blank" rel="noopener noreferrer" class="text-[var(--ds-text-link)] hover:text-[var(--ds-text-link-hovered)] transition-colors">
+          href="https://github.com/Windshiftapp/windshift/issues" target="_blank" rel="noopener noreferrer" class="text-[var(--ds-text-link)] hover:text-[var(--ds-text-link-hovered)] transition-colors">
           {t('footer.reportProblem')}
         </a>
       </div>
