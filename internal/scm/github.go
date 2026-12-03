@@ -31,6 +31,7 @@ var (
 	_ RefProvider                  = (*GitHubProvider)(nil)
 	_ IssueProvider                = (*GitHubProvider)(nil)
 	_ PaginatedIssueProvider       = (*GitHubProvider)(nil)
+	_ RepositoryCommentProvider    = (*GitHubProvider)(nil)
 	_ PullRequestReviewProvider    = (*GitHubProvider)(nil)
 	_ RepositoryPermissionProvider = (*GitHubProvider)(nil)
 	_ WebhookUpdater               = (*GitHubProvider)(nil)
@@ -1186,6 +1187,26 @@ func (g *GitHubProvider) CreateIssueComment(ctx context.Context, owner, repo str
 	return created.ID, nil
 }
 
+// githubIssueComment is the issue-comment payload shared by the per-issue and
+// repository-level endpoints. IssueURL identifies the issue on the repo feed.
+type githubIssueComment struct {
+	ID                int64      `json:"id"`
+	Body              string     `json:"body"`
+	User              githubUser `json:"user"`
+	AuthorAssociation string     `json:"author_association"`
+	IssueURL          string     `json:"issue_url"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+func (c githubIssueComment) toIssueComment() IssueComment {
+	return IssueComment{
+		ID: c.ID, Kind: "issue_comment", Body: c.Body,
+		User: c.User.toUser(), AuthorAssociation: c.AuthorAssociation,
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+	}
+}
+
 // ListIssueComments lists all comments on an issue
 func (g *GitHubProvider) ListIssueComments(ctx context.Context, owner, repo string, number int) ([]IssueComment, error) {
 	if err := g.ensureInstallationToken(ctx); err != nil {
@@ -1197,24 +1218,13 @@ func (g *GitHubProvider) ListIssueComments(ctx context.Context, owner, repo stri
 	for {
 		reqURL := fmt.Sprintf("%s/repos/%s/issues/%d/comments?per_page=100&page=%d", g.baseURL, githubRepoPath(owner, repo), number, page)
 
-		var ghComments []struct {
-			ID                int64      `json:"id"`
-			Body              string     `json:"body"`
-			User              githubUser `json:"user"`
-			AuthorAssociation string     `json:"author_association"`
-			CreatedAt         time.Time  `json:"created_at"`
-			UpdatedAt         time.Time  `json:"updated_at"`
-		}
+		var ghComments []githubIssueComment
 		if err := g.doJSON(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &ghComments); err != nil {
 			return nil, err
 		}
 
 		for _, c := range ghComments {
-			allComments = append(allComments, IssueComment{
-				ID: c.ID, Kind: "issue_comment", Body: c.Body,
-				User: c.User.toUser(), AuthorAssociation: c.AuthorAssociation,
-				CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
-			})
+			allComments = append(allComments, c.toIssueComment())
 		}
 
 		if len(ghComments) < 100 {
@@ -1223,6 +1233,45 @@ func (g *GitHubProvider) ListIssueComments(ctx context.Context, owner, repo stri
 		page++
 	}
 	return allComments, nil
+}
+
+// ListRepoCommentsPage reads one page of the repository's issue comments. The
+// repository feed lets a sync run reconcile comments without fetching every
+// issue thread.
+func (g *GitHubProvider) ListRepoCommentsPage(ctx context.Context, owner, repo string, since *time.Time, page, perPage int) ([]RepoComment, bool, error) {
+	if err := g.ensureInstallationToken(ctx); err != nil {
+		return nil, false, err
+	}
+	if page < 1 {
+		page = 1
+	}
+	if perPage <= 0 || perPage > 100 {
+		perPage = 100
+	}
+
+	query := url.Values{}
+	query.Set("per_page", strconv.Itoa(perPage))
+	query.Set("page", strconv.Itoa(page))
+	if since != nil {
+		query.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	reqURL := fmt.Sprintf("%s/repos/%s/issues/comments?%s", g.baseURL, githubRepoPath(owner, repo), query.Encode())
+
+	var rows []githubIssueComment
+	headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &rows)
+	if err != nil {
+		return nil, false, err
+	}
+
+	comments := make([]RepoComment, 0, len(rows))
+	for _, row := range rows {
+		number, ok := issueNumberFromURL(row.IssueURL)
+		if !ok {
+			return nil, false, fmt.Errorf("comment %d has unusable issue URL %q", row.ID, row.IssueURL)
+		}
+		comments = append(comments, RepoComment{IssueNumber: number, Comment: row.toIssueComment()})
+	}
+	return comments, repoCommentsPageHasNext(headers, page, len(rows), perPage), nil
 }
 
 // ListPullRequestReviewEvents returns submitted review bodies and inline
