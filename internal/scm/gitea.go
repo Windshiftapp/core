@@ -413,23 +413,41 @@ func (c giteaComment) toIssueComment() IssueComment {
 
 // ListIssueComments lists all comments on an issue or pull request. Gitea routes
 // PR comments through the issue-comments endpoint (the PR's index doubles as its
-// issue index), so this serves both. Paginated to gather every comment — the
-// "@agent" PR-comment poller (WI-426) relies on seeing the full list.
+// issue index), so this serves both. Forgejo ignores page/limit on this endpoint
+// and returns the whole thread with X-Total-Count, so paging stops when the
+// reported total is satisfied and also when a request adds no new comment.
 func (g *GiteaProvider) ListIssueComments(ctx context.Context, owner, repo string, number int) ([]IssueComment, error) {
 	const perPage = 50
 	var comments []IssueComment
+	seen := make(map[int64]struct{})
 	for page := 1; ; page++ {
 		reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues/%d/comments?page=%d&limit=%d",
 			url.PathEscape(owner), url.PathEscape(repo), number, page, perPage))
 
-		var giteaComments []giteaComment
-		if err := g.doJSON(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &giteaComments); err != nil {
+		var pageRows []giteaComment
+		headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows)
+		if err != nil {
 			return nil, err
 		}
-		for _, c := range giteaComments {
+		added := 0
+		for _, c := range pageRows {
+			if _, ok := seen[c.ID]; ok {
+				continue
+			}
+			seen[c.ID] = struct{}{}
 			comments = append(comments, c.toIssueComment())
+			added++
 		}
-		if len(giteaComments) < perPage {
+
+		if total, ok := totalCount(headers); ok && len(comments) >= total {
+			break
+		}
+		if added == 0 {
+			// Some deployments ignore paging on this endpoint; a page that adds
+			// nothing means the thread is already complete.
+			break
+		}
+		if _, hasTotal := totalCount(headers); !hasTotal && len(pageRows) < perPage {
 			break
 		}
 	}
@@ -630,9 +648,13 @@ func (g *GiteaProvider) UpdateIssue(ctx context.Context, owner, repo string, num
 		}
 		labelIDs = make([]int64, 0, len(opts.Labels))
 		for _, name := range opts.Labels {
-			if id, ok := byName[name]; ok {
-				labelIDs = append(labelIDs, id)
+			id, ok := byName[name]
+			if !ok {
+				// The replacement endpoint makes an unresolved name
+				// destructive: it would silently clear the issue's labels.
+				return nil, fmt.Errorf("resolve issue label %q: %w", name, ErrNotFound)
 			}
+			labelIDs = append(labelIDs, id)
 		}
 	}
 	if opts.Assignees != nil {
@@ -648,7 +670,8 @@ func (g *GiteaProvider) UpdateIssue(ctx context.Context, owner, repo string, num
 	}
 
 	var gi giteaIssue
-	if err := g.doJSON(ctx, "PATCH", reqURL, strings.NewReader(string(bodyJSON)), http.StatusOK, &gi); err != nil {
+	// Forgejo and Gitea answer PATCH /issues/{index} with 201 Created.
+	if err := g.doJSON(ctx, "PATCH", reqURL, strings.NewReader(string(bodyJSON)), http.StatusCreated, &gi); err != nil {
 		return nil, err
 	}
 
@@ -711,7 +734,7 @@ func (g *GiteaProvider) ListRepoLabels(ctx context.Context, owner, repo string) 
 		for _, label := range pageRows {
 			labels = append(labels, label.toIssueLabel())
 		}
-		if !pageHasNext(headers, len(pageRows), giteaMaxPageLimit) {
+		if !hasMorePages(headers, len(labels), len(pageRows), giteaMaxPageLimit) {
 			break
 		}
 	}
@@ -733,7 +756,7 @@ func (g *GiteaProvider) ListRepoMilestones(ctx context.Context, owner, repo stri
 		for _, milestone := range pageRows {
 			milestones = append(milestones, milestone.toIssueMilestone())
 		}
-		if !pageHasNext(headers, len(pageRows), giteaMaxPageLimit) {
+		if !hasMorePages(headers, len(milestones), len(pageRows), giteaMaxPageLimit) {
 			break
 		}
 	}

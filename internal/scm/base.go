@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,6 +110,31 @@ func (b *baseProvider) doJSONWithHeaders(ctx context.Context, method, reqURL str
 		}
 	}
 	return resp.Header, nil
+}
+
+// totalCount reads the provider's total row count for the collection.
+func totalCount(header http.Header) (int, bool) {
+	value := strings.TrimSpace(header.Get("X-Total-Count"))
+	if value == "" {
+		return 0, false
+	}
+	total, err := strconv.Atoi(value)
+	if err != nil || total < 0 {
+		return 0, false
+	}
+	return total, true
+}
+
+// hasMorePages prefers the Link header, then X-Total-Count (Forgejo emits the
+// count without a Link header for labels and milestones), then a full page.
+func hasMorePages(header http.Header, accumulated, pageRows, requestedLimit int) bool {
+	if next, hasLink := paginationNext(header); hasLink {
+		return next
+	}
+	if total, ok := totalCount(header); ok {
+		return accumulated < total
+	}
+	return pageRows == requestedLimit
 }
 
 // paginationNext reports whether the response announced a next page. hasLink

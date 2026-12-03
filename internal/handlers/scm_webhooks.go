@@ -137,13 +137,19 @@ func mergeWebhookEvents(desired, existing []string) []string {
 }
 
 // managedWebhookEventSet is every event Windshift may add to or remove from a
-// hook. Everything else is the admin's.
+// hook. Everything else is the admin's. Forgejo expands the "issues"
+// subscription into the issue_assign/issue_label/issue_milestone switches and
+// returns those names on GET, so they belong to the managed set as well;
+// otherwise disabling issue sync would send them back on the next PATCH.
 func managedWebhookEventSet() map[string]struct{} {
-	set := make(map[string]struct{}, len(managedBaseWebhookEvents)+len(managedIssueWebhookEvents))
+	managed := []string{
+		"issues", "issue_comment", "issue_assign", "issue_label", "issue_milestone",
+	}
+	set := make(map[string]struct{}, len(managedBaseWebhookEvents)+len(managed))
 	for _, event := range managedBaseWebhookEvents {
 		set[event] = struct{}{}
 	}
-	for _, event := range managedIssueWebhookEvents {
+	for _, event := range managed {
 		set[event] = struct{}{}
 	}
 	return set
@@ -287,6 +293,18 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 			// and register a fresh one.
 		}
 		if externalID == "" {
+			// A replacement hook starts from scratch, so carry over the
+			// subscriptions the outgoing hook had (admin-added events and the
+			// provider's expanded issue events) before registering it.
+			if !inPlaceSecretRotation && oldConfig != nil && oldConfig.ExternalID != "" {
+				merged, mergeErr := h.mergedRemoteEvents(r.Context(), access, oldConfig.ExternalID, events)
+				if mergeErr != nil {
+					slog.Warn("read existing managed webhook failed", slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", mergeErr))
+					respondBadRequest(w, r, "Failed to read the existing repository webhook, so its subscriptions cannot be preserved. Retry the rotation.")
+					return
+				}
+				events = merged
+			}
 			externalID, err = h.registerManagedWebhook(r.Context(), access, newKey, secret, events)
 			if err != nil {
 				slog.Warn("register managed webhook failed", slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", err))
@@ -557,19 +575,44 @@ func (h *SCMItemLinksHandler) updateManagedWebhook(ctx context.Context, access r
 		return scm.ErrWebhookUpdateUnsupported
 	}
 	// Preserve remote subscriptions Windshift does not manage.
-	if getter, ok := provider.(scm.WebhookGetter); ok {
-		if existing, getErr := getter.GetWebhook(ctx, owner, repo, externalID); getErr == nil {
-			events = mergeWebhookEvents(events, existing.Events)
-		} else if !errors.Is(getErr, scm.ErrNotFound) {
-			return getErr
-		}
+	merged, err := mergedWebhookEvents(ctx, provider, owner, repo, externalID, events)
+	if err != nil {
+		return err
 	}
+	events = merged
 	return updater.UpdateWebhook(ctx, owner, repo, externalID, scm.WebhookOptions{
 		URL:         h.providerCallbackURL(access.ProviderType, key, h.baseURL),
 		Secret:      secret,
 		Events:      events,
 		ContentType: "json",
 	})
+}
+
+// mergedRemoteEvents reads the current remote subscription set for a linked
+// repository and merges it with the desired managed events.
+func (h *SCMItemLinksHandler) mergedRemoteEvents(ctx context.Context, access repository.SCMWebhookRepositoryAccess, externalID string, desired []string) ([]string, error) {
+	provider, owner, repo, err := h.managedWebhookTarget(ctx, access)
+	if err != nil {
+		return nil, err
+	}
+	return mergedWebhookEvents(ctx, provider, owner, repo, externalID, desired)
+}
+
+// mergedWebhookEvents keeps the admin's subscriptions and Windshift's desired
+// managed set. A missing remote hook contributes nothing.
+func mergedWebhookEvents(ctx context.Context, provider any, owner, repo, externalID string, desired []string) ([]string, error) {
+	getter, ok := provider.(scm.WebhookGetter)
+	if !ok {
+		return desired, nil
+	}
+	existing, err := getter.GetWebhook(ctx, owner, repo, externalID)
+	if errors.Is(err, scm.ErrNotFound) {
+		return desired, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return mergeWebhookEvents(desired, existing.Events), nil
 }
 
 func webhookEventsFromConfig(raw string) []string {
