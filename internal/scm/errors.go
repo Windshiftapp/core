@@ -14,8 +14,12 @@ var (
 	ErrInvalidWebhook           = errors.New("invalid webhook signature")
 	ErrWebhookUpdateUnsupported = errors.New("webhook update unsupported")
 	ErrProviderError            = errors.New("provider error")
-	ErrAlreadyExists            = errors.New("resource already exists")
-	ErrUserSCMNotConnected      = errors.New("user has not connected their SCM account")
+	// ErrPaginationInconsistent reports pagination metadata that cannot be
+	// reconciled with the returned rows, such as a total count promising rows
+	// that an empty page does not deliver. The read is retryable.
+	ErrPaginationInconsistent = errors.New("inconsistent pagination metadata")
+	ErrAlreadyExists          = errors.New("resource already exists")
+	ErrUserSCMNotConnected    = errors.New("user has not connected their SCM account")
 
 	// ErrRepositoryNotInWorkspace is returned by issue-sync helpers that take a
 	// workspaceRepositoryID together with a workspaceID when the repo does not
@@ -27,6 +31,10 @@ var (
 	// already has an issue sync configuration. The workspace-scoped API expects
 	// at most one config per workspace.
 	ErrSyncConfigExists = errors.New("issue sync config already exists for workspace")
+
+	// ErrSyncInProgress reports that a manual trigger overlapped an active run
+	// for the same configuration. Runs never queue up for one config.
+	ErrSyncInProgress = errors.New("issue sync already running for this configuration")
 
 	// ErrRefreshTokenInvalid signals that the refresh token cannot be used
 	// to obtain a new access token — typically because the user revoked the

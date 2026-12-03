@@ -237,6 +237,11 @@
     return formatAuthenticatedDateTime(dateStr);
   }
 
+  function pollingLabel(seconds) {
+    const minutes = Math.max(1, Math.round((seconds || 0) / 60));
+    return t('issueSync.pollingEveryMinutes', { count: minutes });
+  }
+
   let loadingStatuses = $state(false);
 
   // Reactively load statuses when item type changes
@@ -534,6 +539,22 @@
         </div>
         <div class="space-y-2 text-sm">
           <div class="flex justify-between">
+            <span class="text-ds-text-subtle">{t('issueSync.syncMode')}</span>
+            <span class="text-ds-text">
+              {syncStatus?.sync_mode === 'webhook+polling' ? t('issueSync.syncModeWebhook') : t('issueSync.syncModePolling')}
+            </span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-ds-text-subtle">{t('issueSync.pollingInterval')}</span>
+            <span class="text-ds-text">{pollingLabel(syncStatus?.polling_interval_seconds)}</span>
+          </div>
+          {#if syncStatus?.webhook?.managed}
+            <div class="flex justify-between">
+              <span class="text-ds-text-subtle">{t('issueSync.lastWebhookDelivery')}</span>
+              <span class="text-ds-text">{formatDate(syncStatus?.webhook?.last_delivery_at)}</span>
+            </div>
+          {/if}
+          <div class="flex justify-between">
             <span style="color: var(--ds-text-subtle);">{t('issueSync.lastSync')}</span>
             <span style="color: var(--ds-text);">{formatDate(syncStatus?.last_sync_at)}</span>
           </div>
@@ -548,6 +569,12 @@
             <span style="color: var(--ds-text);">{syncStatus?.synced_item_count || 0}</span>
           </div>
         </div>
+
+        {#if syncStatus?.webhook?.provision_failed}
+          <AlertBox variant="warning" class="mt-3">
+            {t('issueSync.webhookSetup')}: {syncStatus.webhook.provision_error}
+          </AlertBox>
+        {/if}
 
         <!-- Synced Items List -->
         {#if syncedItems.length > 0}

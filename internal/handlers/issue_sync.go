@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"windshift/internal/logger"
 	"windshift/internal/models"
@@ -13,12 +16,21 @@ import (
 	"windshift/internal/services"
 )
 
-// IssueSyncHandler handles GitHub Issue sync configuration endpoints.
+// issueSyncWebhookProvisioner provisions the managed inbound webhook for a
+// linked repository and refreshes its subscriptions. Implemented by
+// SCMItemLinksHandler.
+type issueSyncWebhookProvisioner interface {
+	EnsureManagedWebhook(ctx context.Context, repoID int) error
+	RefreshManagedWebhookEvents(ctx context.Context, repoID int) error
+}
+
+// IssueSyncHandler handles issue sync configuration endpoints.
 type IssueSyncHandler struct {
-	issueSyncService  *scm.IssueSyncService
-	permissionService *services.PermissionService
-	auditor           *logger.Auditor
-	syncConfigChanged func()
+	issueSyncService   *scm.IssueSyncService
+	permissionService  *services.PermissionService
+	auditor            *logger.Auditor
+	syncConfigChanged  func()
+	webhookProvisioner issueSyncWebhookProvisioner
 }
 
 // NewIssueSyncHandler creates a new IssueSyncHandler.
@@ -32,6 +44,12 @@ func NewIssueSyncHandler(issueSyncService *scm.IssueSyncService, permService *se
 
 func (h *IssueSyncHandler) SetSyncConfigChanged(callback func()) {
 	h.syncConfigChanged = callback
+}
+
+// SetWebhookProvisioner connects managed-hook provisioning. A nil provisioner
+// leaves issue sync on polling-only mode.
+func (h *IssueSyncHandler) SetWebhookProvisioner(provisioner issueSyncWebhookProvisioner) {
+	h.webhookProvisioner = provisioner
 }
 
 // validateSyncConfigRequest gates the user-supplied fields on a sync-config
@@ -188,6 +206,7 @@ func (h *IssueSyncHandler) CreateSyncConfig(w http.ResponseWriter, r *http.Reque
 	if h.syncConfigChanged != nil {
 		h.syncConfigChanged()
 	}
+	h.afterSyncConfigSaved(r.Context(), config, true)
 	h.audit(r, user, logger.ActionIssueSyncConfigCreate, config)
 	respondJSONCreated(w, config)
 }
@@ -257,8 +276,79 @@ func (h *IssueSyncHandler) UpdateSyncConfig(w http.ResponseWriter, r *http.Reque
 	if h.syncConfigChanged != nil {
 		h.syncConfigChanged()
 	}
+	wasEnabled := config.SyncEnabled
+	isEnabled := updated.SyncEnabled
+	h.afterSyncConfigSaved(r.Context(), updated, !wasEnabled && isEnabled)
+	if wasEnabled && !isEnabled {
+		h.refreshWebhookEvents(r.Context(), updated)
+	}
 	h.audit(r, user, logger.ActionIssueSyncConfigUpdate, updated)
 	respondJSONOK(w, updated)
+}
+
+// afterSyncConfigSaved provisions the managed webhook once when sync is
+// enabled and starts the initial import. Provisioning failures do not fail the
+// save: polling alone remains a valid mode and the error is surfaced in the
+// sync status instead of being retried on every poll.
+func (h *IssueSyncHandler) afterSyncConfigSaved(ctx context.Context, config *models.IssueSyncConfig, started bool) {
+	if config == nil || !config.SyncEnabled {
+		return
+	}
+	if h.webhookProvisioner != nil {
+		err := h.webhookProvisioner.EnsureManagedWebhook(ctx, config.WorkspaceRepositoryID)
+		switch {
+		case err == nil:
+		case errors.Is(err, ErrManagedWebhookUnsupported), errors.Is(err, ErrWebhookCallbackUnavailable):
+			// Polling-only mode; not a failure and not retried automatically.
+		default:
+			slog.Warn("issue sync webhook provisioning failed",
+				slog.Int("workspace_repository_id", config.WorkspaceRepositoryID), slog.Any("error", err))
+		}
+		recordedErr := err
+		if errors.Is(err, ErrManagedWebhookUnsupported) {
+			recordedErr = nil
+		}
+		if provisionErr := h.issueSyncService.RecordWebhookProvisioning(ctx, config.WorkspaceRepositoryID, recordedErr); provisionErr != nil {
+			slog.Warn("record issue sync webhook provisioning", slog.Any("error", provisionErr))
+		}
+	}
+	if started {
+		// The import outlives the request but must keep its cancellation
+		// values out of the scheduling decision; the timeout bounds the run.
+		base := context.WithoutCancel(ctx)
+		go h.runInitialImport(base, config.ID)
+	}
+}
+
+// refreshWebhookEvents drops or restores issue subscriptions after a config is
+// deleted or disabled. Failures are logged; the next rotation reconciles.
+func (h *IssueSyncHandler) refreshWebhookEvents(ctx context.Context, config *models.IssueSyncConfig) {
+	if h.webhookProvisioner == nil || config == nil {
+		return
+	}
+	if err := h.webhookProvisioner.RefreshManagedWebhookEvents(ctx, config.WorkspaceRepositoryID); err != nil {
+		slog.Warn("refresh issue sync webhook subscriptions",
+			slog.Int("workspace_repository_id", config.WorkspaceRepositoryID), slog.Any("error", err))
+	}
+}
+
+// recordWebhookHealth stores a successful provisioning state after a config is
+// removed so a stale failure does not outlive the configuration.
+func (h *IssueSyncHandler) recordWebhookHealth(ctx context.Context, config *models.IssueSyncConfig) {
+	if config == nil {
+		return
+	}
+	if err := h.issueSyncService.RecordWebhookProvisioning(ctx, config.WorkspaceRepositoryID, nil); err != nil {
+		slog.Warn("record issue sync webhook health", slog.Any("error", err))
+	}
+}
+
+func (h *IssueSyncHandler) runInitialImport(base context.Context, configID int) {
+	ctx, cancel := context.WithTimeout(base, 10*time.Minute)
+	defer cancel()
+	if err := h.issueSyncService.TriggerSync(ctx, configID); err != nil && !errors.Is(err, scm.ErrSyncInProgress) {
+		slog.Error("initial issue sync failed", slog.Int("config_id", configID), slog.Any("error", err))
+	}
 }
 
 // DeleteSyncConfig deletes an issue sync configuration and unlinks items.
@@ -276,6 +366,8 @@ func (h *IssueSyncHandler) DeleteSyncConfig(w http.ResponseWriter, r *http.Reque
 	if h.syncConfigChanged != nil {
 		h.syncConfigChanged()
 	}
+	h.refreshWebhookEvents(r.Context(), config)
+	h.recordWebhookHealth(r.Context(), config)
 	h.audit(r, user, logger.ActionIssueSyncConfigDelete, config)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -288,6 +380,10 @@ func (h *IssueSyncHandler) TriggerSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.issueSyncService.TriggerSync(r.Context(), config.ID); err != nil {
+		if errors.Is(err, scm.ErrSyncInProgress) {
+			respondConflict(w, r, "Issue sync is already running for this workspace")
+			return
+		}
 		respondInternalError(w, r, err)
 		return
 	}
@@ -328,13 +424,25 @@ func (h *IssueSyncHandler) GetSyncStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	respondJSONOK(w, map[string]any{
-		"configured":        true,
-		"sync_enabled":      config.SyncEnabled,
-		"last_sync_at":      config.LastFullSyncAt,
-		"last_sync_error":   config.LastSyncError,
-		"synced_item_count": config.SyncedItemCount,
-	})
+	response := map[string]any{
+		"configured":               true,
+		"sync_enabled":             config.SyncEnabled,
+		"last_sync_at":             config.LastFullSyncAt,
+		"last_sync_error":          config.LastSyncError,
+		"synced_item_count":        config.SyncedItemCount,
+		"polling_interval_seconds": int(scm.IssueSyncPollInterval.Seconds()),
+		"sync_mode":                "polling",
+	}
+	if state, err := h.issueSyncService.GetWebhookState(r.Context(), config.WorkspaceRepositoryID); err == nil {
+		response["provider_type"] = state.ProviderType
+		response["webhook"] = state
+		if state.Managed && state.Configured {
+			response["sync_mode"] = "webhook+polling"
+		}
+	} else {
+		slog.Warn("load issue sync webhook state", slog.Any("error", err))
+	}
+	respondJSONOK(w, response)
 }
 
 // GetSyncedItems returns the list of synced items with GitHub links.

@@ -246,6 +246,8 @@ export default withEnglishAdminOperations({
     gitlabWebhook: 'GitLab Webhook',
     githubWebhook: 'GitHub Webhook',
     githubWebhookHelp: 'Windshift 会自动为此仓库注册 Webhook。推送、拉取请求和发布事件将触发定向同步。',
+      'giteaWebhook': 'Forgejo / Gitea Webhook',
+      'giteaWebhookHelp': 'Windshift 会自动为此仓库注册 Webhook。推送、拉取请求和发布事件将触发定向同步；议题和评论事件会同步受影响的议题。',
     webhookManaged: '由 Windshift 自动管理。',
     reRegisterWebhook: '重新注册 Webhook',
     enableWebhook: '启用 Webhook',

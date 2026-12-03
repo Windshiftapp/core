@@ -20,12 +20,15 @@ import (
 	"windshift/internal/sso"
 )
 
-// IssueSyncService handles synchronization of GitHub Issues into Windshift items.
+// IssueSyncService reconciles remote issues into Windshift items. It is
+// provider-agnostic; GitHub and Forgejo/Gitea implement the issue surface.
 type IssueSyncService struct {
 	httpClients *HTTPClientPool
 	db          database.Database
 	encryption  *sso.SecretEncryption
-	syncMu      sync.Mutex
+	issueLocks  [issueLockCount]sync.Mutex
+	configMu    sync.Mutex
+	configLocks map[int]*sync.Mutex
 	userService interface {
 		GetByID(int) (*models.User, error)
 	}
@@ -40,7 +43,30 @@ func (s *IssueSyncService) SetUserService(us interface {
 
 // NewIssueSyncService creates a new IssueSyncService.
 func NewIssueSyncService(db database.Database, encryption *sso.SecretEncryption, pools ...*HTTPClientPool) *IssueSyncService {
-	return &IssueSyncService{db: db, encryption: encryption, httpClients: clientPoolOrNew(pools)}
+	return &IssueSyncService{
+		db:          db,
+		encryption:  encryption,
+		httpClients: clientPoolOrNew(pools),
+		configLocks: make(map[int]*sync.Mutex),
+	}
+}
+
+// tryLockConfig serializes scheduled and manual runs for one configuration
+// without blocking runs for other repositories. The boolean reports whether the
+// lock was acquired.
+func (s *IssueSyncService) tryLockConfig(configID int) (func(), bool) {
+	s.configMu.Lock()
+	lock, ok := s.configLocks[configID]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.configLocks[configID] = lock
+	}
+	s.configMu.Unlock()
+
+	if !lock.TryLock() {
+		return nil, false
+	}
+	return lock.Unlock, true
 }
 
 func (s *IssueSyncService) HasEnabledSyncConfig(ctx context.Context) (bool, error) {
@@ -62,12 +88,6 @@ func (s *IssueSyncService) HasEnabledSyncConfig(ctx context.Context) (bool, erro
 
 // SyncAll finds all enabled issue sync configs and syncs each one.
 func (s *IssueSyncService) SyncAll(ctx context.Context) error {
-	if !s.syncMu.TryLock() {
-		slog.Info("Issue sync skipped: previous run still active")
-		return nil
-	}
-	defer s.syncMu.Unlock()
-
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT isc.id, isc.workspace_repository_id, isc.status_mapping, isc.reverse_status_mapping,
 			   isc.label_sync_mode, isc.label_mappings, isc.filter_labels,
@@ -148,26 +168,39 @@ func (s *IssueSyncService) SyncAll(ctx context.Context) error {
 			continue
 		}
 
-		if err := s.syncConfig(ctx, issueProvider, &j.config, j.repoName); err != nil {
-			slog.Error("issue sync failed", "config_id", j.config.ID, "repo", j.repoName, "error", err)
-			s.recordSyncError(j.config.ID, err.Error())
+		unlock, acquired := s.tryLockConfig(j.config.ID)
+		if !acquired {
+			slog.Info("issue sync skipped: configuration already running", "config_id", j.config.ID)
+			continue
+		}
+
+		checkpoint, syncErr := s.syncConfig(ctx, issueProvider, &j.config, j.repoName)
+		unlock()
+		if syncErr != nil {
+			slog.Error("issue sync failed", "config_id", j.config.ID, "repo", j.repoName, "error", syncErr)
+			s.recordSyncError(j.config.ID, syncErr.Error())
 		} else {
-			// Clear error on success and update last sync time
-			now := time.Now()
+			// Clear the error and advance to the pre-request watermark only after
+			// every issue and required comment succeeded.
 			_, _ = s.db.ExecWriteContext(ctx,
 				"UPDATE issue_sync_configs SET last_full_sync_at = ?, last_sync_error = NULL, updated_at = ? WHERE id = ?",
-				now, now, j.config.ID)
+				checkpoint, time.Now(), j.config.ID)
 		}
 	}
 
 	return nil
 }
 
-// syncConfig syncs a single issue sync configuration.
-func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, repoName string) error {
+// syncConfig syncs a single issue sync configuration and returns the safe
+// checkpoint for the next incremental run: the timestamp captured before the
+// first remote request. Storing the run start instead of the completion time
+// guarantees that a remote edit made while later pages were processed is read
+// again on the next run.
+func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, repoName string) (time.Time, error) {
+	runStarted := time.Now()
 	parts := strings.SplitN(repoName, "/", 2)
 	if len(parts) != 2 {
-		return fmt.Errorf("invalid repository name: %s", repoName)
+		return runStarted, fmt.Errorf("invalid repository name: %s", repoName)
 	}
 	owner, repo := parts[0], parts[1]
 
@@ -178,7 +211,7 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 
 	opts := ListIssueOptions{
 		State:   "all",
-		Since:   config.LastFullSyncAt,
+		Since:   sinceCutoff(config.LastFullSyncAt),
 		PerPage: 100,
 	}
 	if len(filterLabels) > 0 {
@@ -206,17 +239,14 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 			hasNext = len(issues) == opts.PerPage
 		}
 		if err != nil {
-			if errors.Is(err, ErrRateLimited) {
-				return fmt.Errorf("list issues page %d: %w", page, err)
-			}
-			return fmt.Errorf("list issues page %d: %w", page, err)
+			return runStarted, fmt.Errorf("list issues page %d: %w", page, err)
 		}
 
 		for i := range issues {
 			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("sync interrupted: %w", err)
+				return runStarted, fmt.Errorf("sync interrupted: %w", err)
 			}
-			if err := s.syncIssue(ctx, provider, config, owner, repo, &issues[i]); err != nil {
+			if err := s.syncIssue(ctx, provider, config, owner, repo, &issues[i], false); err != nil {
 				slog.Error("sync issue", "config_id", config.ID, "issue_number", issues[i].Number, "error", err)
 				issueErrs = append(issueErrs, fmt.Errorf("issue #%d: %w", issues[i].Number, err))
 			}
@@ -229,13 +259,163 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 	}
 
 	if len(issueErrs) > 0 {
-		return fmt.Errorf("sync config %d: %d issue(s) failed: %w", config.ID, len(issueErrs), errors.Join(issueErrs...))
+		return runStarted, fmt.Errorf("sync config %d: %d issue(s) failed: %w", config.ID, len(issueErrs), errors.Join(issueErrs...))
+	}
+	return runStarted, nil
+}
+
+// issueSyncOverlap widens the incremental window so records whose remote
+// timestamp resolution is coarser than ours are not skipped. Replayed records
+// are idempotent because each item is compared by its own updated_at.
+const issueSyncOverlap = time.Minute
+
+func sinceCutoff(checkpoint *time.Time) *time.Time {
+	if checkpoint == nil {
+		return nil
+	}
+	cutoff := checkpoint.Add(-issueSyncOverlap)
+	return &cutoff
+}
+
+// SyncIssueByNumber reconciles one remote issue into its configured item type.
+// Webhook deliveries use it so a single edit costs one issue read plus its
+// comment thread instead of a repository-wide sweep. It is a no-op when the
+// repository has no enabled issue sync config.
+func (s *IssueSyncService) SyncIssueByNumber(ctx context.Context, workspaceRepositoryID, issueNumber int) error {
+	config, repoName, connectionID, err := s.loadConfigForRepository(ctx, workspaceRepositoryID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if config == nil {
+		return nil
+	}
+
+	parts := strings.SplitN(repoName, "/", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid repository name: %s", repoName)
+	}
+
+	credResolver := NewCredentialResolver(s.db, s.encryption, s.httpClients)
+	provider, err := credResolver.GetProviderForConnection(ctx, connectionID)
+	if err != nil {
+		return fmt.Errorf("resolve provider: %w", err)
+	}
+	issueProvider, ok := provider.(IssueProvider)
+	if !ok {
+		return fmt.Errorf("provider does not support issue sync")
+	}
+
+	issue, err := issueProvider.GetIssue(ctx, parts[0], parts[1], issueNumber)
+	if errors.Is(err, ErrNotFound) {
+		// A deleted remote issue cannot be updated; the next full poll
+		// reconciles any linked item's disappearance policy.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get issue #%d: %w", issueNumber, err)
+	}
+	if issue.IsPullRequest {
+		return nil
+	}
+	if !issueMatchesFilter(config, issue) {
+		return nil
+	}
+
+	if err := s.syncIssue(ctx, issueProvider, config, parts[0], parts[1], issue, true); err != nil {
+		s.recordSyncError(config.ID, err.Error())
+		return err
 	}
 	return nil
 }
 
-// syncIssue syncs a single GitHub issue to a Windshift item.
-func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue) error {
+// loadConfigForRepository loads the enabled issue sync config for a linked
+// repository. It returns a nil config when sync is disabled.
+func (s *IssueSyncService) loadConfigForRepository(ctx context.Context, workspaceRepositoryID int) (config *models.IssueSyncConfig, repoName string, connectionID int, err error) {
+	config = &models.IssueSyncConfig{}
+	var lastSync sql.NullTime
+	var lastError sql.NullString
+	var defaultItemType, defaultPriority sql.NullInt64
+
+	err = s.db.QueryRowContext(ctx, `
+		SELECT isc.id, isc.workspace_repository_id, isc.sync_enabled,
+			   isc.status_mapping, isc.reverse_status_mapping,
+			   isc.label_sync_mode, isc.label_mappings, isc.filter_labels,
+			   isc.assignee_mappings, isc.milestone_mappings,
+			   isc.default_item_type_id, isc.default_priority_id, isc.sync_comments,
+			   isc.last_full_sync_at, isc.last_sync_error,
+			   wr.repository_name, wr.workspace_scm_connection_id,
+			   wsc.workspace_id
+		FROM issue_sync_configs isc
+		JOIN workspace_repositories wr ON wr.id = isc.workspace_repository_id
+		JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
+		WHERE isc.workspace_repository_id = ? AND isc.sync_enabled = ?
+		  AND wr.is_active = ? AND wsc.enabled = ?
+	`, workspaceRepositoryID, true, true, true).Scan(
+		&config.ID, &config.WorkspaceRepositoryID, &config.SyncEnabled,
+		&config.StatusMapping, &config.ReverseStatusMapping,
+		&config.LabelSyncMode, &config.LabelMappings, &config.FilterLabels,
+		&config.AssigneeMappings, &config.MilestoneMappings,
+		&defaultItemType, &defaultPriority, &config.SyncComments,
+		&lastSync, &lastError,
+		&repoName, &connectionID, &config.WorkspaceID,
+	)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if lastSync.Valid {
+		config.LastFullSyncAt = &lastSync.Time
+	}
+	if lastError.Valid {
+		config.LastSyncError = lastError.String
+	}
+	if defaultItemType.Valid {
+		v := int(defaultItemType.Int64)
+		config.DefaultItemTypeID = &v
+	}
+	if defaultPriority.Valid {
+		v := int(defaultPriority.Int64)
+		config.DefaultPriorityID = &v
+	}
+	return config, repoName, connectionID, nil
+}
+
+// issueMatchesFilter mirrors the provider's repository-list filter for targeted
+// reads. GitHub and Forgejo both require every requested label, so a partial
+// match must stay excluded here as well. An unfiltered config accepts every
+// issue.
+func issueMatchesFilter(config *models.IssueSyncConfig, issue *Issue) bool {
+	if config.FilterLabels == "" || config.FilterLabels == "[]" {
+		return true
+	}
+	var labels []string
+	if err := json.Unmarshal([]byte(config.FilterLabels), &labels); err != nil || len(labels) == 0 {
+		return true
+	}
+	present := make(map[string]struct{}, len(issue.Labels))
+	for _, label := range issue.Labels {
+		present[label.Name] = struct{}{}
+	}
+	for _, label := range labels {
+		if _, ok := present[label]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// syncIssue syncs a single remote issue to a Windshift item. force ignores the
+// per-item updated_at equality check so webhook- and comment-driven runs still
+// reconcile the issue's discussion.
+func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue, force bool) error {
+	// Serialize per issue within this process so an overlapping poll and
+	// webhook cannot both create the item. The mapping's unique constraint
+	// remains the cross-process backstop.
+	unlock := s.lockIssue(config.ID, issue.Number)
+	defer unlock()
+
 	var syncItemID int
 	var itemID int
 	var lastGHUpdated sql.NullTime
@@ -255,9 +435,10 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 			if lookupErr := s.db.QueryRowContext(ctx,
 				"SELECT id, item_id FROM issue_sync_items WHERE issue_sync_config_id = ? AND github_issue_number = ?",
 				config.ID, issue.Number,
-			).Scan(&newSyncItemID, &newItemID); lookupErr == nil {
-				s.syncComments(ctx, provider, owner, repo, issue.Number, newSyncItemID, newItemID)
+			).Scan(&newSyncItemID, &newItemID); lookupErr != nil {
+				return fmt.Errorf("lookup created sync item: %w", lookupErr)
 			}
+			return s.syncComments(ctx, provider, owner, repo, issue.Number, newSyncItemID, newItemID)
 		}
 		return nil
 	}
@@ -274,10 +455,13 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 		return nil
 	}
 
-	if lastGHUpdated.Valid && !issue.UpdatedAt.After(lastGHUpdated.Time) {
-		// Comments have their own update cadence.
+	// A forced run still refuses to move item fields backwards: a webhook can
+	// read an older snapshot before a poll commits a newer one. Comment
+	// reconciliation below is independent and still runs.
+	staleSnapshot := lastGHUpdated.Valid && issue.UpdatedAt.Before(lastGHUpdated.Time)
+	if staleSnapshot || (!force && lastGHUpdated.Valid && !issue.UpdatedAt.After(lastGHUpdated.Time)) {
 		if config.SyncComments {
-			s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
+			return s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
 		}
 		return nil
 	}
@@ -287,13 +471,25 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 	}
 
 	if config.SyncComments {
-		s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
+		return s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
 	}
 
 	return nil
 }
 
-// createItemFromIssue creates a new Windshift item from a GitHub issue.
+// issueLockCount bounds the per-issue lock stripes.
+const issueLockCount = 64
+
+func (s *IssueSyncService) lockIssue(configID, issueNumber int) func() {
+	index := (configID*31 + issueNumber) % issueLockCount
+	if index < 0 {
+		index = -index
+	}
+	s.issueLocks[index].Lock()
+	return s.issueLocks[index].Unlock
+}
+
+// createItemFromIssue creates a new Windshift item from a remote issue.
 func (s *IssueSyncService) createItemFromIssue(ctx context.Context, config *models.IssueSyncConfig, issue *Issue) error {
 	statusID := s.resolveStatusID(config, issue.State)
 
@@ -344,13 +540,13 @@ func (s *IssueSyncService) createItemFromIssue(ctx context.Context, config *mode
 		return fmt.Errorf("create item from issue: %w", err)
 	}
 
-	slog.Info("created item from GitHub issue",
+	slog.Info("created item from remote issue",
 		"config_id", config.ID, "issue_number", issue.Number, "item_id", item.ID)
 
 	return nil
 }
 
-// updateItemFromIssue updates an existing Windshift item from a changed GitHub issue.
+// updateItemFromIssue updates an existing Windshift item from a changed remote issue.
 func (s *IssueSyncService) updateItemFromIssue(ctx context.Context, config *models.IssueSyncConfig, issue *Issue, itemID, syncItemID int) error {
 	statusID := s.resolveStatusID(config, issue.State)
 	assigneeID := s.resolveAssigneeID(config, issue)
@@ -403,7 +599,7 @@ func (s *IssueSyncService) updateItemFromIssue(ctx context.Context, config *mode
 		return fmt.Errorf("update item from issue: %w", err)
 	}
 
-	slog.Info("updated item from GitHub issue",
+	slog.Info("updated item from remote issue",
 		"config_id", config.ID, "issue_number", issue.Number, "item_id", itemID)
 
 	return nil
@@ -602,96 +798,135 @@ func (s *IssueSyncService) PushCommentUpdateToGitHub(ctx context.Context, commen
 	}
 }
 
-// syncComments pulls GitHub issue comments into Windshift.
-func (s *IssueSyncService) syncComments(ctx context.Context, provider IssueProvider, owner, repo string, issueNumber, syncItemID, itemID int) {
+// syncComments pulls remote issue comments into Windshift. Every tracking write
+// is checked and the first failure is returned so the caller's checkpoint stays
+// behind retryable work; replays are idempotent because each comment is matched
+// by its remote id and updated_at.
+func (s *IssueSyncService) syncComments(ctx context.Context, provider IssueProvider, owner, repo string, issueNumber, syncItemID, itemID int) error {
 	// Fetch remotely before opening the transaction.
 	comments, err := provider.ListIssueComments(ctx, owner, repo, issueNumber)
 	if err != nil {
-		slog.Error("list issue comments", "issue_number", issueNumber, "error", err)
-		return
+		return fmt.Errorf("list issue comments for #%d: %w", issueNumber, err)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		slog.Error("begin comment sync tx", "issue_number", issueNumber, "error", err)
-		return
+		return fmt.Errorf("begin comment sync tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	remoteName := providerDisplayName(provider)
 	// All comment-table writes go through CommentService (the single
 	// comment-write chokepoint); the tx-aware variants keep the comment and its
 	// sync-tracking row atomic. We publish once after commit below.
 	commentSvc := services.NewCommentService(s.db)
 	commentsChanged := false
-	for _, ghComment := range comments {
-		if strings.Contains(ghComment.Body, "commented in Windshift:") && strings.HasPrefix(ghComment.Body, "**") {
+	var writeErrs []error
+	for _, remoteComment := range comments {
+		if strings.Contains(remoteComment.Body, "commented in Windshift:") && strings.HasPrefix(remoteComment.Body, "**") {
 			continue
 		}
 
 		var trackingID int
 		var existingCommentID sql.NullInt64
-		var lastGHUpdated sql.NullTime
+		var lastRemoteUpdated sql.NullTime
 
 		err := tx.QueryRowContext(ctx,
 			"SELECT id, comment_id, github_updated_at FROM issue_sync_comments WHERE issue_sync_item_id = ? AND github_comment_id = ?",
-			syncItemID, ghComment.ID,
-		).Scan(&trackingID, &existingCommentID, &lastGHUpdated)
+			syncItemID, remoteComment.ID,
+		).Scan(&trackingID, &existingCommentID, &lastRemoteUpdated)
 
 		if errors.Is(err, sql.ErrNoRows) {
-			body := fmt.Sprintf("**@%s** commented on GitHub:\n\n%s", ghComment.User.Username, ghComment.Body)
+			body := fmt.Sprintf("**@%s** commented on %s:\n\n%s", remoteComment.User.Username, remoteName, remoteComment.Body)
 			now := time.Now()
 
-			wsCommentID, insertErr := commentSvc.CreateInTx(ctx, tx, itemID, 0, body, now, itemevents.Integration("github", "scm"))
+			wsCommentID, insertErr := commentSvc.CreateInTx(ctx, tx, itemID, 0, body, now, itemevents.Integration(providerIntegrationRef(provider), "scm"))
 			if insertErr != nil {
-				slog.Error("insert synced comment", "github_comment_id", ghComment.ID, "error", insertErr)
+				writeErrs = append(writeErrs, fmt.Errorf("insert synced comment %d: %w", remoteComment.ID, insertErr))
 				continue
 			}
 
-			_, _ = tx.ExecContext(ctx, `
+			if _, trackErr := tx.ExecContext(ctx, `
 				INSERT INTO issue_sync_comments (issue_sync_item_id, comment_id, github_comment_id, github_updated_at, created_at, updated_at)
 				VALUES (?, ?, ?, ?, ?, ?)
-			`, syncItemID, wsCommentID, ghComment.ID, ghComment.UpdatedAt, now, now)
+			`, syncItemID, wsCommentID, remoteComment.ID, remoteComment.UpdatedAt, now, now); trackErr != nil {
+				writeErrs = append(writeErrs, fmt.Errorf("track synced comment %d: %w", remoteComment.ID, trackErr))
+				continue
+			}
 
 			commentsChanged = true
 			continue
 		}
 		if err != nil {
-			slog.Error("lookup sync comment", "github_comment_id", ghComment.ID, "error", err)
+			writeErrs = append(writeErrs, fmt.Errorf("lookup synced comment %d: %w", remoteComment.ID, err))
 			continue
 		}
 
 		if !existingCommentID.Valid {
 			continue // Windshift comment was deleted, skip
 		}
-		if lastGHUpdated.Valid && !ghComment.UpdatedAt.After(lastGHUpdated.Time) {
+		if lastRemoteUpdated.Valid && !remoteComment.UpdatedAt.After(lastRemoteUpdated.Time) {
 			continue // No changes
 		}
 
-		body := fmt.Sprintf("**@%s** commented on GitHub:\n\n%s", ghComment.User.Username, ghComment.Body)
+		body := fmt.Sprintf("**@%s** commented on %s:\n\n%s", remoteComment.User.Username, remoteName, remoteComment.Body)
 		now := time.Now()
-		_ = commentSvc.UpdateContentInTx(ctx, tx, int(existingCommentID.Int64), body, now)
-		_, _ = tx.ExecContext(ctx,
+		if updateErr := commentSvc.UpdateContentInTx(ctx, tx, int(existingCommentID.Int64), body, now); updateErr != nil {
+			writeErrs = append(writeErrs, fmt.Errorf("update synced comment %d: %w", remoteComment.ID, updateErr))
+			continue
+		}
+		if _, trackErr := tx.ExecContext(ctx,
 			"UPDATE issue_sync_comments SET github_updated_at = ?, updated_at = ? WHERE id = ?",
-			ghComment.UpdatedAt, now, trackingID)
+			remoteComment.UpdatedAt, now, trackingID); trackErr != nil {
+			writeErrs = append(writeErrs, fmt.Errorf("track updated comment %d: %w", remoteComment.ID, trackErr))
+			continue
+		}
 		commentsChanged = true
 	}
 
+	if len(writeErrs) > 0 {
+		return fmt.Errorf("sync comments for #%d: %w", issueNumber, errors.Join(writeErrs...))
+	}
 	if commentsChanged {
 		if err := repository.NewItemRepository(s.db).TouchActivity(tx, itemID, time.Now()); err != nil {
-			slog.Error("bump item activity for synced comments", "item_id", itemID, "error", err)
-			return
+			return fmt.Errorf("bump item activity for synced comments: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		slog.Error("commit comment sync tx", "issue_number", issueNumber, "error", err)
-		return
+		return fmt.Errorf("commit comment sync tx: %w", err)
 	}
 
-	// Live-update publish (WI-483): GitHub-sourced comments committed; refresh
+	// Live-update publish (WI-483): provider-sourced comments committed; refresh
 	// the item's comment list for anyone viewing it.
 	if commentsChanged {
 		services.PublishItemChange(itemID)
 	}
+	return nil
+}
+
+// ProviderNamer is an optional provider extension for user-visible sync text.
+type ProviderNamer interface {
+	ProviderDisplayName() string
+}
+
+func providerDisplayName(provider Provider) string {
+	if namer, ok := provider.(ProviderNamer); ok {
+		if name := strings.TrimSpace(namer.ProviderDisplayName()); name != "" {
+			return name
+		}
+	}
+	return "the source repository"
+}
+
+// providerIntegrationRef is the lowercase actor reference recorded on events
+// sourced from a forge.
+func providerIntegrationRef(provider Provider) string {
+	ref := strings.ToLower(strings.TrimSpace(providerDisplayName(provider)))
+	ref = strings.ReplaceAll(ref, " ", "-")
+	if ref == "" || ref == "the-source-repository" {
+		return "scm"
+	}
+	return ref
 }
 
 // GetSyncConfigForWorkspace returns the sync config for a workspace, if any.
@@ -979,6 +1214,12 @@ func (s *IssueSyncService) TriggerSync(ctx context.Context, configID int) error 
 		config.DefaultPriorityID = &v
 	}
 
+	unlock, acquired := s.tryLockConfig(config.ID)
+	if !acquired {
+		return ErrSyncInProgress
+	}
+	defer unlock()
+
 	credResolver := NewCredentialResolver(s.db, s.encryption, s.httpClients)
 	provider, err := credResolver.GetProviderForConnection(ctx, connectionID)
 	if err != nil {
@@ -990,15 +1231,15 @@ func (s *IssueSyncService) TriggerSync(ctx context.Context, configID int) error 
 		return fmt.Errorf("provider does not support issue sync")
 	}
 
-	if err := s.syncConfig(ctx, issueProvider, &config, repoName); err != nil {
+	checkpoint, err := s.syncConfig(ctx, issueProvider, &config, repoName)
+	if err != nil {
 		s.recordSyncError(config.ID, err.Error())
 		return err
 	}
 
-	now := time.Now()
 	_, _ = s.db.ExecWriteContext(ctx,
 		"UPDATE issue_sync_configs SET last_full_sync_at = ?, last_sync_error = NULL, updated_at = ? WHERE id = ?",
-		now, now, config.ID)
+		checkpoint, time.Now(), config.ID)
 	return nil
 }
 
@@ -1058,7 +1299,7 @@ func (s *IssueSyncService) syncLabels(ctx context.Context, tx database.Tx, confi
 			return fmt.Errorf("parse label mappings: %w", err)
 		}
 
-		// Build lookup: github label name → windshift label ID
+		// Build lookup: remote label name → Windshift label ID
 		ghToWS := make(map[string]int)
 		for _, m := range mappings {
 			ghToWS[m.GitHubLabel] = m.WindshiftLabelID

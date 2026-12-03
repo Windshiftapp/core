@@ -94,7 +94,7 @@ func (r *SCMWebhookRepository) hasManaged(ctx context.Context, tx database.Tx, f
 			JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
 			JOIN scm_providers sp ON sp.id = wsc.scm_provider_id
 			WHERE ` + filter + `
-			  AND sp.provider_type = 'github'
+			  AND sp.provider_type IN ('github', 'gitea')
 			  AND sw.webhook_external_id IS NOT NULL
 			  AND sw.webhook_external_id <> ''
 		)`
@@ -109,6 +109,19 @@ func (r *SCMWebhookRepository) hasManaged(ctx context.Context, tx database.Tx, f
 		return false, fmt.Errorf("check managed SCM webhooks: %w", err)
 	}
 	return exists, nil
+}
+
+// IssueSyncEnabled reports whether a linked repository has an enabled issue
+// sync config. Managed hooks subscribe to issue events only in that state.
+func (r *SCMWebhookRepository) IssueSyncEnabled(ctx context.Context, repoID int) (bool, error) {
+	var enabled bool
+	err := r.db.QueryRowContext(ctx,
+		"SELECT EXISTS(SELECT 1 FROM issue_sync_configs WHERE workspace_repository_id = ? AND sync_enabled = ?)",
+		repoID, true).Scan(&enabled)
+	if err != nil {
+		return false, fmt.Errorf("check issue sync config: %w", err)
+	}
+	return enabled, nil
 }
 
 // GetConfig returns the webhook configuration for a linked repository.
@@ -180,6 +193,18 @@ func nullWebhookString(value string) any {
 		return nil
 	}
 	return value
+}
+
+// UpdateEvents stores the subscription set the managed hook now has.
+func (r *SCMWebhookRepository) UpdateEvents(ctx context.Context, repoID int, events string) error {
+	if _, err := r.db.ExecWriteContext(ctx, `
+		UPDATE scm_webhooks
+		SET events = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE workspace_repository_id = ?
+	`, events, repoID); err != nil {
+		return fmt.Errorf("update SCM webhook events: %w", err)
+	}
+	return nil
 }
 
 // DeleteConfig removes a linked repository's webhook configuration.

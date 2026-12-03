@@ -1285,6 +1285,13 @@ export default {
     "darkLogoFallback": "در حالت تاریک نشان داده شده است. وقتی خالی بماند به لوگوی حالت نور برمی گردد."
   },
   "issueSync": {
+    "syncMode": "حالت همگام‌سازی",
+    "syncModeWebhook": "وب‌هوک + نظرسنجی",
+    "syncModePolling": "فقط نظرسنجی",
+    "pollingInterval": "فاصله نظرسنجی",
+    "pollingEveryMinutes": "هر {count} دقیقه",
+    "lastWebhookDelivery": "آخرین تحویل وب‌هوک",
+    "webhookSetup": "راه‌اندازی وب‌هوک",
     "title": "همگام‌سازی مسائل GitHub",
     "subtitle": "مسائل GitHub را در این فضای کاری به‌عنوان موارد همگام‌سازی کنید",
     "noConfig": "همگام سازی مشکل برای این فضای کاری پیکربندی نشده است.",

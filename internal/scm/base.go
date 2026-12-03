@@ -3,8 +3,11 @@ package scm
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"windshift/internal/utils"
@@ -73,9 +76,18 @@ func newSCMHTTPClient(timeout time.Duration) *http.Client {
 func (b *baseProvider) doJSON(ctx context.Context, method, reqURL string,
 	body io.Reader, expectedStatus int, result any) error {
 
+	_, err := b.doJSONWithHeaders(ctx, method, reqURL, body, expectedStatus, result)
+	return err
+}
+
+// doJSONWithHeaders is doJSON plus the response headers. Paginated endpoints use
+// the Link header because providers cap page sizes below the requested limit.
+func (b *baseProvider) doJSONWithHeaders(ctx context.Context, method, reqURL string,
+	body io.Reader, expectedStatus int, result any) (http.Header, error) {
+
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	b.setAuthHeader(req)
 
@@ -85,18 +97,68 @@ func (b *baseProvider) doJSON(ctx context.Context, method, reqURL string,
 
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != expectedStatus {
-		return b.handleErrorResponse(resp)
+		return nil, b.handleErrorResponse(resp)
 	}
 
 	if result != nil {
 		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return resp.Header, nil
+}
+
+// totalCount reads the provider's total row count for the collection.
+func totalCount(header http.Header) (int, bool) {
+	value := strings.TrimSpace(header.Get("X-Total-Count"))
+	if value == "" {
+		return 0, false
+	}
+	total, err := strconv.Atoi(value)
+	if err != nil || total < 0 {
+		return 0, false
+	}
+	return total, true
+}
+
+// hasMorePages prefers the Link header, then X-Total-Count (Forgejo emits the
+// count without a Link header for labels and milestones), then a full page.
+// An empty page is terminal: a concurrent insert can make the total count exceed
+// the pages actually returned, and continuing would issue GETs forever. When
+// that happens the read is incomplete, so it fails as retryable instead of
+// silently returning part of the collection.
+func hasMorePages(header http.Header, accumulated, pageRows, requestedLimit int) (bool, error) {
+	if pageRows == 0 {
+		if total, ok := totalCount(header); ok && accumulated < total {
+			return false, fmt.Errorf("%w: empty page after %d of %d rows", ErrPaginationInconsistent, accumulated, total)
+		}
+		return false, nil
+	}
+	if next, hasLink := paginationNext(header); hasLink {
+		return next, nil
+	}
+	if total, ok := totalCount(header); ok {
+		return accumulated < total, nil
+	}
+	return pageRows == requestedLimit, nil
+}
+
+// paginationNext reports whether the response announced a next page. hasLink
+// distinguishes "no Link header at all" (fall back to a full-page check) from a
+// Link header that only carries prev/first/last.
+func paginationNext(header http.Header) (next, hasLink bool) {
+	for _, value := range header.Values("Link") {
+		hasLink = true
+		for _, part := range strings.Split(value, ",") {
+			if strings.Contains(part, `rel="next"`) {
+				return true, true
+			}
+		}
+	}
+	return false, hasLink
 }

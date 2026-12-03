@@ -16,6 +16,9 @@ import (
 const (
 	SCMHealthOperationRepositorySync = "repository_sync"
 	SCMHealthOperationPRLinkRefresh  = "pull_request_refresh"
+	// SCMHealthOperationIssueSyncWebhook records the one-time managed-hook
+	// provisioning for an issue-sync enabled repository.
+	SCMHealthOperationIssueSyncWebhook = "issue_sync_webhook"
 
 	SCMHealthStateHealthy      = "healthy"
 	SCMHealthStateUnhealthy    = "unhealthy"
@@ -28,6 +31,7 @@ const (
 var scmHealthOperations = []string{
 	SCMHealthOperationRepositorySync,
 	SCMHealthOperationPRLinkRefresh,
+	SCMHealthOperationIssueSyncWebhook,
 }
 
 // SCMHealthResult is one aggregate scheduled-operation result for a connection.

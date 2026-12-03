@@ -488,6 +488,8 @@ export default {
     gitlabWebhook: 'GitLab-webhook',
     githubWebhook: 'GitHub-webhook',
     githubWebhookHelp: 'Windshift registreert automatisch een webhook op deze repository. Push-, pull-request- en release-gebeurtenissen starten een gerichte synchronisatie.',
+      'giteaWebhook': 'Forgejo/Gitea-webhook',
+      'giteaWebhookHelp': 'Windshift registreert automatisch een webhook op deze repository. Push-, pull-request- en release-gebeurtenissen starten een gerichte synchronisatie; issue- en commentaargebeurtenissen werken het betrokken issue bij.',
     webhookManaged: 'Automatisch beheerd door Windshift.',
     reRegisterWebhook: 'Webhooks opnieuw registreren',
     enableWebhook: 'Webhooks inschakelen',

@@ -178,6 +178,7 @@ type Server struct {
 	scmSyncStopChan              chan struct{}
 	issueSyncLoopMu              sync.Mutex
 	issueSyncLoopStop            chan struct{}
+	issueWebhookStop             func()
 	// secretEncryption is the at-rest secret cipher shared by the SCM and
 	// integration OAuth surfaces; set during wiring, used to revoke provider
 	// grants when a user is offboarded.
@@ -1159,8 +1160,11 @@ func (s *Server) initialize() error {
 
 	issueSyncService := scm.NewIssueSyncService(s.db, scmProviderHandler.GetEncryption(), s.scmHTTPClients)
 	issueSyncService.SetUserService(services.NewUserReadService(s.db))
+	scmItemLinksHandler.SetIssueSync(issueSyncService)
+	s.issueWebhookStop = scmItemLinksHandler.StopIssueReconciler
 	issueSyncHandler := handlers.NewIssueSyncHandler(issueSyncService, permService, logger.NewAuditor(s.db))
 	issueSyncHandler.SetSyncConfigChanged(func() { s.refreshIssueSyncLoop(issueSyncService) })
+	issueSyncHandler.SetWebhookProvisioner(scmItemLinksHandler)
 	s.refreshIssueSyncLoop(issueSyncService)
 
 	go s.runMagicLinkCleanup(magicLinkService)
@@ -2541,6 +2545,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 
 	s.stopBackgroundLoops()
+	if s.issueWebhookStop != nil {
+		s.issueWebhookStop()
+	}
 
 	if s.notificationScheduler != nil {
 		slog.Info("stopping notification scheduler")
@@ -3158,9 +3165,9 @@ func (s *Server) refreshIssueSyncLoop(issueSyncService *scm.IssueSyncService) {
 
 // runIssueSync runs periodic GitHub Issue synchronization while enabled.
 func (s *Server) runIssueSync(issueSyncService *scm.IssueSyncService, stop <-chan struct{}) {
-	ticker := time.NewTicker(5 * time.Minute)
+	ticker := time.NewTicker(scm.IssueSyncPollInterval)
 	defer ticker.Stop()
-	slog.Info("Issue sync scheduler started (5-minute interval)")
+	slog.Info("Issue sync scheduler started", "interval", scm.IssueSyncPollInterval)
 	for {
 		select {
 		case <-ticker.C:

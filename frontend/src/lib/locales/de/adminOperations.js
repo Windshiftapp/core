@@ -350,6 +350,8 @@ export default withEnglishAdminOperations({
     gitlabWebhook: 'GitLab-Webhook',
     githubWebhook: 'GitHub-Webhook',
     githubWebhookHelp: 'Windshift registriert automatisch einen Webhook für dieses Repository. Push-, Pull-Request- und Release-Ereignisse lösen eine gezielte Synchronisierung aus.',
+      'giteaWebhook': 'Forgejo-/Gitea-Webhook',
+      'giteaWebhookHelp': 'Windshift registriert automatisch einen Webhook für dieses Repository. Push-, Pull-Request- und Release-Ereignisse lösen eine gezielte Synchronisierung aus; Issue- und Kommentarereignisse gleichen das betroffene Issue ab.',
     webhookManaged: 'Wird automatisch von Windshift verwaltet.',
     reRegisterWebhook: 'Webhooks erneut registrieren',
     enableWebhook: 'Webhooks aktivieren',

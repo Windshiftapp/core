@@ -1422,6 +1422,13 @@ export default {
   },
 
   issueSync: {
+    'syncMode': 'Tryb synchronizacji',
+    'syncModeWebhook': 'Webhook + odpytywanie',
+    'syncModePolling': 'Tylko odpytywanie',
+    'pollingInterval': 'Interwał odpytywania',
+    'pollingEveryMinutes': 'Co {count} min',
+    'lastWebhookDelivery': 'Ostatnie dostarczenie webhooka',
+    'webhookSetup': 'Konfiguracja webhooka',
     title: 'Synchronizacja zgłoszeń GitHub',
     subtitle: 'Synchronizuj zgłoszenia GitHub do tej przestrzeni roboczej jako elementy',
     noConfig: 'Synchronizacja zgłoszeń nie jest skonfigurowana dla tej przestrzeni roboczej.',

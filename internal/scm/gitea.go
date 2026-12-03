@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"windshift/internal/models"
@@ -21,10 +22,17 @@ var (
 	_ ReleaseProvider              = (*GiteaProvider)(nil)
 	_ CommitProvider               = (*GiteaProvider)(nil)
 	_ RefProvider                  = (*GiteaProvider)(nil)
+	_ IssueProvider                = (*GiteaProvider)(nil) // Forgejo/Gitea issue↔item sync
+	_ PaginatedIssueProvider       = (*GiteaProvider)(nil)
 	_ IssueCommentProvider         = (*GiteaProvider)(nil) // WI-426: drives the "@agent" PR-comment trigger
 	_ PullRequestReviewProvider    = (*GiteaProvider)(nil)
 	_ RepositoryPermissionProvider = (*GiteaProvider)(nil)
+	_ WebhookUpdater               = (*GiteaProvider)(nil)
 )
+
+// giteaMaxPageLimit is Forgejo's default MAX_RESPONSE_ITEMS. Larger page
+// sizes are silently truncated, so pagination is sized to this value.
+const giteaMaxPageLimit = 50
 
 // GiteaProvider implements the Provider interface for Gitea/Forgejo
 type GiteaProvider struct {
@@ -34,6 +42,9 @@ type GiteaProvider struct {
 	accessToken  string
 	clientID     string
 	clientSecret string
+
+	displayNameOnce sync.Once
+	displayName     string
 }
 
 // NewGiteaProvider creates a new Gitea provider instance
@@ -72,6 +83,35 @@ func NewGiteaProvider(cfg ProviderConfig) (*GiteaProvider, error) {
 // GetType returns the provider type
 func (g *GiteaProvider) GetType() models.SCMProviderType {
 	return models.SCMProviderTypeGitea
+}
+
+// ProviderDisplayName distinguishes Forgejo from Gitea for user-visible sync
+// text; both share this REST adapter. Hostnames often omit the product name, so
+// the Forgejo-only version endpoint decides, resolved once per provider.
+func (g *GiteaProvider) ProviderDisplayName() string {
+	g.displayNameOnce.Do(func() {
+		g.displayName = "Gitea"
+		if strings.Contains(strings.ToLower(g.baseURL), "forgejo") {
+			g.displayName = "Forgejo"
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.baseURL+"/api/forgejo/v1/version", http.NoBody)
+		if err != nil {
+			return
+		}
+		g.setAuthHeader(req)
+		resp, err := g.httpClient.Do(req)
+		if err != nil {
+			return
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			g.displayName = "Forgejo"
+		}
+	})
+	return g.displayName
 }
 
 // apiURL constructs the full API URL for a given path
@@ -397,23 +437,41 @@ func (c giteaComment) toIssueComment() IssueComment {
 
 // ListIssueComments lists all comments on an issue or pull request. Gitea routes
 // PR comments through the issue-comments endpoint (the PR's index doubles as its
-// issue index), so this serves both. Paginated to gather every comment — the
-// "@agent" PR-comment poller (WI-426) relies on seeing the full list.
+// issue index), so this serves both. Forgejo ignores page/limit on this endpoint
+// and returns the whole thread with X-Total-Count, so paging stops when the
+// reported total is satisfied and also when a request adds no new comment.
 func (g *GiteaProvider) ListIssueComments(ctx context.Context, owner, repo string, number int) ([]IssueComment, error) {
 	const perPage = 50
 	var comments []IssueComment
+	seen := make(map[int64]struct{})
 	for page := 1; ; page++ {
 		reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues/%d/comments?page=%d&limit=%d",
 			url.PathEscape(owner), url.PathEscape(repo), number, page, perPage))
 
-		var giteaComments []giteaComment
-		if err := g.doJSON(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &giteaComments); err != nil {
+		var pageRows []giteaComment
+		headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows)
+		if err != nil {
 			return nil, err
 		}
-		for _, c := range giteaComments {
+		added := 0
+		for _, c := range pageRows {
+			if _, ok := seen[c.ID]; ok {
+				continue
+			}
+			seen[c.ID] = struct{}{}
 			comments = append(comments, c.toIssueComment())
+			added++
 		}
-		if len(giteaComments) < perPage {
+
+		if total, ok := totalCount(headers); ok && len(comments) >= total {
+			break
+		}
+		if added == 0 {
+			// Some deployments ignore paging on this endpoint; a page that adds
+			// nothing means the thread is already complete.
+			break
+		}
+		if _, hasTotal := totalCount(headers); !hasTotal && len(pageRows) < perPage {
 			break
 		}
 	}
@@ -510,6 +568,234 @@ func (g *GiteaProvider) UpdateIssueComment(ctx context.Context, owner, repo stri
 		return fmt.Errorf("failed to marshal request body: %w", err)
 	}
 	return g.doJSON(ctx, "PATCH", reqURL, strings.NewReader(string(bodyJSON)), http.StatusOK, nil)
+}
+
+// ListIssues lists issues for a repository, excluding pull requests.
+func (g *GiteaProvider) ListIssues(ctx context.Context, owner, repo string, opts ListIssueOptions) ([]Issue, error) {
+	issues, _, err := g.ListIssuesPage(ctx, owner, repo, opts)
+	return issues, err
+}
+
+// ListIssuesPage lists one issue page. Forgejo's issues endpoint also returns
+// pull requests unless type=issues is set, and the page size is capped by the
+// configurable MAX_RESPONSE_ITEMS. hasNext follows the Link header and only
+// falls back to a full-page comparison when the server sends no Link header.
+func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, opts ListIssueOptions) ([]Issue, bool, error) {
+	page := opts.Page
+	if page == 0 {
+		page = 1
+	}
+	limit := opts.PerPage
+	if limit == 0 || limit > giteaMaxPageLimit {
+		limit = giteaMaxPageLimit
+	}
+	state := opts.State
+	if state == "" {
+		state = "all"
+	}
+
+	query := url.Values{}
+	query.Set("state", state)
+	query.Set("type", "issues")
+	query.Set("page", fmt.Sprintf("%d", page))
+	query.Set("limit", fmt.Sprintf("%d", limit))
+	if opts.Since != nil {
+		query.Set("since", opts.Since.UTC().Format(time.RFC3339))
+	}
+	if len(opts.Labels) > 0 {
+		query.Set("labels", strings.Join(opts.Labels, ","))
+	}
+
+	reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues", url.PathEscape(owner), url.PathEscape(repo))) + "?" + query.Encode()
+
+	var giteaIssues []giteaIssue
+	headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &giteaIssues)
+	if err != nil {
+		return nil, false, err
+	}
+
+	issues := make([]Issue, 0, len(giteaIssues))
+	for _, gi := range giteaIssues {
+		if gi.PullRequest != nil {
+			continue
+		}
+		issues = append(issues, gi.toIssue())
+	}
+	return issues, pageHasNext(headers, len(giteaIssues), limit), nil
+}
+
+// pageHasNext prefers the provider's pagination metadata. A Link header without
+// rel="next" is authoritative even when the page looks full, which keeps a
+// server-side cap from silently truncating a cold import.
+func pageHasNext(headers http.Header, rowCount, requestedLimit int) bool {
+	if rowCount == 0 {
+		return false
+	}
+	if next, hasLink := paginationNext(headers); hasLink {
+		return next
+	}
+	return rowCount == requestedLimit
+}
+
+// GetIssue gets details about a specific issue.
+func (g *GiteaProvider) GetIssue(ctx context.Context, owner, repo string, number int) (*Issue, error) {
+	reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), number))
+
+	var gi giteaIssue
+	if err := g.doJSON(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &gi); err != nil {
+		return nil, err
+	}
+
+	issue := gi.toIssue()
+	return &issue, nil
+}
+
+// UpdateIssue updates an issue's state, title, body, labels, assignees, or
+// milestone. Forgejo labels are set by numeric ID and milestones have no
+// number, so label names are resolved to IDs and UpdateIssueOptions.Milestone
+// is treated as the milestone ID.
+func (g *GiteaProvider) UpdateIssue(ctx context.Context, owner, repo string, number int, opts UpdateIssueOptions) (*Issue, error) {
+	reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), number))
+
+	body := make(map[string]any)
+	if opts.State != nil {
+		body["state"] = *opts.State
+	}
+	if opts.Title != nil {
+		body["title"] = *opts.Title
+	}
+	if opts.Body != nil {
+		body["body"] = *opts.Body
+	}
+	var labelIDs []int64
+	if opts.Labels != nil {
+		byName, err := g.labelIDsByName(ctx, owner, repo)
+		if err != nil {
+			return nil, err
+		}
+		labelIDs = make([]int64, 0, len(opts.Labels))
+		for _, name := range opts.Labels {
+			id, ok := byName[name]
+			if !ok {
+				// The replacement endpoint makes an unresolved name
+				// destructive: it would silently clear the issue's labels.
+				return nil, fmt.Errorf("resolve issue label %q: %w", name, ErrNotFound)
+			}
+			labelIDs = append(labelIDs, id)
+		}
+	}
+	if opts.Assignees != nil {
+		body["assignees"] = opts.Assignees
+	}
+	if opts.Milestone != nil {
+		body["milestone"] = *opts.Milestone
+	}
+
+	bodyJSON, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request body: %w", err)
+	}
+
+	var gi giteaIssue
+	// Forgejo and Gitea answer PATCH /issues/{index} with 201 Created.
+	if err := g.doJSON(ctx, "PATCH", reqURL, strings.NewReader(string(bodyJSON)), http.StatusCreated, &gi); err != nil {
+		return nil, err
+	}
+
+	if opts.Labels != nil {
+		// Forgejo's EditIssueOption has no labels field, so PATCH would silently
+		// ignore them. The dedicated endpoint replaces the full set, including
+		// clearing it with an empty list.
+		if err := g.replaceIssueLabels(ctx, owner, repo, number, labelIDs); err != nil {
+			return nil, err
+		}
+		refreshed, err := g.GetIssue(ctx, owner, repo, number)
+		if err != nil {
+			return nil, err
+		}
+		return refreshed, nil
+	}
+
+	issue := gi.toIssue()
+	return &issue, nil
+}
+
+// replaceIssueLabels sets the issue's labels to exactly ids.
+func (g *GiteaProvider) replaceIssueLabels(ctx context.Context, owner, repo string, number int, ids []int64) error {
+	reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/issues/%d/labels", url.PathEscape(owner), url.PathEscape(repo), number))
+	if ids == nil {
+		ids = []int64{}
+	}
+	bodyJSON, err := json.Marshal(map[string]any{"labels": ids})
+	if err != nil {
+		return fmt.Errorf("failed to marshal label replacement: %w", err)
+	}
+	return g.doJSON(ctx, "PUT", reqURL, strings.NewReader(string(bodyJSON)), http.StatusOK, nil)
+}
+
+// labelIDsByName pages the repository labels once and returns name→ID.
+func (g *GiteaProvider) labelIDsByName(ctx context.Context, owner, repo string) (map[string]int64, error) {
+	labels, err := g.ListRepoLabels(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]int64, len(labels))
+	for _, label := range labels {
+		byName[label.Name] = label.ID
+	}
+	return byName, nil
+}
+
+// ListRepoLabels lists all labels for a repository.
+func (g *GiteaProvider) ListRepoLabels(ctx context.Context, owner, repo string) ([]IssueLabel, error) {
+	var labels []IssueLabel
+	for page := 1; ; page++ {
+		reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/labels?page=%d&limit=%d",
+			url.PathEscape(owner), url.PathEscape(repo), page, giteaMaxPageLimit))
+
+		var pageRows []giteaLabel
+		headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows)
+		if err != nil {
+			return nil, err
+		}
+		for _, label := range pageRows {
+			labels = append(labels, label.toIssueLabel())
+		}
+		more, err := hasMorePages(headers, len(labels), len(pageRows), giteaMaxPageLimit)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			break
+		}
+	}
+	return labels, nil
+}
+
+// ListRepoMilestones lists all milestones for a repository.
+func (g *GiteaProvider) ListRepoMilestones(ctx context.Context, owner, repo string) ([]IssueMilestone, error) {
+	var milestones []IssueMilestone
+	for page := 1; ; page++ {
+		reqURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/milestones?state=all&page=%d&limit=%d",
+			url.PathEscape(owner), url.PathEscape(repo), page, giteaMaxPageLimit))
+
+		var pageRows []giteaMilestone
+		headers, err := g.doJSONWithHeaders(ctx, "GET", reqURL, http.NoBody, http.StatusOK, &pageRows)
+		if err != nil {
+			return nil, err
+		}
+		for _, milestone := range pageRows {
+			milestones = append(milestones, milestone.toIssueMilestone())
+		}
+		more, err := hasMorePages(headers, len(milestones), len(pageRows), giteaMaxPageLimit)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			break
+		}
+	}
+	return milestones, nil
 }
 
 // CreateRelease creates a new release in a repository
@@ -662,6 +948,50 @@ func (g *GiteaProvider) RegisterWebhook(ctx context.Context, owner, repo string,
 		IsActive:  hook.Active,
 		CreatedAt: hook.CreatedAt,
 	}, nil
+}
+
+// GetWebhook returns one registered webhook.
+func (g *GiteaProvider) GetWebhook(ctx context.Context, owner, repo, webhookID string) (*WebhookRegistration, error) {
+	getURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/hooks/%s", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(webhookID)))
+
+	var hook giteaWebhook
+	if err := g.doJSON(ctx, "GET", getURL, http.NoBody, http.StatusOK, &hook); err != nil {
+		return nil, err
+	}
+	return &WebhookRegistration{
+		ID:        fmt.Sprintf("%d", hook.ID),
+		URL:       hook.Config.URL,
+		Events:    hook.Events,
+		IsActive:  hook.Active,
+		CreatedAt: hook.CreatedAt,
+	}, nil
+}
+
+// UpdateWebhook edits an existing webhook in place. The caller is responsible
+// for merging any subscriptions it wants to keep.
+func (g *GiteaProvider) UpdateWebhook(ctx context.Context, owner, repo, webhookID string, opts WebhookOptions) error {
+	updateURL := g.apiURL(fmt.Sprintf("/repos/%s/%s/hooks/%s", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(webhookID)))
+
+	contentType := opts.ContentType
+	if contentType == "" {
+		contentType = "json"
+	}
+
+	body := map[string]any{
+		"active": true,
+		"events": opts.Events,
+		"config": map[string]string{
+			"url":          opts.URL,
+			"content_type": contentType,
+			"secret":       opts.Secret,
+		},
+	}
+	bodyJSON, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("failed to marshal request body: %w", err)
+	}
+
+	return g.doJSON(ctx, "PATCH", updateURL, strings.NewReader(string(bodyJSON)), http.StatusOK, nil)
 }
 
 // DeleteWebhook removes a registered webhook
@@ -889,6 +1219,75 @@ type giteaWebhook struct {
 	Config    giteaWebhookConfig `json:"config"`
 	CreatedAt time.Time          `json:"created_at"`
 	UpdatedAt time.Time          `json:"updated_at"`
+}
+
+type giteaLabel struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+func (l giteaLabel) toIssueLabel() IssueLabel {
+	return IssueLabel(l)
+}
+
+type giteaMilestone struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+	State string `json:"state"`
+}
+
+// toIssueMilestone maps Forgejo's milestone to the shared shape. Forgejo has
+// no per-repository milestone number, so the repository-unique ID also fills
+// Number and is the key used by milestone mapping JSON.
+func (m giteaMilestone) toIssueMilestone() IssueMilestone {
+	return IssueMilestone{ID: m.ID, Number: int(m.ID), Title: m.Title, State: m.State}
+}
+
+type giteaIssue struct {
+	ID          int64           `json:"id"`
+	Number      int             `json:"number"`
+	Title       string          `json:"title"`
+	Body        string          `json:"body"`
+	State       string          `json:"state"`
+	HTMLURL     string          `json:"html_url"`
+	User        giteaUser       `json:"user"`
+	Labels      []giteaLabel    `json:"labels"`
+	Assignees   []giteaUser     `json:"assignees"`
+	Milestone   *giteaMilestone `json:"milestone"`
+	PullRequest *struct {
+		URL string `json:"url"`
+	} `json:"pull_request"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	ClosedAt  *time.Time `json:"closed_at"`
+}
+
+func (gi giteaIssue) toIssue() Issue {
+	issue := Issue{
+		ID:            gi.ID,
+		Number:        gi.Number,
+		Title:         gi.Title,
+		Body:          gi.Body,
+		State:         gi.State,
+		URL:           gi.HTMLURL,
+		Author:        gi.User.toUser(),
+		IsPullRequest: gi.PullRequest != nil,
+		CreatedAt:     gi.CreatedAt,
+		UpdatedAt:     gi.UpdatedAt,
+		ClosedAt:      gi.ClosedAt,
+	}
+	for _, label := range gi.Labels {
+		issue.Labels = append(issue.Labels, label.toIssueLabel())
+	}
+	for _, assignee := range gi.Assignees {
+		issue.Assignees = append(issue.Assignees, assignee.toUser())
+	}
+	if gi.Milestone != nil {
+		milestone := gi.Milestone.toIssueMilestone()
+		issue.Milestone = &milestone
+	}
+	return issue
 }
 
 type giteaWebhookConfig struct {

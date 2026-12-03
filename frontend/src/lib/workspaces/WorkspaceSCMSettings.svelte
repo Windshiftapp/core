@@ -318,6 +318,19 @@
     };
     return labels[providerType] || providerType;
   }
+
+  // Forgejo shares the Gitea REST adapter, so the UI labels both the same way.
+  function webhookLabel(providerType) {
+    if (providerType === 'github') return t('scmSettings.githubWebhook');
+    if (providerType === 'gitea') return t('scmSettings.giteaWebhook');
+    return t('scmSettings.gitlabWebhook');
+  }
+
+  function webhookHelpText(providerType) {
+    if (providerType === 'github') return t('scmSettings.githubWebhookHelp');
+    if (providerType === 'gitea') return t('scmSettings.giteaWebhookHelp');
+    return t('scmSettings.webhookHelp');
+  }
 </script>
 
 <div class="space-y-6" data-testid="workspace-scm-settings">
@@ -450,11 +463,11 @@
                       <div class="rounded-md" style="background-color: var(--ds-surface);">
                         <div class="flex items-center justify-between px-3 py-2">
                           <div class="flex items-center gap-2">
-                            {#if conn.provider_type === 'gitlab' || conn.provider_type === 'github'}
+                            {#if ['gitlab', 'github', 'gitea'].includes(conn.provider_type)}
                               <button
                                 class="p-1 rounded hover:bg-opacity-50"
                                 style="color: var(--ds-text-subtle);"
-                                title={conn.provider_type === 'github' ? t('scmSettings.githubWebhook') : t('scmSettings.gitlabWebhook')}
+                                title={webhookLabel(conn.provider_type)}
                                 onclick={() => loadWebhookConfig(repo.id)}
                               >
                                 {#if loadingWebhooks.has(repo.id)}
@@ -541,12 +554,12 @@
                             </div>
                           </div>
                         {/if}
-                        {#if (conn.provider_type === 'gitlab' || conn.provider_type === 'github') && webhookConfigs[repo.id]}
+                        {#if ['gitlab', 'github', 'gitea'].includes(conn.provider_type) && webhookConfigs[repo.id]}
                           {@const webhookConfig = webhookConfigs[repo.id]}
                           <div class="px-3 py-3 border-t space-y-3" style="border-color: var(--ds-border);">
                             <div>
-                              <p class="text-sm font-medium" style="color: var(--ds-text);">{conn.provider_type === 'github' ? t('scmSettings.githubWebhook') : t('scmSettings.gitlabWebhook')}</p>
-                              <p class="text-xs" style="color: var(--ds-text-subtle);">{conn.provider_type === 'github' ? t('scmSettings.githubWebhookHelp') : t('scmSettings.webhookHelp')}</p>
+                              <p class="text-sm font-medium" style="color: var(--ds-text);">{webhookLabel(conn.provider_type)}</p>
+                              <p class="text-xs" style="color: var(--ds-text-subtle);">{webhookHelpText(conn.provider_type)}</p>
                             </div>
                             {#if webhookConfig.configured}
                               <div class="space-y-2">
