@@ -30,6 +30,7 @@
     'onsetup-completed': onsetupCompleted = null,
     resumeStep = 1,
     continuation = false,
+    initialWizardState = null,
   } = $props();
 
   const totalSteps = 5;
@@ -68,7 +69,8 @@
 
   // Setup continuation state. Steps 4-5 run after the admin session exists.
   let setupCompletedLocally = $state(continuation);
-  let wizardLoading = $state(continuation);
+  let wizardLoading = $state(continuation && !initialWizardState);
+  let wizardStateLoaded = $state(!continuation || Boolean(initialWizardState));
   let githubProvider = $state(null);
   let githubOrganization = $state('');
   let githubBusy = $state(false);
@@ -109,28 +111,38 @@
 
   onMount(() => {
     keyboardDiv?.focus();
-    if (continuation) {
-      void loadWizardState();
+    if (!continuation) return;
+    if (initialWizardState) {
+      applyWizardState(initialWizardState);
+      if (githubProvider?.installed) void loadRepositories();
+      return;
     }
+    void loadWizardState();
   });
+
+  function applyWizardState(state) {
+    githubProvider = state?.github_provider || null;
+    setupCompletedLocally = true;
+    selectedRepoIds = Array.isArray(state?.repository_ids) ? state.repository_ids : [];
+    const canResumeWorkspace =
+      state?.step === 'workspace' && state.repository_ids_set !== false;
+    currentStep = canResumeWorkspace ? 5 : 4;
+    wizardStateLoaded = true;
+  }
 
   async function loadWizardState() {
     wizardLoading = true;
     githubError = '';
     try {
       const state = await setup.getWizardState();
-      githubProvider = state?.github_provider || null;
-      setupCompletedLocally = true;
-      selectedRepoIds = Array.isArray(state?.repository_ids) ? state.repository_ids : [];
-      const canResumeWorkspace =
-        state?.step === 'workspace' && state.repository_ids_set !== false;
-      currentStep = canResumeWorkspace ? 5 : 4;
+      applyWizardState(state);
       if (githubProvider?.installed) {
         await loadRepositories();
       }
     } catch (err) {
       console.error('Failed to load setup assistant state:', err);
       githubError = t('setup.githubStateLoadFailed');
+      wizardStateLoaded = false;
     } finally {
       wizardLoading = false;
     }
@@ -432,6 +444,10 @@
   }
 
   async function advanceToWorkspace() {
+    if (!wizardStateLoaded) {
+      githubError = t('setup.githubStateLoadFailed');
+      return;
+    }
     if (selectedRepoIds.length > 0 && (!repositoriesLoaded || unresolvedRepoIds.length > 0)) {
       githubError = t('setup.githubRepositoriesUnresolved', {
         count: unresolvedRepoIds.length || selectedRepoIds.length,
@@ -459,6 +475,10 @@
 
   async function finishSetup() {
     if (!validateCurrentStep()) return;
+    if (!wizardStateLoaded) {
+      error = t('setup.githubStateLoadFailed');
+      return;
+    }
     if (selectedRepoIds.length > 0 && (!repositoriesLoaded || unresolvedRepoIds.length > 0)) {
       error = t('setup.githubRepositoriesUnresolved', {
         count: unresolvedRepoIds.length || selectedRepoIds.length,
@@ -734,7 +754,11 @@
                 {#if githubError}
                   <div class="mt-3 p-3 rounded text-sm flex flex-wrap items-center gap-2 bg-ds-danger-subtle text-ds-text-danger">
                     <span class="flex-1">{githubError}</span>
-                    {#if githubProvider?.installed}
+                    {#if !wizardStateLoaded}
+                      <Button variant="secondary" size="sm" onclick={loadWizardState} disabled={wizardLoading} loading={wizardLoading}>
+                        {t('setup.githubRetry')}
+                      </Button>
+                    {:else if githubProvider?.installed}
                       <Button variant="secondary" size="sm" onclick={loadRepositories} disabled={repositoriesLoading} loading={repositoriesLoading}>
                         {t('setup.githubRetry')}
                       </Button>
@@ -852,7 +876,14 @@
               <p class="text-sm text-ds-text-subtle" >{t('setup.createWorkspaceDesc')}</p>
             </div>
 
-            {#if selectedRepoIds.length > 0 && unresolvedRepoIds.length > 0}
+            {#if !wizardStateLoaded}
+              <div class="p-3 rounded text-sm space-y-2 bg-ds-danger-subtle text-ds-text-danger" data-testid="setup-state-load-failed">
+                <p>{t('setup.githubStateLoadFailed')}</p>
+                <Button variant="secondary" size="sm" onclick={loadWizardState} disabled={wizardLoading} loading={wizardLoading}>
+                  {t('setup.githubRetry')}
+                </Button>
+              </div>
+            {:else if selectedRepoIds.length > 0 && unresolvedRepoIds.length > 0}
               <div class="p-3 rounded text-sm space-y-2 bg-ds-danger-subtle text-ds-text-danger" data-testid="setup-unresolved-repositories">
                 <p>{t('setup.githubRepositoriesUnresolved', { count: unresolvedRepoIds.length })}</p>
                 <div class="flex flex-wrap gap-2">
@@ -929,7 +960,7 @@
               <Button variant="ghost" onclick={skipWorkspace} disabled={workspaceBusy}>
                 {t('setup.skipForNow')}
               </Button>
-              <Button variant="primary" onclick={finishSetup} disabled={workspaceBusy || repositoriesLoading || (selectedRepoIds.length > 0 && (unresolvedRepoIds.length > 0 || !repositoriesLoaded))} loading={workspaceBusy} title={t('setup.completeSetupEnter')} keyboardHint={workspaceBusy ? null : '↵'} dataTestid="setup-complete">
+              <Button variant="primary" onclick={finishSetup} disabled={workspaceBusy || !wizardStateLoaded || repositoriesLoading || (selectedRepoIds.length > 0 && (unresolvedRepoIds.length > 0 || !repositoriesLoaded))} loading={workspaceBusy} title={t('setup.completeSetupEnter')} keyboardHint={workspaceBusy ? null : '↵'} dataTestid="setup-complete">
                 {workspaceBusy ? t('setup.settingUp') : t('setup.createWorkspaceAndFinish')}
               </Button>
             {:else if currentStep === 3 && !setupCompletedLocally}

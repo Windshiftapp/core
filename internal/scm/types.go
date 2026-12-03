@@ -214,6 +214,12 @@ type OAuthTokens struct {
 	Scope        string     `json:"scope,omitempty"`
 }
 
+// WebhookUpdater is implemented by providers that can update an existing
+// webhook in place. Rotation uses it to avoid orphaning the previous hook.
+type WebhookUpdater interface {
+	UpdateWebhook(ctx context.Context, owner, repo, webhookID string, opts WebhookOptions) error
+}
+
 // WebhookRegistration represents a registered webhook
 type WebhookRegistration struct {
 	ID        string    `json:"id"`

@@ -48,6 +48,7 @@
   let showWelcomeAssistant = $state(false);
   let setupContinuation = $state(false);
   let setupResumeStep = $state(1);
+  let setupWizardState = $state(null);
   let setupWizardCheckedFor = null;
   let startupError = $state('');
   let startupSlow = $state(false);
@@ -271,6 +272,7 @@
       const state = await setup.getWizardState();
       if (state?.pending) {
         setupContinuation = true;
+        setupWizardState = state;
         setupResumeStep = state.step === 'workspace' ? 5 : 4;
         showWelcomeAssistant = true;
       }
@@ -598,6 +600,7 @@
       'onsetup-completed': () => moduleSettings.reload(),
       resumeStep: setupResumeStep,
       continuation: setupContinuation,
+      initialWizardState: setupWizardState,
     }}
   />
 {/if}

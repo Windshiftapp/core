@@ -174,20 +174,37 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 	}
 
 	externalID := ""
-	oldExternalID := ""
 	manageGitHub := access.ProviderType == string(models.SCMProviderTypeGitHub)
 	events := webhookEventsForProvider(access.ProviderType)
+	var oldConfig *repository.SCMWebhookConfig
+	updatedRemote := false
 	if manageGitHub {
-		if oldConfig, oldErr := h.webhookRepo.GetConfig(r.Context(), repoID); oldErr == nil {
-			oldExternalID = oldConfig.ExternalID
+		if cfg, cfgErr := h.webhookRepo.GetConfig(r.Context(), repoID); cfgErr == nil {
+			oldConfig = &cfg
 		}
-		// Register the replacement before touching the working hook. If the
-		// registration fails, the old callback key and remote hook stay live.
-		externalID, err = h.registerGitHubWebhook(r.Context(), access, newKey, secret, events)
-		if err != nil {
-			slog.Warn("register GitHub webhook failed", slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", err))
-			respondBadRequest(w, r, "Failed to register the GitHub webhook. Ensure the GitHub App has repository hooks write permission and the installation still has access to this repository.")
-			return
+
+		if oldConfig != nil && oldConfig.ExternalID != "" {
+			// Update the existing hook in place. The old ID and URL stay valid
+			// until the new config is committed, so a failure never strands it.
+			err = h.updateGitHubWebhook(r.Context(), access, oldConfig.ExternalID, newKey, secret, events)
+			if err == nil {
+				externalID = oldConfig.ExternalID
+				updatedRemote = true
+			} else if !errors.Is(err, scm.ErrNotFound) && !errors.Is(err, scm.ErrWebhookUpdateUnsupported) {
+				slog.Warn("update GitHub webhook failed", slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", err))
+				respondBadRequest(w, r, "Failed to update the GitHub webhook. Ensure the GitHub App has repository hooks write permission and the installation still has access to this repository.")
+				return
+			}
+			// A 404 means the hook was removed outside Windshift; fall through
+			// and register a fresh one.
+		}
+		if externalID == "" {
+			externalID, err = h.registerGitHubWebhook(r.Context(), access, newKey, secret, events)
+			if err != nil {
+				slog.Warn("register GitHub webhook failed", slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", err))
+				respondBadRequest(w, r, "Failed to register the GitHub webhook. Ensure the GitHub App has repository hooks write permission and the installation still has access to this repository.")
+				return
+			}
 		}
 		events = gitHubWebhookEvents
 	}
@@ -195,18 +212,24 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 	eventsJSON, _ := json.Marshal(events)
 	key, err := h.webhookRepo.RotateConfig(r.Context(), repoID, newKey, encrypted, string(eventsJSON), externalID, manageGitHub)
 	if err != nil {
-		if manageGitHub && externalID != "" {
-			if cleanupErr := h.deleteGitHubWebhook(r.Context(), access, externalID); cleanupErr != nil {
-				slog.Warn("cleanup of failed GitHub webhook registration failed", slog.String("component", "scm"), slog.Any("error", cleanupErr))
+		if manageGitHub {
+			if updatedRemote && oldConfig != nil {
+				// Restore the previous remote config so the still-current local
+				// row keeps working after a store failure.
+				oldSecret, decryptErr := h.encryption.Decrypt(oldConfig.EncryptedSecret)
+				if decryptErr == nil {
+					if rollbackErr := h.updateGitHubWebhook(r.Context(), access, oldConfig.ExternalID, oldConfig.WebhookKey, oldSecret, webhookEventsFromConfig(oldConfig.Events)); rollbackErr != nil {
+						slog.Warn("rollback of updated GitHub webhook failed", slog.String("component", "scm"), slog.Any("error", rollbackErr))
+					}
+				}
+			} else if externalID != "" {
+				if cleanupErr := h.deleteGitHubWebhook(r.Context(), access, externalID); cleanupErr != nil {
+					slog.Warn("cleanup of failed GitHub webhook registration failed", slog.String("component", "scm"), slog.Any("error", cleanupErr))
+				}
 			}
 		}
 		respondInternalError(w, r, err)
 		return
-	}
-	if manageGitHub && oldExternalID != "" && oldExternalID != externalID {
-		if err := h.deleteGitHubWebhook(r.Context(), access, oldExternalID); err != nil {
-			slog.Warn("delete previous GitHub webhook failed", slog.String("component", "scm"), slog.Any("error", err))
-		}
 	}
 
 	respondJSONOK(w, repoWebhookConfigResponse{
@@ -271,6 +294,38 @@ func (h *SCMItemLinksHandler) DeleteRepoWebhookConfig(w http.ResponseWriter, r *
 		return
 	}
 	respondJSONOK(w, map[string]bool{"deleted": true})
+}
+
+func (h *SCMItemLinksHandler) updateGitHubWebhook(ctx context.Context, access repository.SCMWebhookRepositoryAccess, externalID, key, secret string, events []string) error {
+	if strings.TrimSpace(h.baseURL) == "" {
+		return errors.New("BASE_URL is not configured")
+	}
+	owner, repo, ok := utils.SplitRepositoryPath(access.RepositoryName)
+	if !ok {
+		return errors.New("invalid repository name")
+	}
+	provider, err := h.credResolver.GetProviderForConnection(ctx, access.ConnectionID)
+	if err != nil {
+		return err
+	}
+	updater, ok := provider.(scm.WebhookUpdater)
+	if !ok {
+		return scm.ErrWebhookUpdateUnsupported
+	}
+	return updater.UpdateWebhook(ctx, owner, repo, externalID, scm.WebhookOptions{
+		URL:         strings.TrimRight(h.baseURL, "/") + "/api/scm/webhooks/github/" + key,
+		Secret:      secret,
+		Events:      events,
+		ContentType: "json",
+	})
+}
+
+func webhookEventsFromConfig(raw string) []string {
+	var events []string
+	if json.Unmarshal([]byte(raw), &events) == nil && len(events) > 0 {
+		return events
+	}
+	return gitHubWebhookEvents
 }
 
 func (h *SCMItemLinksHandler) deleteGitHubWebhook(ctx context.Context, access repository.SCMWebhookRepositoryAccess, externalID string) error {

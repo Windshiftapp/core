@@ -28,10 +28,12 @@ type SCMWebhookRepositoryAccess struct {
 
 // SCMWebhookConfig is the persisted configuration visible to workspace admins.
 type SCMWebhookConfig struct {
-	WebhookKey     string
-	ExternalID     string
-	Active         bool
-	LastDeliveryAt *time.Time
+	WebhookKey      string
+	ExternalID      string
+	EncryptedSecret string
+	Events          string
+	Active          bool
+	LastDeliveryAt  *time.Time
 }
 
 // SCMWebhookTarget contains the trusted data needed to validate an inbound webhook.
@@ -73,12 +75,13 @@ func (r *SCMWebhookRepository) GetRepositoryAccess(ctx context.Context, repoID i
 func (r *SCMWebhookRepository) GetConfig(ctx context.Context, repoID int) (SCMWebhookConfig, error) {
 	var config SCMWebhookConfig
 	var lastDelivery sql.NullTime
-	var externalID sql.NullString
+	var externalID, events sql.NullString
 	err := r.db.QueryRowContext(ctx, `
-		SELECT webhook_key, COALESCE(webhook_external_id, ''), is_active, last_delivery_at
+		SELECT webhook_key, COALESCE(webhook_external_id, ''), webhook_secret_encrypted,
+		       events, is_active, last_delivery_at
 		FROM scm_webhooks
 		WHERE workspace_repository_id = ?
-	`, repoID).Scan(&config.WebhookKey, &externalID, &config.Active, &lastDelivery)
+	`, repoID).Scan(&config.WebhookKey, &externalID, &config.EncryptedSecret, &events, &config.Active, &lastDelivery)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SCMWebhookConfig{}, ErrNotFound
 	}
@@ -86,6 +89,7 @@ func (r *SCMWebhookRepository) GetConfig(ctx context.Context, repoID int) (SCMWe
 		return SCMWebhookConfig{}, fmt.Errorf("load SCM webhook config: %w", err)
 	}
 	config.ExternalID = externalID.String
+	config.Events = events.String
 	if lastDelivery.Valid {
 		config.LastDeliveryAt = &lastDelivery.Time
 	}

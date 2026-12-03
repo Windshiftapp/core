@@ -978,6 +978,29 @@ func (g *GitHubProvider) RegisterWebhook(ctx context.Context, owner, repo string
 	}, nil
 }
 
+// UpdateWebhook updates an existing repository webhook in place.
+func (g *GitHubProvider) UpdateWebhook(ctx context.Context, owner, repo, webhookID string, opts WebhookOptions) error {
+	if err := g.ensureInstallationToken(ctx); err != nil {
+		return err
+	}
+	updateURL := fmt.Sprintf("%s/repos/%s/hooks/%s", g.baseURL, githubRepoPath(owner, repo), webhookID)
+	contentType := opts.ContentType
+	if contentType == "" {
+		contentType = "json"
+	}
+	body := map[string]any{
+		"active": true,
+		"events": opts.Events,
+		"config": map[string]string{
+			"url":          opts.URL,
+			"content_type": contentType,
+			"secret":       opts.Secret,
+		},
+	}
+	bodyJSON, _ := json.Marshal(body)
+	return g.doJSON(ctx, "PATCH", updateURL, strings.NewReader(string(bodyJSON)), http.StatusOK, nil)
+}
+
 // DeleteWebhook removes a registered webhook
 func (g *GitHubProvider) DeleteWebhook(ctx context.Context, owner, repo, webhookID string) error {
 	if err := g.ensureInstallationToken(ctx); err != nil {

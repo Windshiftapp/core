@@ -362,6 +362,20 @@ func (h *SCMWorkspaceHandler) DeleteWorkspaceSCMConnection(w http.ResponseWriter
 		return
 	}
 
+	// Remove managed GitHub hooks before the cascade drops their IDs. A
+	// remote failure keeps the connection and links so the admin can retry.
+	repositories, err := h.repo.ListLinkedRepositories(connID)
+	if err != nil {
+		respondInternalError(w, r, err)
+		return
+	}
+	for _, linked := range repositories {
+		if err := h.deleteRepositoryWebhook(r.Context(), linked.ID); err != nil {
+			respondServiceUnavailable(w, r, "Could not remove a repository webhook from GitHub. Retry the disconnect.")
+			return
+		}
+	}
+
 	// Delete (cascade will handle repositories and item links)
 	if err := h.repo.DeleteConnection(connID); err != nil {
 		respondInternalError(w, r, err)
