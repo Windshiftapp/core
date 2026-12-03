@@ -76,7 +76,6 @@
   let repositoriesHasMore = $state(false);
   let repoSearch = $state('');
   let selectedRepoIds = $state([]);
-  let useRepoForWorkspace = $state(true);
   /** @type {{name: string, key: string, description: string}} */
   let workspaceForm = $state({ name: '', key: '', description: '' });
   let createdWorkspaceId = $state(null);
@@ -177,7 +176,7 @@
 
       repositoriesLoaded = true;
       if (repositories.length > 0 && !workspaceForm.name) {
-        applyPrimaryRepo(true);
+        applyPrimaryRepo();
       }
     } catch (err) {
       console.error('Failed to load repositories:', err);
@@ -203,7 +202,7 @@
       repositoriesPage = nextPage;
       repositoriesHasMore = pageRepositories.length === 100;
       repositoriesLoaded = true;
-      if (!workspaceForm.name) applyPrimaryRepo(true);
+      if (!workspaceForm.name) applyPrimaryRepo();
     } catch (err) {
       console.error('Failed to load more repositories:', err);
       githubError = err?.message || t('setup.githubRepositoriesLoadFailed');
@@ -415,11 +414,13 @@
     } else {
       selectedRepoIds = [...selectedRepoIds, id];
     }
-    applyPrimaryRepo(true);
+    applyPrimaryRepo();
   }
 
-  function applyPrimaryRepo(force = false) {
-    if (!useRepoForWorkspace && !force) return;
+  function applyPrimaryRepo() {
+    // Prefill from the primary repo only until the admin has a workspace name;
+    // later edits must never be overwritten by loading more repositories.
+    if (workspaceForm.name) return;
     const repo = primaryRepo;
     if (!repo) return;
     const nextKey = deriveKey(repo.name || repo.full_name || '');
@@ -865,20 +866,6 @@
               </div>
             {/if}
 
-            {#if selectedRepositories.length > 0}
-              <div class="rounded-lg border p-3 border-ds-border bg-ds-surface-raised" >
-                <div class="flex items-center justify-between gap-3">
-                  <div>
-                    <p class="text-sm font-medium text-ds-text" >{t('setup.useRepoForWorkspace')}</p>
-                    <p class="text-xs text-ds-text-subtle" >{primaryRepo?.full_name || primaryRepo?.name}</p>
-                  </div>
-                  <Toggle
-                    bind:checked={useRepoForWorkspace}
-                    onchange={(value) => { if (value) applyPrimaryRepo(true); }}
-                  />
-                </div>
-              </div>
-            {/if}
 
             <TextField label={t('setup.workspaceName')} id="workspace-name" required labelColor="default" placeholder={t('setup.workspaceNamePlaceholder')} size="small" bind:value={workspaceForm.name} error={fieldErrors.name} />
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
