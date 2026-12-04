@@ -220,6 +220,11 @@ type CreateWorkspaceParams struct {
 	// creation transaction, gating the workspace to assigned users from the
 	// first committed moment instead of briefly exposing it as open.
 	RestrictedToCreator *bool
+
+	// AfterCreateTx runs inside the workspace creation transaction after the
+	// workspace row exists. Callers that must durably record ownership of the
+	// new workspace use it so the marker cannot commit without the workspace.
+	AfterCreateTx func(ctx context.Context, tx database.Tx, workspaceID int) error
 }
 
 // Default workspace appearance. Creation paths that do not choose an icon or

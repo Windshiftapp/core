@@ -15,6 +15,11 @@ export const setup = {
       body: JSON.stringify(data),
     }),
   getWizardState: () => fetchAPI('/admin/setup-wizard'),
+  createWizardWorkspace: (data) =>
+    fetchAPI('/admin/setup-wizard/workspace', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   updateWizardState: (nextStep, repositoryIds = null, workspaceId = null) =>
     fetchAPI('/admin/setup-wizard', {
       method: 'POST',

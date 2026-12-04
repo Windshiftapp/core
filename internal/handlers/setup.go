@@ -35,9 +35,10 @@ type SetupHandler struct {
 	AuthMiddleware AuthMiddleware
 	// ipExtractor is the shared proxy-aware client-IP extractor. When nil,
 	// forwarded headers are ignored and RemoteAddr is used.
-	ipExtractor *utils.IPExtractor
-	settings    *repository.SystemSettingRepository
-	githubRepo  *repository.SCMGitHubAppRepository
+	ipExtractor      *utils.IPExtractor
+	settings         *repository.SystemSettingRepository
+	githubRepo       *repository.SCMGitHubAppRepository
+	workspaceCreator setupWorkspaceCreator
 }
 
 func NewSetupHandler(db database.Database, sessionManager SessionCreator, authMiddleware AuthMiddleware, ipExtractor *utils.IPExtractor) *SetupHandler {

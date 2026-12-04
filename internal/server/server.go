@@ -1918,6 +1918,7 @@ func (s *Server) initialize() error {
 	// after construction.
 	v2Access := authz.New(s.db, permService)
 	workspaceAppService := services.NewWorkspaceApplicationService(s.db, v2Access, authorizationCacheInvalidator)
+	setupHandler.SetWorkspaceCreator(workspaceAppService)
 	workspaceBundleImportService := services.NewWorkspaceBundleImportService(
 		s.db,
 		repository.NewConfigurationSetRepository(s.db),

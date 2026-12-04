@@ -280,7 +280,7 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 
 	var commentErrs []error
 	if deferComments {
-		if err := s.backfillPendingIssueComments(ctx, provider, config, owner, repo); err != nil {
+		if err := s.backfillPendingIssueComments(ctx, provider, config, owner, repo, eligible); err != nil {
 			slog.Error("backfill pending issue comments", "config_id", config.ID, "error", err)
 			commentErrs = append(commentErrs, err)
 		}
@@ -979,7 +979,7 @@ func reconcileComments(ctx context.Context, tx database.Tx, commentSvc *services
 // mapping and is cleared only after the thread commits, so a transient fetch
 // failure is retried by the next scheduled run instead of being lost with the
 // run that created the mapping.
-func (s *IssueSyncService) backfillPendingIssueComments(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string) error {
+func (s *IssueSyncService) backfillPendingIssueComments(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, eligible map[int]bool) error {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT github_issue_number, id, item_id FROM issue_sync_items WHERE issue_sync_config_id = ? AND comment_backfill_pending = ?",
 		config.ID, true)
@@ -1010,6 +1010,14 @@ func (s *IssueSyncService) backfillPendingIssueComments(ctx context.Context, pro
 	for _, row := range pending {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("backfill interrupted: %w", err)
+		}
+		currentlyEligible, eligibilityErr := s.issueEligible(ctx, provider, config, owner, repo, row.number, eligible)
+		if eligibilityErr != nil {
+			backfillErrs = append(backfillErrs, fmt.Errorf("issue #%d: %w", row.number, eligibilityErr))
+			continue
+		}
+		if !currentlyEligible {
+			continue
 		}
 		unlock := s.lockIssue(config.ID, row.number)
 		err := s.syncComments(ctx, provider, owner, repo, row.number, row.syncItemID, row.itemID)
@@ -1143,7 +1151,7 @@ func (s *IssueSyncService) syncRepoCommentPage(ctx context.Context, provider Iss
 // label filter. eligible is the run-scoped cache seeded from the issue pass;
 // a nil cache means the config has no filter.
 func (s *IssueSyncService) issueEligible(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, number int, eligible map[int]bool) (bool, error) {
-	if eligible == nil {
+	if eligible == nil && (config.FilterLabels == "" || config.FilterLabels == "[]") {
 		return true, nil
 	}
 	if ok, seen := eligible[number]; seen {
@@ -1151,14 +1159,18 @@ func (s *IssueSyncService) issueEligible(ctx context.Context, provider IssueProv
 	}
 	issue, err := provider.GetIssue(ctx, owner, repo, number)
 	if errors.Is(err, ErrNotFound) {
-		eligible[number] = false
+		if eligible != nil {
+			eligible[number] = false
+		}
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("check issue #%d filter: %w", number, err)
 	}
 	ok := !issue.IsPullRequest && issueMatchesFilter(config, issue)
-	eligible[number] = ok
+	if eligible != nil {
+		eligible[number] = ok
+	}
 	return ok, nil
 }
 

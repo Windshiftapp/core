@@ -2,7 +2,6 @@
   import { onMount, tick } from 'svelte';
   import { setup } from '../api/admin.js';
   import { scmProviders, workspaceSCM } from '../api/scm.js';
-  import { workspaces } from '../api/workspaces.js';
   import User from '@lucide/svelte/icons/user';
   import Blocks from '@lucide/svelte/icons/blocks';
   import ClipboardList from '@lucide/svelte/icons/clipboard-list';
@@ -485,14 +484,13 @@
 
     try {
       if (!createdWorkspaceId) {
-        const workspace = await workspaces.create({
+        const workspace = await setup.createWizardWorkspace({
           name: workspaceForm.name.trim(),
           key: workspaceForm.key.trim().toUpperCase(),
           description: workspaceForm.description || '',
-          active: true,
         });
         createdWorkspaceId = workspace.id;
-        await setup.updateWizardState('workspace', [...selectedRepoIds], createdWorkspaceId);
+        await setup.updateWizardState('workspace', [...selectedRepoIds]);
       }
 
       if (githubProvider?.id && selectedRepositories.length > 0) {
@@ -554,9 +552,10 @@
           linked = (repositories || []).find(
             (repository) => String(repository.repository_external_id) === externalID
           ) || null;
+          if (!linked?.id) throw err;
         }
       }
-      if (!linked?.id) continue;
+      if (!linked?.id) throw new Error(`Repository ${externalID} was not linked`);
       try {
         const config = await workspaceSCM.getWebhookConfig(linked.id);
         if (config?.configured && !config?.pending_cleanup) continue;

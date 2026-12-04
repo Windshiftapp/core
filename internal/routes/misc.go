@@ -44,6 +44,7 @@ func RegisterMiscRoutes(deps *Deps) {
 	api.HandleH("PUT /setup/modules", admin(http.HandlerFunc(deps.Admin.Setup.UpdateModuleSettings)))
 	api.HandleH("GET /admin/setup-wizard", admin(http.HandlerFunc(deps.Admin.Setup.GetSetupWizardState)))
 	api.HandleH("POST /admin/setup-wizard", admin(http.HandlerFunc(deps.Admin.Setup.UpdateSetupWizardState)))
+	api.HandleH("POST /admin/setup-wizard/workspace", admin(http.HandlerFunc(deps.Admin.Setup.CreateSetupWizardWorkspace)))
 
 	// AI features config (admin)
 	api.HandleH("GET /admin/ai-features", admin(http.HandlerFunc(deps.Admin.Setup.GetAIFeaturesConfig)))
