@@ -15,6 +15,11 @@ import (
 type Config struct {
 	OperatorPolicy operatorcontrols.Policy
 	// HTTP / network
+	// Host is the address the HTTP(S) listener binds to. Empty (the default)
+	// binds every interface; an explicit host restricts the listener to that
+	// address. It is independent of BaseURL, SSH.Host, allowed hosts/origins,
+	// authentication, and proxy trust — it only controls network reachability.
+	Host              string
 	Port              string
 	BaseURL           string
 	ContextPath       string

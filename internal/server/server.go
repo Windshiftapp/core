@@ -2477,8 +2477,15 @@ func (s *Server) Start() error {
 		return errors.New("server already started")
 	}
 
-	// Create listener
-	addr := ":" + s.config.Port
+	// Create listener. Normalize brackets before JoinHostPort (which re-adds
+	// them) so a bracketed IPv6 literal like [::1] is not double-bracketed; an
+	// empty host (the default) yields the wildcard bind ":port". An unavailable
+	// address fails here instead of silently widening the bind.
+	host := utils.NormalizeBindHost(s.config.Host)
+	if s.config.Host != "" && host == "" {
+		return fmt.Errorf("invalid bind host %q: normalizes to the empty wildcard", s.config.Host)
+	}
+	addr := net.JoinHostPort(host, s.config.Port)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("failed to listen on %s: %w", addr, err)
@@ -2935,6 +2942,26 @@ func logDatabaseCapacityBudget(budget repository.DatabaseCapacityBudget) {
 // Port returns the actual port the server is listening on.
 func (s *Server) Port() int {
 	return s.actualPort
+}
+
+// BoundHost returns the numeric address the HTTP listener actually bound to,
+// including an IPv6 zone. It is the address in-process clients must dial, so a
+// hostname bind cannot be re-resolved to a different backend. A wildcard bind
+// returns the unspecified address; pass it through internalhttp.HostForDial to
+// reach loopback.
+func (s *Server) BoundHost() string {
+	if s.listener == nil {
+		return s.config.Host
+	}
+	tcpAddr, ok := s.listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return s.config.Host
+	}
+	host := tcpAddr.IP.String()
+	if tcpAddr.Zone != "" {
+		host += "%" + tcpAddr.Zone
+	}
+	return host
 }
 
 // DB returns the database instance (for testing).

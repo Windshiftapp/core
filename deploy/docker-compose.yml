@@ -19,10 +19,19 @@ services:
         soft: 65536
         hard: 65536
     ports:
-      - "${PORT:-8080}:8080"
+      # Host-side bind address and port. When BIND_ADDRESS is unset, Docker's
+      # configured default bind address applies (the original behavior);
+      # setting it prepends that address. Independent of HOST, which binds
+      # inside the container. See deploy/bind-address.md.
+      - "${BIND_ADDRESS:+${BIND_ADDRESS}:}${PORT:-8080}:8080"
     environment:
       - BASE_URL=https://${DOMAIN}
       - PORT=8080
+      # Bind the listener to one address inside the container (default: all
+      # interfaces). Docker forwards the published port to the container
+      # interface, not to its loopback; the host-side address is BIND_ADDRESS
+      # above. See deploy/bind-address.md.
+      - HOST=${HOST:-}
       - USE_PROXY=true
       # Trust only loopback and ADDITIONAL_PROXIES. The shipped .env.example
       # sets strict for fresh installs and requires ADDITIONAL_PROXIES to be set

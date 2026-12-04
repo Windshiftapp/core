@@ -27,6 +27,7 @@ func Load(frontend embed.FS, shutdownChan chan os.Signal) Config {
 	// Flag definitions mirror the historic main.go flags verbatim.
 	var (
 		operatorPolicyPath    = flag.String("operator-policy", "", "Path to an operator-owned JSON controls file (changes require restart)")
+		hostFlag              = flag.String("host", "", "Address to bind the HTTP(S) listener to (default: all interfaces)")
 		portFlag              = flag.String("port", "8080", "Port to run the HTTP server on")
 		portShort             = flag.String("p", "8080", "Port to run the HTTP server on (shorthand)")
 		dbPath                = flag.String("db", "windshift.db", "Database file path (SQLite)")
@@ -85,6 +86,7 @@ func Load(frontend embed.FS, shutdownChan chan os.Signal) Config {
 	// Reconcile the shorthand flags with their long forms. An explicitly supplied
 	// value wins even when it equals the default, and when both aliases are
 	// supplied the shorthand (-p) takes precedence.
+	host := *hostFlag
 	port := *portFlag
 	if explicitFlags["p"] {
 		port = *portShort
@@ -95,6 +97,7 @@ func Load(frontend embed.FS, shutdownChan chan os.Signal) Config {
 	}
 
 	// Apply env overrides for every flag that supports env variants.
+	host = firstNonEmpty(os.Getenv("HOST"), host)
 	port = firstNonEmpty(os.Getenv("PORT"), port)
 	pgConn = firstNonEmpty(os.Getenv("POSTGRES_CONNECTION_STRING"), pgConn)
 	sqlitePath := firstNonEmpty(os.Getenv("DB_PATH"), *dbPath)
@@ -230,6 +233,7 @@ func Load(frontend embed.FS, shutdownChan chan os.Signal) Config {
 
 	return Config{
 		OperatorPolicy:    operatorPolicy,
+		Host:              host,
 		Port:              port,
 		BaseURL:           resolvedBaseURL,
 		ContextPath:       resolvedContextPath,

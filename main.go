@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -59,19 +58,23 @@ func main() {
 		tlsCert := os.Getenv("TLS_CERT")
 		directTLS := tlsCert != "" && os.Getenv("TLS_KEY") != ""
 
-		var client *http.Client
-		if directTLS {
-			c, clientErr := internalhttp.Client(tlsCert, 5*time.Second)
-			if clientErr != nil {
-				fmt.Fprintln(os.Stderr, clientErr)
-				os.Exit(1)
-			}
-			client = c
+		explicitTarget := len(os.Args) > 2
+		target := internalhttp.BaseURL(os.Getenv("HOST"), os.Getenv("PORT"), os.Getenv("WINDSHIFT_CONTEXT_PATH"), directTLS) + "/readyz"
+		if explicitTarget {
+			target = os.Args[2]
 		}
 
-		target := internalhttp.BaseURL(os.Getenv("PORT"), os.Getenv("WINDSHIFT_CONTEXT_PATH"), directTLS) + "/readyz"
-		if len(os.Args) > 2 {
-			target = os.Args[2]
+		// An inferred listener probe dials directly; an explicit remote URL keeps
+		// the default proxy-aware client unless a direct-TLS certificate is
+		// pinned.
+		certPath := ""
+		if directTLS {
+			certPath = tlsCert
+		}
+		client, clientErr := internalhttp.ProbeClient(explicitTarget, certPath, 5*time.Second)
+		if clientErr != nil {
+			fmt.Fprintln(os.Stderr, clientErr)
+			os.Exit(1)
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -135,25 +138,29 @@ func main() {
 	var sshDB database.Database
 	if cfg.SSH.Enabled {
 		directTLS := cfg.TLSCertPath != "" && cfg.TLSKeyPath != ""
-		apiURL := internalhttp.BaseURL(strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
-		var tuiClient *http.Client
+		apiURL := internalhttp.BaseURL(srv.BoundHost(), strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
+		// The TUI always uses the internal client so its bearer-authenticated
+		// requests go straight to the configured listener rather than through
+		// an outbound proxy.
+		certPath := ""
 		if directTLS {
-			c, clientErr := internalhttp.Client(cfg.TLSCertPath, 10*time.Second)
-			if clientErr != nil {
-				slog.Error("failed to build internal TUI client", "error", clientErr)
-			} else {
-				tuiClient = c
-			}
+			certPath = cfg.TLSCertPath
 		}
-
-		if cfg.DB.PostgresConn != "" {
+		tuiClient, clientErr := internalhttp.Client(certPath, 10*time.Second)
+		switch {
+		case clientErr != nil:
+			// Never fall back to the default transport: it would drop the leaf
+			// pin and route authenticated TUI requests through an outbound
+			// proxy. Skip the SSH server instead.
+			slog.Error("SSH TUI disabled: failed to build internal client", "error", clientErr)
+		case cfg.DB.PostgresConn != "":
 			sshDB, err = database.NewDatabase("postgres", cfg.DB.PostgresConn, config.SSHDatabaseMaxConnections, cfg.DB.MaxWriteConns)
-		} else {
+		default:
 			sshDB, err = database.NewDatabase("sqlite3", cfg.DB.SQLitePath, config.SSHDatabaseMaxConnections, cfg.DB.MaxWriteConns)
 		}
 		if err != nil {
 			slog.Error("failed to create SSH database connection", "error", err)
-		} else {
+		} else if clientErr == nil {
 			if registerErr := srv.RegisterDatabasePool("ssh", sshDB); registerErr != nil {
 				slog.Warn("failed to register SSH database pool for diagnostics", "error", registerErr)
 			}
@@ -194,7 +201,7 @@ func main() {
 		}
 	}
 
-	if cfg.SSH.Enabled {
+	if sshServer != nil {
 		slog.Info("SSH TUI available", "command", "ssh "+cfg.SSH.Host+" -p "+cfg.SSH.Port)
 	}
 

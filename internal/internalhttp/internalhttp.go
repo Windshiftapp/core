@@ -8,16 +8,21 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"windshift/internal/utils"
 )
 
-// BaseURL returns the loopback base URL for the internal listener: the given
-// port, the normalized context path, and the https scheme when direct TLS is
-// configured.
-func BaseURL(port, contextPath string, directTLS bool) string {
+// BaseURL returns the base URL the internal listener is reachable at: the
+// dial address for the configured bind host, the given port, the normalized
+// context path, and the https scheme when direct TLS is configured. The URL is
+// serialized through net/url so an IPv6 zone identifier is escaped as %25.
+func BaseURL(host, port, contextPath string, directTLS bool) string {
 	if strings.TrimSpace(port) == "" {
 		port = "8080"
 	}
@@ -25,7 +30,34 @@ func BaseURL(port, contextPath string, directTLS bool) string {
 	if directTLS {
 		scheme = "https"
 	}
-	return scheme + "://127.0.0.1:" + port + NormalizeContextPath(contextPath)
+	return (&url.URL{
+		Scheme: scheme,
+		Host:   net.JoinHostPort(HostForDial(host), port),
+		Path:   NormalizeContextPath(contextPath),
+	}).String()
+}
+
+// HostForDial resolves the address an in-process client (the healthcheck and
+// the SSH TUI) should dial for a listener bound to bindHost. A specific bind
+// address is dialed directly. An empty or wildcard bind (0.0.0.0 or ::) is
+// reached over loopback of the same IP family: 127.0.0.1 for IPv4/empty and
+// ::1 for IPv6. Hostnames pass through unchanged.
+func HostForDial(bindHost string) string {
+	host := utils.NormalizeBindHost(bindHost)
+	if host == "" {
+		return "127.0.0.1"
+	}
+	ipPart := host
+	if zone := strings.IndexByte(ipPart, '%'); zone >= 0 {
+		ipPart = ipPart[:zone]
+	}
+	if ip := net.ParseIP(ipPart); ip != nil && ip.IsUnspecified() {
+		if ip.To4() == nil {
+			return "::1"
+		}
+		return "127.0.0.1"
+	}
+	return host
 }
 
 // NormalizeContextPath returns the context path with a leading slash and no
@@ -38,10 +70,13 @@ func NormalizeContextPath(contextPath string) string {
 	return "/" + strings.Trim(p, "/")
 }
 
-// Client returns a loopback HTTP client that pins certPath when set.
+// Client returns an HTTP client for the internal listener that pins certPath
+// when set. Both branches dial the listener directly: the plain transport
+// disables the proxy environment, and the pinned transport uses a zero-value
+// transport with no proxy.
 func Client(certPath string, timeout time.Duration) (*http.Client, error) {
 	if strings.TrimSpace(certPath) == "" {
-		return &http.Client{Timeout: timeout}, nil
+		return &http.Client{Timeout: timeout, Transport: internalTransport()}, nil
 	}
 	leaf, err := loadLeafCertificate(certPath)
 	if err != nil {
@@ -65,6 +100,31 @@ func Client(certPath string, timeout time.Duration) (*http.Client, error) {
 			},
 		},
 	}, nil
+}
+
+// internalTransport clones the default transport with the proxy disabled: the
+// internal listener is always dialed directly, even when the bind is a
+// non-loopback address that HTTP_PROXY would otherwise capture.
+func internalTransport() *http.Transport {
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Transport{}
+	}
+	transport := defaultTransport.Clone()
+	transport.Proxy = nil
+	return transport
+}
+
+// ProbeClient returns the HTTP client the healthcheck command uses. A pinned
+// certificate always wins, for an inferred or explicitly supplied target. An
+// inferred listener probe dials directly (proxy disabled); an explicitly
+// supplied remote URL keeps http.DefaultClient so its proxy environment still
+// applies.
+func ProbeClient(explicitTarget bool, certPath string, timeout time.Duration) (*http.Client, error) {
+	if strings.TrimSpace(certPath) != "" || !explicitTarget {
+		return Client(certPath, timeout)
+	}
+	return http.DefaultClient, nil
 }
 
 func loadLeafCertificate(certPath string) (*x509.Certificate, error) {
