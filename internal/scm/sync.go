@@ -1276,17 +1276,19 @@ func (s *SyncService) upsertPullRequestSCMLink(
 		return false, false, false, err
 	default:
 		becameMerged = obs.State == models.SCMLinkStateMerged && previousState != models.SCMLinkStateMerged
-		// A stored head that changes is a new revision; an empty stored head
-		// (pre-migration row or first observation) is not a change. A draft
-		// becoming ready also qualifies so a PR first seen as a draft still
-		// gets its first review.
+		// A stored head that changes is a new revision. A draft becoming ready
+		// also qualifies so a PR first seen as a draft still gets its first
+		// review. A link with no recorded head (a manual link or a pre-upgrade
+		// row) records the first observation without emitting, so the next
+		// change emits exactly once.
 		headChanged := previousHeadSHA.Valid && previousHeadSHA.String != "" && previousHeadSHA.String != obs.HeadSHA
 		becameReady := previousDraft.Valid && previousDraft.Bool && !obs.IsDraft
+		firstObservation := (!previousHeadSHA.Valid || previousHeadSHA.String == "") && obs.HeadSHA != ""
 		// A changed head or a draft becoming ready needs a diff base before it
 		// can be reviewed; defer until a later sync resolves it instead of
 		// recording the revision with an empty base.
-		advanceHead := (headChanged || becameReady) && obs.BaseSHA != ""
-		headUpdated = advanceHead && obs.EmitHead
+		advanceHead := (headChanged || becameReady || firstObservation) && obs.BaseSHA != ""
+		headUpdated = (headChanged || becameReady) && advanceHead && obs.EmitHead
 
 		// Metadata refreshes unconditionally. The head revision only advances
 		// when it actually differs, so repository sync and a concurrent link
@@ -1575,10 +1577,13 @@ func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provi
 		}
 		headChanged := previousHeadSHA.Valid && previousHeadSHA.String != "" && previousHeadSHA.String != pr.HeadSHA
 		becameReady := previousDraft.Valid && previousDraft.Bool && !pr.IsDraft
+		// A manual or pre-upgrade link has no recorded head; record the first
+		// observation without emitting so the next change emits once.
+		firstObservation := (!previousHeadSHA.Valid || previousHeadSHA.String == "") && pr.HeadSHA != ""
 		// A changed head or a draft becoming ready needs a diff base before it
 		// can be reviewed; defer until the next refresh resolves it.
-		advanceHead := (headChanged || becameReady) && pr.BaseSHA != ""
-		emitHead := advanceHead && pr.State == "open" && !pr.IsDraft
+		advanceHead := (headChanged || becameReady || firstObservation) && pr.BaseSHA != ""
+		emitHead := (headChanged || becameReady) && advanceHead && pr.State == "open" && !pr.IsDraft
 
 		// Metadata refreshes unconditionally; the head revision only advances
 		// when it actually differs, so two overlapping refreshes that both read

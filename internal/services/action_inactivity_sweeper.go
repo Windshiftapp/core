@@ -143,7 +143,8 @@ func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Ti
 
 // inactivityTriggerKey identifies an item_inactive trigger by its type and
 // canonical config, so reordering or removing sibling triggers does not move
-// its firing mark. A config edit intentionally starts a fresh mark.
+// its firing mark. A config edit intentionally starts a fresh mark. The key is
+// JSON-encoded so it is valid PostgreSQL text (a NUL separator is rejected).
 func inactivityTriggerKey(trigger models.ActionTrigger) string {
 	var config models.ActionTriggerConfig
 	if trigger.TriggerConfig != "" {
@@ -153,7 +154,11 @@ func inactivityTriggerKey(trigger models.ActionTrigger) string {
 	if err != nil {
 		canonical = []byte(trigger.TriggerConfig)
 	}
-	return string(trigger.TriggerType) + "\x00" + string(canonical)
+	encoded, err := json.Marshal([2]string{string(trigger.TriggerType), string(canonical)})
+	if err != nil {
+		return string(trigger.TriggerType)
+	}
+	return string(encoded)
 }
 
 // sweepInactiveTrigger evaluates one item_inactive trigger. Items qualify when
@@ -248,11 +253,11 @@ func (s *ActionInactivitySweeper) staleOpenItems(actionID int, triggerKey string
 	}
 
 	query := fmt.Sprintf(`
-		SELECT i.id, i.item_type_id, %s AS last_activity
+		SELECT DISTINCT i.id, i.item_type_id, %s AS last_activity
 		FROM items i
 		JOIN statuses st ON i.status_id = st.id
 		JOIN status_categories sc ON st.category_id = sc.id
-		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id AND m.trigger_key = ?
+		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id AND m.trigger_key IN (?, '')
 		WHERE i.workspace_id = ?
 		  AND sc.is_completed = false
 		  AND i.merged_into_item_id IS NULL
