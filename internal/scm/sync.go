@@ -1324,6 +1324,15 @@ func (s *SyncService) upsertPullRequestSCMLink(
 					}
 				}
 			}
+		} else if previousDraft.Valid && !previousDraft.Bool && obs.IsDraft {
+			// Persist entry into draft without emitting, so a later ready
+			// transition is detected even at the same head. Leaving draft
+			// without a diff base stays deferred.
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE item_scm_links SET is_draft = TRUE, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+			`, existingID); err != nil {
+				return false, false, false, err
+			}
 		}
 		if becameMerged && s.durableActionEvents != nil {
 			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, obs.MergedEvent); err != nil {
@@ -1620,6 +1629,14 @@ func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provi
 					}
 					s.actionEvents.EmitActionEvent(event)
 				}
+			}
+		} else if previousDraft.Valid && !previousDraft.Bool && pr.IsDraft {
+			// Persist entry into draft without emitting, so a later ready
+			// transition is detected even at the same head.
+			if _, err := s.db.ExecWriteContext(ctx, `
+				UPDATE item_scm_links SET is_draft = TRUE, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+			`, linkID); err != nil {
+				return err
 			}
 		}
 		return nil

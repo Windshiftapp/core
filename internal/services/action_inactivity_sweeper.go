@@ -141,24 +141,14 @@ func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Ti
 	return emitted
 }
 
-// inactivityTriggerKey identifies an item_inactive trigger by its type and
-// canonical config, so reordering or removing sibling triggers does not move
-// its firing mark. A config edit intentionally starts a fresh mark. The key is
-// JSON-encoded so it is valid PostgreSQL text (a NUL separator is rejected).
+// inactivityTriggerKey identifies an item_inactive trigger by its stored
+// config, so reordering or removing sibling triggers does not move its firing
+// mark. The mark-key migration backfills pre-upgrade marks with the action's
+// trigger_config, which is the same value for the action's original trigger,
+// so an upgrade does not re-fire. A config edit intentionally starts a fresh
+// mark.
 func inactivityTriggerKey(trigger models.ActionTrigger) string {
-	var config models.ActionTriggerConfig
-	if trigger.TriggerConfig != "" {
-		_ = json.Unmarshal([]byte(trigger.TriggerConfig), &config)
-	}
-	canonical, err := json.Marshal(config)
-	if err != nil {
-		canonical = []byte(trigger.TriggerConfig)
-	}
-	encoded, err := json.Marshal([2]string{string(trigger.TriggerType), string(canonical)})
-	if err != nil {
-		return string(trigger.TriggerType)
-	}
-	return string(encoded)
+	return trigger.TriggerConfig
 }
 
 // sweepInactiveTrigger evaluates one item_inactive trigger. Items qualify when
@@ -253,11 +243,11 @@ func (s *ActionInactivitySweeper) staleOpenItems(actionID int, triggerKey string
 	}
 
 	query := fmt.Sprintf(`
-		SELECT DISTINCT i.id, i.item_type_id, %s AS last_activity
+		SELECT i.id, i.item_type_id, %s AS last_activity
 		FROM items i
 		JOIN statuses st ON i.status_id = st.id
 		JOIN status_categories sc ON st.category_id = sc.id
-		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id AND m.trigger_key IN (?, '')
+		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id AND m.trigger_key = ?
 		WHERE i.workspace_id = ?
 		  AND sc.is_completed = false
 		  AND i.merged_into_item_id IS NULL

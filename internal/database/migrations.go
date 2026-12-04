@@ -4301,13 +4301,19 @@ END $$;
 				FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
 			);
 			INSERT INTO action_trigger_marks_migration (action_id, item_id, trigger_key, last_activity_at, marked_at)
-			SELECT action_id, item_id, '', last_activity_at, marked_at FROM action_trigger_marks;
+			SELECT m.action_id, m.item_id, COALESCE(a.trigger_config, ''), m.last_activity_at, m.marked_at
+			FROM action_trigger_marks m
+			LEFT JOIN actions a ON a.id = m.action_id;
 			DROP TABLE action_trigger_marks;
 			ALTER TABLE action_trigger_marks_migration RENAME TO action_trigger_marks;
 			CREATE INDEX IF NOT EXISTS idx_action_trigger_marks_item ON action_trigger_marks(item_id);
 		`,
 		Postgres: `
 			ALTER TABLE action_trigger_marks ADD COLUMN IF NOT EXISTS trigger_key TEXT NOT NULL DEFAULT '';
+			UPDATE action_trigger_marks m
+			SET trigger_key = COALESCE(a.trigger_config, '')
+			FROM actions a
+			WHERE a.id = m.action_id;
 			ALTER TABLE action_trigger_marks DROP CONSTRAINT IF EXISTS action_trigger_marks_pkey;
 			ALTER TABLE action_trigger_marks ADD PRIMARY KEY (action_id, item_id, trigger_key);
 		`,
