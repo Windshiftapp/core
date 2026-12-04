@@ -599,7 +599,7 @@ func (s *CollectionApplicationService) GetBoardConfiguration(userID int, scope B
 	config, err := s.loadBoardConfiguration(scope)
 	switch {
 	case errors.Is(err, repository.ErrNotFound) && scope.WorkspaceID != nil:
-		return &models.BoardConfiguration{WorkspaceID: scope.WorkspaceID}, nil
+		return &models.BoardConfiguration{WorkspaceID: scope.WorkspaceID, RoadmapConfig: models.DefaultRoadmapConfig()}, nil
 	case errors.Is(err, repository.ErrNotFound) && scope.CollectionID != nil:
 		// No row yet: report the effective (inherited) view settings so
 		// navigation can render the scope without special-casing 404s.
@@ -607,7 +607,7 @@ func (s *CollectionApplicationService) GetBoardConfiguration(userID int, scope B
 		if getErr != nil {
 			return nil, boardRepositoryError(getErr)
 		}
-		empty := &models.BoardConfiguration{CollectionID: scope.CollectionID, WorkspaceID: collection.WorkspaceID}
+		empty := &models.BoardConfiguration{CollectionID: scope.CollectionID, WorkspaceID: collection.WorkspaceID, RoadmapConfig: models.DefaultRoadmapConfig()}
 		if err := s.applyEffectiveViewSettings(empty); err != nil {
 			return nil, err
 		}
@@ -632,7 +632,7 @@ func (s *CollectionApplicationService) GetBoardConfigurationBootstrap(ctx contex
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		if scope.WorkspaceID != nil {
-			config = &models.BoardConfiguration{WorkspaceID: scope.WorkspaceID}
+			config = &models.BoardConfiguration{WorkspaceID: scope.WorkspaceID, RoadmapConfig: models.DefaultRoadmapConfig()}
 		} else {
 			// No row yet: report the effective (inherited) view settings so
 			// navigation can render the scope without special-casing 404s.
@@ -640,7 +640,7 @@ func (s *CollectionApplicationService) GetBoardConfigurationBootstrap(ctx contex
 			if getErr != nil {
 				return nil, boardRepositoryError(getErr)
 			}
-			config = &models.BoardConfiguration{CollectionID: scope.CollectionID, WorkspaceID: collection.WorkspaceID}
+			config = &models.BoardConfiguration{CollectionID: scope.CollectionID, WorkspaceID: collection.WorkspaceID, RoadmapConfig: models.DefaultRoadmapConfig()}
 			if err := s.applyEffectiveViewSettings(config); err != nil {
 				return nil, err
 			}
@@ -737,6 +737,7 @@ func (s *CollectionApplicationService) PutBoardConfiguration(actor AuditActor, s
 				return nil, collectionValidation("new board columns cannot include an id")
 			}
 		}
+		input.RoadmapConfig = defaultRoadmapConfig(input.RoadmapConfig)
 		_, err = s.boards.Create(scope.CollectionID, scope.WorkspaceID, &input)
 		action = logger.ActionBoardConfigCreate
 	case err == nil:
@@ -1139,6 +1140,20 @@ func mergeNavIDs(override, inherited []string) []string {
 		}
 	}
 	return merged
+}
+
+// defaultRoadmapConfig applies the roadmap defaults to a create request that
+// leaves the roadmap fields unwired. Existing configurations are never
+// rewritten: their stored (possibly empty) value round-trips unchanged.
+func defaultRoadmapConfig(config *models.RoadmapConfig) *models.RoadmapConfig {
+	if config != nil && (config.StartFieldID != "" || config.EndFieldID != "") {
+		return config
+	}
+	defaults := models.DefaultRoadmapConfig()
+	if config != nil {
+		defaults.DependencyLinkTypeID = config.DependencyLinkTypeID
+	}
+	return defaults
 }
 
 func sanitizeBoardConfiguration(input *models.BoardConfigurationRequest) {

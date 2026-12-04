@@ -554,6 +554,13 @@ type RoadmapConfig struct {
 	DependencyLinkTypeID *int   `json:"dependency_link_type_id,omitempty"`
 }
 
+// DefaultRoadmapConfig wires the canonical start and due date fields into a
+// roadmap that has no stored field configuration yet. It only applies to
+// newly materialized configurations; stored rows keep their own value.
+func DefaultRoadmapConfig() *RoadmapConfig {
+	return &RoadmapConfig{StartFieldID: "start_date", EndFieldID: "due_date"}
+}
+
 // ListColumn represents a column configuration for list view
 type ListColumn struct {
 	FieldIdentifier string `json:"field_identifier"` // 'key', 'title', 'status', 'custom_field_123'
