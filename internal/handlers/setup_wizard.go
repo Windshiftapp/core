@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"windshift/internal/database"
 	"windshift/internal/models"
 	"windshift/internal/repository"
 	"windshift/internal/services"
@@ -62,34 +61,6 @@ type setupWorkspaceRequest struct {
 	Name        string `json:"name"`
 	Key         string `json:"key"`
 	Description string `json:"description"`
-}
-
-// errSetupWorkspaceClaimed tells a concurrent finish request that another
-// request already owns the setup workspace; the loser rolls back its own
-// creation and reports the winner's ID.
-var errSetupWorkspaceClaimed = errors.New("setup workspace already claimed")
-
-// writeSetupWorkspaceIDTx claims the wizard marker only while it is empty. A
-// concurrent creation that loses the claim sees zero affected rows and rolls
-// back its workspace instead of overwriting the winner.
-func writeSetupWorkspaceIDTx(ctx context.Context, tx database.Tx, workspaceID int) error {
-	result, err := tx.ExecContext(ctx, `
-		INSERT INTO system_settings (key, value, value_type, description, category)
-		VALUES ('setup_workspace_id', ?, 'string', 'Workspace created by the setup assistant', 'setup')
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-		WHERE system_settings.value IS NULL OR system_settings.value = ''
-	`, strconv.Itoa(workspaceID))
-	if err != nil {
-		return err
-	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if rows == 0 {
-		return errSetupWorkspaceClaimed
-	}
-	return nil
 }
 
 func (h *SetupHandler) setupWorkspaceID() (int, error) {
@@ -149,10 +120,10 @@ func (h *SetupHandler) CreateSetupWizardWorkspace(w http.ResponseWriter, r *http
 		UserID: user.ID, Username: user.Username,
 	}, services.CreateWorkspaceParams{
 		Name: req.Name, Key: req.Key, Description: req.Description, Active: &active,
-		AfterCreateTx: writeSetupWorkspaceIDTx,
+		AfterCreateTx: h.settings.ClaimSetupWorkspaceTx,
 	})
 	if err != nil {
-		if errors.Is(err, errSetupWorkspaceClaimed) {
+		if errors.Is(err, repository.ErrSetupWorkspaceClaimed) {
 			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 && h.setupWorkspaceExists(id) {
 				respondJSONOK(w, map[string]any{"id": id})
 				return
