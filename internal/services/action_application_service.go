@@ -555,14 +555,12 @@ func requestedTriggers(triggerType models.ActionTriggerType, triggerConfig strin
 	return []models.ActionTrigger{{Position: 0, TriggerType: triggerType, TriggerConfig: triggerConfig}}
 }
 
-// normalizeActionTriggers drops empty triggers and re-stamps positions from
-// slice order so storage and display agree on the trigger order.
+// normalizeActionTriggers re-stamps positions from slice order so storage and
+// display agree on the trigger order. It keeps empty trigger types so
+// validation rejects them instead of silently dropping a trigger.
 func normalizeActionTriggers(triggers []models.ActionTrigger) []models.ActionTrigger {
 	normalized := make([]models.ActionTrigger, 0, len(triggers))
 	for _, trigger := range triggers {
-		if trigger.TriggerType == "" {
-			continue
-		}
 		normalized = append(normalized, models.ActionTrigger{
 			Position:      len(normalized),
 			TriggerType:   trigger.TriggerType,

@@ -798,6 +798,7 @@ func (s *SyncService) processPullRequest(ctx context.Context, provider Provider,
 		emitLinked := shouldEmitPRLinkEvent(pr, lastSyncedAt, now)
 		emitMerged := shouldEmitPRMergeEvent(pr, lastSyncedAt, now)
 		emitHead := pr.State == "open" && !pr.IsDraft
+		headEvent := s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, pr)
 		created, becameMerged, headUpdated, err := s.upsertPullRequestSCMLink(ctx, prLinkObservation{
 			ItemID:           itemID,
 			RepoID:           repoID,
@@ -813,7 +814,7 @@ func (s *SyncService) processPullRequest(ctx context.Context, provider Provider,
 			IsDraft:          pr.IsDraft,
 			LinkedEvent:      s.prLinkedEvent(workspaceID, itemID, repoID, owner, repo, pr),
 			MergedEvent:      s.prMergedEvent(workspaceID, itemID, repoID, owner, repo, pr),
-			HeadEvent:        s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, pr),
+			HeadEvent:        headEvent,
 			EmitLinked:       emitLinked,
 			EmitMerged:       emitMerged,
 			EmitHead:         emitHead,
@@ -825,8 +826,8 @@ func (s *SyncService) processPullRequest(ctx context.Context, provider Provider,
 		if created && emitLinked && s.durableActionEvents == nil {
 			linkedItems[itemID] = true
 		}
-		if headUpdated && s.durableActionEvents == nil {
-			s.emitPRHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, pr)
+		if headUpdated && s.durableActionEvents == nil && s.actionEvents != nil {
+			s.actionEvents.EmitActionEvent(headEvent)
 		}
 		if becameMerged && !created {
 			liveMerge = true
@@ -1280,15 +1281,29 @@ func (s *SyncService) upsertPullRequestSCMLink(
 		// becoming ready also qualifies so a PR first seen as a draft still
 		// gets its first review.
 		headChanged := previousHeadSHA.Valid && previousHeadSHA.String != "" && previousHeadSHA.String != obs.HeadSHA
-		becameReady := previousDraft.Valid && previousDraft.Bool && !obs.IsDraft
+		// A changed head without a diff base (the provider omitted it and the
+		// detail lookup failed) is deferred to the next sync rather than
+		// recorded with an empty base revision.
+		deferHead := headChanged && obs.BaseSHA == ""
+		if deferHead {
+			headChanged = false
+		}
+		becameReady := !deferHead && previousDraft.Valid && previousDraft.Bool && !obs.IsDraft
 		headUpdated = (headChanged || becameReady) && obs.EmitHead
+		storedHeadSHA, storedIsDraft := obs.HeadSHA, obs.IsDraft
+		if deferHead {
+			storedHeadSHA, storedIsDraft = previousHeadSHA.String, previousDraft.Bool
+		}
+		if headUpdated && obs.HeadEvent != nil && previousHeadSHA.Valid {
+			obs.HeadEvent.NewValues["pr.previous_head_sha"] = previousHeadSHA.String
+		}
 		_, err = tx.ExecContext(ctx, `
 			UPDATE item_scm_links SET
 				external_url = ?, title = ?, state = ?,
 				author_external_id = ?, author_name = ?,
 				head_sha = ?, base_sha = ?, is_draft = ?, updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?
-		`, obs.ExternalURL, obs.Title, obs.State, obs.AuthorExternalID, obs.AuthorName, obs.HeadSHA, obs.BaseSHA, obs.IsDraft, existingID)
+		`, obs.ExternalURL, obs.Title, obs.State, obs.AuthorExternalID, obs.AuthorName, storedHeadSHA, obs.BaseSHA, storedIsDraft, existingID)
 		if err != nil {
 			return false, false, false, err
 		}
@@ -1330,16 +1345,9 @@ func (s *SyncService) prLinkedEvent(workspaceID, itemID, repoID int, owner, repo
 	}
 }
 
-// emitPRHeadUpdatedEvent dispatches an scm_pr_head_updated action event for one
-// linked item. Unlike scm_pr_linked this fires on a new head revision (or a
-// draft becoming ready), carrying the immutable base/head revisions.
-func (s *SyncService) emitPRHeadUpdatedEvent(workspaceID, itemID, repoID int, owner, repo string, pr PullRequest) {
-	if s.actionEvents == nil {
-		return
-	}
-	s.actionEvents.EmitActionEvent(s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, pr))
-}
-
+// prHeadUpdatedEvent builds an scm_pr_head_updated action event for one linked
+// item. Unlike scm_pr_linked this fires on a new head revision (or a draft
+// becoming ready), carrying the immutable base/head revisions.
 func (s *SyncService) prHeadUpdatedEvent(workspaceID, itemID, repoID int, owner, repo string, pr PullRequest) *models.ActionEvent {
 	return &models.ActionEvent{
 		EventType:   models.ActionTriggerSCMPRHeadUpdated,
@@ -1553,19 +1561,38 @@ func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provi
 		becameReady := previousDraft.Valid && previousDraft.Bool && !pr.IsDraft
 		emitHead := (headChanged || becameReady) && pr.State == "open" && !pr.IsDraft
 
-		_, err = s.db.ExecWriteContext(ctx, `
+		// Metadata refreshes unconditionally; the head revision only advances
+		// when it actually differs, so two overlapping refreshes that both read
+		// the old head cannot both emit the same update.
+		if _, err := s.db.ExecWriteContext(ctx, `
 			UPDATE item_scm_links SET
 				external_id = ?, external_url = ?, title = ?, state = ?,
 				author_external_id = ?, author_name = ?,
-				head_sha = ?, base_sha = ?, is_draft = ?,
 				updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?
-		`, externalID, pr.URL, pr.Title, state, pr.Author.ID, pr.Author.Name, pr.HeadSHA, pr.BaseSHA, pr.IsDraft, linkID)
+		`, externalID, pr.URL, pr.Title, state, pr.Author.ID, pr.Author.Name, linkID); err != nil {
+			return err
+		}
+		result, err := s.db.ExecWriteContext(ctx, `
+			UPDATE item_scm_links SET
+				head_sha = ?, base_sha = ?, is_draft = ?, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND (head_sha IS DISTINCT FROM ? OR is_draft IS DISTINCT FROM ?)
+		`, pr.HeadSHA, pr.BaseSHA, pr.IsDraft, linkID, pr.HeadSHA, pr.IsDraft)
 		if err != nil {
 			return err
 		}
-		if emitHead {
-			s.emitPRHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, *pr)
+		if emitHead && s.actionEvents != nil {
+			affected, rowsErr := result.RowsAffected()
+			if rowsErr != nil {
+				return fmt.Errorf("read head update result: %w", rowsErr)
+			}
+			if affected > 0 {
+				event := s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, *pr)
+				if previousHeadSHA.Valid {
+					event.NewValues["pr.previous_head_sha"] = previousHeadSHA.String
+				}
+				s.actionEvents.EmitActionEvent(event)
+			}
 		}
 		return nil
 

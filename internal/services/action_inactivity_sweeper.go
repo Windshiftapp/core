@@ -149,7 +149,7 @@ func (s *ActionInactivitySweeper) sweepInactiveTrigger(action *models.Action, po
 	// (driver-bound timestamps vs CURRENT_TIMESTAMP defaults) stay ordered.
 	cutoff := normalizeSweepTimestamp(now.Add(-time.Duration(config.InactiveHours) * time.Hour))
 
-	items, err := s.staleOpenItems(action.ID, action.WorkspaceID, config.ItemTypeID, cutoff, s.config.BatchSize)
+	items, err := s.staleOpenItems(action.ID, position, action.WorkspaceID, config.ItemTypeID, cutoff, s.config.BatchSize)
 	if err != nil {
 		slog.Warn("inactivity sweep query failed",
 			slog.String("component", "actions"), slog.Int("action_id", action.ID), slog.Any("error", err))
@@ -164,7 +164,7 @@ func (s *ActionInactivitySweeper) sweepInactiveTrigger(action *models.Action, po
 				slog.String("component", "actions"), slog.Int("item_id", item.ID), slog.String("value", item.LastActivity))
 			continue
 		}
-		if wrote, err := s.marks.Upsert(action.ID, item.ID, lastActivity); err != nil {
+		if wrote, err := s.marks.Upsert(action.ID, item.ID, position, lastActivity); err != nil {
 			slog.Warn("inactivity sweep could not record mark",
 				slog.String("component", "actions"), slog.Int("action_id", action.ID),
 				slog.Int("item_id", item.ID), slog.Any("error", err))
@@ -205,10 +205,10 @@ type staleOpenItem struct {
 
 // staleOpenItems returns open, unmerged items in the workspace whose last
 // activity (the later of items.updated_at and the newest comment) precedes
-// the normalized cutoff string. Items already marked as fired for actionID are
-// excluded before the limit, so a run of marked rows cannot starve later
-// eligible items out of the batch.
-func (s *ActionInactivitySweeper) staleOpenItems(actionID, workspaceID int, itemTypeID *int, cutoff string, limit int) ([]staleOpenItem, error) {
+// the normalized cutoff string. Items already marked as fired for this action
+// and trigger position are excluded before the limit, so a run of marked rows
+// cannot starve later eligible items out of the batch.
+func (s *ActionInactivitySweeper) staleOpenItems(actionID, triggerPosition, workspaceID int, itemTypeID *int, cutoff string, limit int) ([]staleOpenItem, error) {
 	// Normalize each timestamp before taking the later one. SQLite can store the
 	// edit and comment timestamps in different text shapes (a driver-bound value
 	// with a "T" versus a CURRENT_TIMESTAMP default with a space), and comparing
@@ -237,14 +237,14 @@ func (s *ActionInactivitySweeper) staleOpenItems(actionID, workspaceID int, item
 		FROM items i
 		JOIN statuses st ON i.status_id = st.id
 		JOIN status_categories sc ON st.category_id = sc.id
-		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id
+		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id AND m.trigger_position = ?
 		WHERE i.workspace_id = ?
 		  AND sc.is_completed = false
 		  AND i.merged_into_item_id IS NULL
 		  AND %s <= ?
 		  AND (m.last_activity_at IS NULL OR %s > %s)
 	`, lastActivityExpr, lastActivityExpr, lastActivityExpr, markExpr)
-	args := []any{actionID, workspaceID, cutoff}
+	args := []any{actionID, triggerPosition, workspaceID, cutoff}
 	if itemTypeID != nil {
 		query += " AND i.item_type_id = ?"
 		args = append(args, *itemTypeID)
