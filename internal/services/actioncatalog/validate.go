@@ -101,8 +101,11 @@ type ActionDefinition struct {
 	Description   string                   `json:"description,omitempty"`
 	TriggerType   models.ActionTriggerType `json:"trigger_type"`
 	TriggerConfig string                   `json:"trigger_config,omitempty"` // JSON string; empty == "{}"
-	Nodes         []models.ActionNode      `json:"nodes"`
-	Edges         []models.ActionEdge      `json:"edges,omitempty"`
+	// Triggers is the ordered trigger list (OR semantics). When empty, the
+	// legacy TriggerType/TriggerConfig pair is validated as a single trigger.
+	Triggers []models.ActionTrigger `json:"triggers,omitempty"`
+	Nodes    []models.ActionNode    `json:"nodes"`
+	Edges    []models.ActionEdge    `json:"edges,omitempty"`
 }
 
 // FromCreateRequest is a convenience adapter so HTTP handlers can hand the
@@ -113,6 +116,7 @@ func FromCreateRequest(req *models.CreateActionRequest) ActionDefinition {
 		Description:   req.Description,
 		TriggerType:   req.TriggerType,
 		TriggerConfig: req.TriggerConfig,
+		Triggers:      req.Triggers,
 		Nodes:         req.Nodes,
 		Edges:         req.Edges,
 	}
@@ -171,38 +175,66 @@ func validateDefinitionHeader(c *Catalog, def ActionDefinition) ValidationErrors
 	if strings.TrimSpace(def.Name) == "" {
 		errs = append(errs, ValidationError{Code: CodeRequired, Message: "Name is required", Path: "name"})
 	}
-	if string(def.TriggerType) == "" {
-		errs = append(errs, ValidationError{Code: CodeRequired, Message: "Trigger type is required", Path: "trigger_type"})
-	}
 
-	if def.TriggerType != "" {
-		trig := c.Trigger(def.TriggerType)
-		if trig == nil {
-			errs = append(errs, ValidationError{
-				Code:    CodeUnknownTriggerType,
-				Message: fmt.Sprintf("Unknown trigger type %q", def.TriggerType),
-				Path:    "trigger_type",
-			})
-		} else {
-			if err := validateConfigJSON(trig.resolved, def.TriggerConfig); err != nil {
-				errs = append(errs, ValidationError{
-					Code:    schemaErrCode(err),
-					Message: err.Error(),
-					Path:    "trigger_config",
-				})
-			} else if def.TriggerType == models.ActionTriggerItemInactive {
-				var cfg models.ActionTriggerConfig
-				if json.Unmarshal([]byte(def.TriggerConfig), &cfg) == nil && cfg.InactiveHours <= 0 {
-					errs = append(errs, ValidationError{
-						Code:    CodeInvalidConfig,
-						Message: "inactive_hours must be at least 1",
-						Path:    "trigger_config",
-					})
-				}
-			}
+	// A definition carries either the ordered trigger list or the legacy
+	// single trigger. The legacy pair is validated as one trigger so existing
+	// callers and stored payloads keep working unchanged.
+	triggers := def.Triggers
+	if len(triggers) == 0 {
+		if string(def.TriggerType) == "" {
+			errs = append(errs, ValidationError{Code: CodeRequired, Message: "Trigger type is required", Path: "trigger_type"})
+			return errs
 		}
+		triggers = []models.ActionTrigger{{TriggerType: def.TriggerType, TriggerConfig: def.TriggerConfig}}
+	}
+	for i, trigger := range triggers {
+		prefix := ""
+		if len(def.Triggers) > 0 {
+			prefix = fmt.Sprintf("triggers[%d]", i)
+		}
+		errs = append(errs, validateTriggerHeader(c, trigger, prefix)...)
 	}
 	return errs
+}
+
+// validateTriggerHeader validates one trigger's type and config. prefix is the
+// path prefix for the trigger's fields ("" for the legacy single trigger).
+func validateTriggerHeader(c *Catalog, trigger models.ActionTrigger, prefix string) ValidationErrors {
+	typePath := "trigger_type"
+	configPath := "trigger_config"
+	if prefix != "" {
+		typePath = prefix + ".trigger_type"
+		configPath = prefix + ".trigger_config"
+	}
+	if string(trigger.TriggerType) == "" {
+		return ValidationErrors{{Code: CodeRequired, Message: "Trigger type is required", Path: typePath}}
+	}
+	trig := c.Trigger(trigger.TriggerType)
+	if trig == nil {
+		return ValidationErrors{{
+			Code:    CodeUnknownTriggerType,
+			Message: fmt.Sprintf("Unknown trigger type %q", trigger.TriggerType),
+			Path:    typePath,
+		}}
+	}
+	if err := validateConfigJSON(trig.resolved, trigger.TriggerConfig); err != nil {
+		return ValidationErrors{{
+			Code:    schemaErrCode(err),
+			Message: err.Error(),
+			Path:    configPath,
+		}}
+	}
+	if trigger.TriggerType == models.ActionTriggerItemInactive {
+		var cfg models.ActionTriggerConfig
+		if json.Unmarshal([]byte(trigger.TriggerConfig), &cfg) == nil && cfg.InactiveHours <= 0 {
+			return ValidationErrors{{
+				Code:    CodeInvalidConfig,
+				Message: "inactive_hours must be at least 1",
+				Path:    configPath,
+			}}
+		}
+	}
+	return nil
 }
 
 func validateDefinitionNodes(c *Catalog, nodes []models.ActionNode, workspaceID int, caps CapabilityResolver) (nodeIDsSeen map[int]bool, triggerNodeCount int, errs ValidationErrors) {

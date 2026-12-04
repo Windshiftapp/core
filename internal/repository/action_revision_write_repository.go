@@ -35,6 +35,9 @@ func (r *ActionRepository) CreateTx(tx database.Tx, action *models.Action) (int,
 	if err := replaceAllowedRoleIDs(tx, id, action.AllowedRoleIDs); err != nil {
 		return 0, err
 	}
+	if err := saveActionTriggersTx(tx, id, action.EffectiveTriggers()); err != nil {
+		return 0, err
+	}
 	return id, nil
 }
 
@@ -54,6 +57,9 @@ func (r *ActionRepository) UpdateTx(tx database.Tx, action *models.Action) error
 		return fmt.Errorf("failed to update action: %w", err)
 	}
 	if err := replaceAllowedRoleIDs(tx, action.ID, action.AllowedRoleIDs); err != nil {
+		return err
+	}
+	if err := saveActionTriggersTx(tx, action.ID, action.EffectiveTriggers()); err != nil {
 		return err
 	}
 	return nil

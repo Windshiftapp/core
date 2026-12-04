@@ -32,8 +32,17 @@ type Template struct {
 	Category      string                   `yaml:"category"`
 	TriggerType   models.ActionTriggerType `yaml:"trigger_type"`
 	TriggerConfig map[string]any           `yaml:"trigger_config"`
-	Nodes         []TemplateNode           `yaml:"nodes"`
-	Edges         []TemplateEdge           `yaml:"edges"`
+	// Triggers is the ordered trigger list (OR semantics). When present it
+	// supersedes the legacy TriggerType/TriggerConfig pair.
+	Triggers []TemplateTrigger `yaml:"triggers"`
+	Nodes    []TemplateNode    `yaml:"nodes"`
+	Edges    []TemplateEdge    `yaml:"edges"`
+}
+
+// TemplateTrigger is one trigger in a template's ordered trigger list.
+type TemplateTrigger struct {
+	Type   models.ActionTriggerType `yaml:"type"`
+	Config map[string]any           `yaml:"config"`
 }
 
 // TemplateNode is a single node in the blueprint graph. The yaml `id` is a
@@ -126,6 +135,14 @@ func validate(t *Template) error {
 	}
 	if len(t.Nodes) == 0 {
 		return fmt.Errorf("template %q has no nodes", t.Key)
+	}
+	if t.TriggerType == "" && len(t.Triggers) == 0 {
+		return fmt.Errorf("template %q has no trigger", t.Key)
+	}
+	for _, trigger := range t.Triggers {
+		if trigger.Type == "" {
+			return fmt.Errorf("template %q has a trigger with empty type", t.Key)
+		}
 	}
 
 	nodeIDs := make(map[string]string, len(t.Nodes)) // id -> node_type

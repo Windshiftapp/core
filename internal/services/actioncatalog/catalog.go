@@ -183,6 +183,13 @@ func Build() (*Catalog, error) {
 		return nil, err
 	}
 	if err := registerTrigger[models.ActionTriggerConfig](c, triggerSpec{
+		Type:        models.ActionTriggerSCMPRHeadUpdated,
+		Label:       "SCM: pull request head updated",
+		Description: "Fires when a linked pull request's head revision changes, including a force push. Title edits, comments, and repeated syncs of an unchanged head do not qualify. SCM triggers have no authenticated actor, so the action must set an actor_user_id override.",
+	}); err != nil {
+		return nil, err
+	}
+	if err := registerTrigger[models.ActionTriggerConfig](c, triggerSpec{
 		Type:        models.ActionTriggerCommentCreated,
 		Label:       "Comment created",
 		Description: "Fires when a comment is added to an item. Use from_customer to react only to customer replies (portal customer or email-intake sender) or only to agent comments.",
@@ -525,4 +532,5 @@ var AllActionTriggerTypes = []models.ActionTriggerType{
 	models.ActionTriggerSCMReleaseBranchCreated,
 	models.ActionTriggerSCMPRLinked,
 	models.ActionTriggerSCMPRMerged,
+	models.ActionTriggerSCMPRHeadUpdated,
 }

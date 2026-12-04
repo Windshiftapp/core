@@ -388,7 +388,7 @@ func isItemActionTrigger(trigger models.ActionTriggerType) bool {
 func isSCMActionTrigger(trigger models.ActionTriggerType) bool {
 	switch trigger {
 	case models.ActionTriggerSCMTagCreated, models.ActionTriggerSCMReleaseBranchCreated,
-		models.ActionTriggerSCMPRLinked, models.ActionTriggerSCMPRMerged:
+		models.ActionTriggerSCMPRLinked, models.ActionTriggerSCMPRMerged, models.ActionTriggerSCMPRHeadUpdated:
 		return true
 	default:
 		return false

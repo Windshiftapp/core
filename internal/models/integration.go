@@ -840,9 +840,12 @@ const (
 	// SCM pull-request lifecycle triggers emitted by the repo sync loop when
 	// a synced repository discovers a new pull request linked to an item
 	// (scm_pr_linked) or when a linked pull request transitions to merged
-	// (scm_pr_merged).
-	ActionTriggerSCMPRLinked ActionTriggerType = "scm_pr_linked"
-	ActionTriggerSCMPRMerged ActionTriggerType = "scm_pr_merged"
+	// (scm_pr_merged). scm_pr_head_updated fires when a linked pull request's
+	// head revision changes, including a force push; the payload carries the
+	// immutable base and head revisions.
+	ActionTriggerSCMPRLinked      ActionTriggerType = "scm_pr_linked"
+	ActionTriggerSCMPRMerged      ActionTriggerType = "scm_pr_merged"
+	ActionTriggerSCMPRHeadUpdated ActionTriggerType = "scm_pr_head_updated"
 
 	// Helpdesk triggers (WI-1132). comment_created fires after a comment is
 	// committed; NewValues carries comment_is_private and
@@ -934,7 +937,12 @@ type Action struct {
 	IsEnabled     bool              `json:"is_enabled"`
 	TriggerType   ActionTriggerType `json:"trigger_type"`
 	TriggerConfig string            `json:"trigger_config,omitempty"` // JSON with trigger-specific conditions
-	CreatedBy     *int              `json:"created_by,omitempty"`
+	// Triggers is the ordered list of event triggers. An action fires when any
+	// one of them matches an incoming event (OR semantics). TriggerType and
+	// TriggerConfig mirror the first entry for backward compatibility with
+	// pre-migration callers and storage.
+	Triggers  []ActionTrigger `json:"triggers,omitempty"`
+	CreatedBy *int            `json:"created_by,omitempty"`
 	// ActorUserID overrides the execution actor. NULL means the action runs under
 	// the triggering user's permissions. Setting this field requires the global
 	// action.set_actor permission because it grants cross-workspace impersonation.
@@ -953,6 +961,69 @@ type Action struct {
 	ActorName   string       `json:"actor_name,omitempty"`
 	Nodes       []ActionNode `json:"nodes,omitempty"`
 	Edges       []ActionEdge `json:"edges,omitempty"`
+}
+
+// ActionTrigger is one event trigger attached to an action. An action fires
+// when any of its triggers matches an incoming event (OR semantics).
+type ActionTrigger struct {
+	ID            int               `json:"id,omitempty"`
+	ActionID      int               `json:"action_id,omitempty"`
+	Position      int               `json:"position"`
+	TriggerType   ActionTriggerType `json:"trigger_type"`
+	TriggerConfig string            `json:"trigger_config,omitempty"`
+}
+
+// EffectiveTriggers returns the action's ordered triggers, synthesizing the
+// legacy single-trigger columns when no trigger rows were loaded so actions
+// created before the action_triggers table keep firing.
+func (a *Action) EffectiveTriggers() []ActionTrigger {
+	if len(a.Triggers) > 0 {
+		return a.Triggers
+	}
+	if a.TriggerType == "" {
+		return nil
+	}
+	return []ActionTrigger{{ActionID: a.ID, Position: 0, TriggerType: a.TriggerType, TriggerConfig: a.TriggerConfig}}
+}
+
+// SetPrimaryTrigger mirrors the first trigger into the legacy TriggerType and
+// TriggerConfig columns. It is a no-op for an action with no triggers.
+func (a *Action) SetPrimaryTrigger() {
+	triggers := a.EffectiveTriggers()
+	if len(triggers) == 0 {
+		return
+	}
+	a.TriggerType = triggers[0].TriggerType
+	a.TriggerConfig = triggers[0].TriggerConfig
+}
+
+// HasManualTrigger reports whether any of the action's triggers is manual.
+// Manual enablement (role allowlists and the manual execution endpoint) keys
+// off this rather than the primary trigger so a manual trigger combined with
+// an automatic one stays invocable.
+func (a *Action) HasManualTrigger() bool {
+	for _, trigger := range a.EffectiveTriggers() {
+		if trigger.TriggerType == ActionTriggerManual {
+			return true
+		}
+	}
+	return false
+}
+
+// ReconcilePrimaryTrigger folds a legacy trigger_type/trigger_config patch into
+// the ordered trigger list. Callers that predate multi-trigger actions (v1 and
+// the MCP tools) edit only the legacy columns; when they disagree with the
+// first trigger, the legacy values win. A caller that keeps the columns and
+// list in sync (the v2 application service) is unaffected.
+func (a *Action) ReconcilePrimaryTrigger() {
+	if len(a.Triggers) == 0 || a.TriggerType == "" {
+		return
+	}
+	if a.Triggers[0].TriggerType == a.TriggerType && a.Triggers[0].TriggerConfig == a.TriggerConfig {
+		return
+	}
+	a.Triggers[0].TriggerType = a.TriggerType
+	a.Triggers[0].TriggerConfig = a.TriggerConfig
 }
 
 // ActionTriggerConfig represents trigger-specific configuration
@@ -1063,10 +1134,14 @@ func (e ActionEdge) FlowEdgeData() (actionID int, edgeType, sourceHandle, target
 
 // ActionExecutionLog represents the audit trail for action executions
 type ActionExecutionLog struct {
-	ID                   int                   `json:"id"`
-	ActionID             int                   `json:"action_id"`
-	ItemID               *int                  `json:"item_id,omitempty"`
-	TriggerEvent         string                `json:"trigger_event"`
+	ID           int    `json:"id"`
+	ActionID     int    `json:"action_id"`
+	ItemID       *int   `json:"item_id,omitempty"`
+	TriggerEvent string `json:"trigger_event"`
+	// TriggerPosition is the position of the action trigger that matched the
+	// event, so history identifies which of several triggers fired. Nil for
+	// executions recorded before multi-trigger actions existed.
+	TriggerPosition      *int                  `json:"trigger_position,omitempty"`
 	Status               ActionExecutionStatus `json:"status"`
 	TriggerUserID        *int                  `json:"trigger_user_id,omitempty"`
 	EffectiveActorUserID *int                  `json:"effective_actor_user_id,omitempty"`
@@ -1666,6 +1741,7 @@ type CreateActionRequest struct {
 	Description    string            `json:"description,omitempty"`
 	TriggerType    ActionTriggerType `json:"trigger_type"`
 	TriggerConfig  string            `json:"trigger_config,omitempty"`
+	Triggers       []ActionTrigger   `json:"triggers,omitempty"`
 	IsEnabled      *bool             `json:"is_enabled,omitempty"`
 	ActorUserID    *int              `json:"actor_user_id,omitempty"` // requires action.set_actor global permission
 	AllowedRoleIDs []int             `json:"allowed_role_ids,omitempty"`
@@ -1703,6 +1779,7 @@ type UpdateActionRequest struct {
 	Description    *string            `json:"description,omitempty"`
 	TriggerType    *ActionTriggerType `json:"trigger_type,omitempty"`
 	TriggerConfig  *string            `json:"trigger_config,omitempty"`
+	Triggers       *[]ActionTrigger   `json:"triggers,omitempty"`
 	IsEnabled      *bool              `json:"is_enabled,omitempty"`
 	ActorUserID    ActionActorUpdate  `json:"actor_user_id,omitempty"` // requires action.set_actor global permission when present
 	AllowedRoleIDs []int              `json:"allowed_role_ids,omitempty"`
