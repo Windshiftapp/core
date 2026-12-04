@@ -479,6 +479,12 @@ func (h *JiraImportHandler) Analyze(w http.ResponseWriter, r *http.Request) {
 	} else {
 		result.MappingTargets = targets
 	}
+	history, historyErr := h.loadJiraMappingChoices(req.ConnectionID, "")
+	if historyErr != nil {
+		slog.Warn("Failed to load Jira import mapping history", slog.String("component", "jira"), slog.Any("error", historyErr))
+	} else {
+		result.MappingHistory = history.Choices
+	}
 
 	respondJSONOK(w, result)
 }

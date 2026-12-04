@@ -443,6 +443,7 @@ export default {
     "deleteData": "داده ها را حذف کنید",
     "unavailable": "در دسترس نیست",
     "removeFromList": "حذف از لیست",
+    "repeatImport": "تکرار واردسازی",
     "importRemovedFromHistory": "درون‌ریزی از سابقه حذف شد",
     "dataDeleted": "داده‌های Jira درون‌ریزی‌شده حذف شد. می توانید دوباره درون‌ریزی را اجرا کنید.",
     "deleteImportedTitle": "داده‌های Jira درون‌ریزی‌شده را حذف کنید",

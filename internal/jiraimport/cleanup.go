@@ -174,6 +174,10 @@ func (s *Service) deleteMapping(jobID string, item mapping, deleted map[string]i
 	case "test_case":
 		tableName = "test_cases"
 	case "workspace":
+		reused, err := s.referencedByAnotherImport(jobID, item.entityType, item.windshiftID)
+		if err != nil || reused {
+			return reused, err
+		}
 		tableName = "workspaces"
 	case "request_type":
 		reused, err := s.reusedEntity(jobID, item.entityType, item.windshiftID)
@@ -405,7 +409,7 @@ func isSharedGlobalEntity(entityType string) bool {
 	}
 }
 
-func (s *Service) sharedGlobalEntityIsReferenced(jobID, entityType string, windshiftID int) (bool, error) {
+func (s *Service) referencedByAnotherImport(jobID, entityType string, windshiftID int) (bool, error) {
 	var count int
 	if err := s.db.QueryRow(`
 		SELECT COUNT(*) FROM jira_import_id_mappings
@@ -413,10 +417,14 @@ func (s *Service) sharedGlobalEntityIsReferenced(jobID, entityType string, winds
 	`, jobID, entityType, windshiftID).Scan(&count); err != nil {
 		return false, fmt.Errorf("check cross-job %s references: %w", entityType, err)
 	}
-	if count > 0 {
-		return true, nil
-	}
+	return count > 0, nil
+}
 
+func (s *Service) sharedGlobalEntityIsReferenced(jobID, entityType string, windshiftID int) (bool, error) {
+	reused, err := s.referencedByAnotherImport(jobID, entityType, windshiftID)
+	if err != nil || reused {
+		return reused, err
+	}
 	switch entityType {
 	case "status":
 		return s.statusIsReferenced(windshiftID)

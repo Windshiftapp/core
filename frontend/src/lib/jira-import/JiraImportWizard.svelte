@@ -7,6 +7,7 @@
   import Button from '../components/Button.svelte';
   import Spinner from '../components/Spinner.svelte';
   import AlertBox from '../components/AlertBox.svelte';
+  import Badge from '../components/Badge.svelte';
   import Input from '../components/Input.svelte';
   import FormField from '../components/FormField.svelte';
   import Tooltip from '../components/Tooltip.svelte';
@@ -37,6 +38,7 @@
   import Checkbox from '../components/Checkbox.svelte';
   import Select from '../components/Select.svelte';
   import DescriptionText from '../components/DescriptionText.svelte';
+  import { customFieldTypesCompatible } from './reuseMappings.js';
 
   let {
     isOpen = $bindable(false),
@@ -70,6 +72,7 @@
   let modalSubtitle = $derived(connection.instanceInfo?.display_name || (deploymentType === 'datacenter' ? t('jiraImport.subtitle.datacenter') : t('jiraImport.subtitle.cloud')));
   let projects = $derived(jiraImport.projects);
   let analysis = $derived(jiraImport.analysis);
+  let repeat = $derived(jiraImport.repeat);
   let xray = $derived(jiraImport.xray);
   let mappings = $derived(jiraImport.mappings);
   let wizard = $derived(jiraImport.wizard);
@@ -292,16 +295,9 @@
     return mapping.action;
   }
 
-  // Mirrors the backend's compatibility rule: text/textarea are
-  // interchangeable, every other type must match so the stored value keeps the
-  // shape the target field expects.
-  function customFieldTypesCompatible(targetType, sourceType) {
-    const canonical = (type) => (type === 'checkbox' ? 'boolean' : type);
-    const target = canonical(targetType);
-    const source = canonical(sourceType);
-    if (target === source) return true;
-    const textish = (type) => type === 'text' || type === 'textarea' || type === 'richtext';
-    return textish(target) && textish(source);
+  function autoMap() {
+    const count = jiraImport.autoMap();
+    addToast({ message: t('jiraImport.mapping.autoMapResult', { count }), variant: 'info' });
   }
 
   function customFieldOptions(mapping) {
@@ -592,6 +588,15 @@
       {:else if currentStepId === 'projects'}
         <!-- Project Selection Step -->
         <div class="space-y-4">
+          {#if repeat?.missingProjects.length}
+            <AlertBox
+              variant="warning"
+              message={t('jiraImport.projects.repeatMissing', { projects: repeat.missingProjects.join(', ') })}
+            />
+          {/if}
+          {#if analysis.error}
+            <AlertBox variant="error" message={analysis.error} />
+          {/if}
           <div class="flex items-center justify-between">
             <p class="text-sm" style="color: var(--ds-text-subtle);">
               {t('jiraImport.projects.selected', { selected: projects.selected.length, total: projects.available.length })}
@@ -801,6 +806,14 @@
       {:else if currentStepId === 'mapping'}
         <!-- Consolidated Mapping Step -->
         <div class="space-y-6">
+          {#if repeat}
+            <AlertBox variant="info" message={t('jiraImport.mapping.repeatReview')} />
+          {/if}
+          <div class="flex justify-end">
+            <Button dataTestid="jira-import-auto-map" variant="secondary" size="small" onclick={autoMap}>
+              {t('jiraImport.mapping.autoMap')}
+            </Button>
+          </div>
           <!-- Workspaces Section -->
           <div class="space-y-3">
             <div class="flex items-center gap-2 pb-2 border-b" style="border-color: var(--ds-border);">
@@ -831,6 +844,7 @@
                         <span class="text-xs flex-shrink-0" style="color: var(--ds-text-subtle);">
                           {mapping.issueCount.toLocaleString()} issues
                         </span>
+                        {@render reviewMapping(mapping)}
                       </div>
                     </div>
                     <ArrowRight size={14} style="color: var(--ds-text-subtle);" />
@@ -844,7 +858,8 @@
                       />
                       {#if mapping.createNew}
                         <Input
-                          bind:value={mapping.newWorkspaceName}
+                          value={mapping.newWorkspaceName}
+                          oninput={(event) => jiraImport.setWorkspaceMapping(mapping.jiraKey, { newWorkspaceName: event.currentTarget.value })}
                           dataTestid={`jira-import-workspace-name-${mapping.jiraKey}`}
                           placeholder="Workspace name"
                           size="small"
@@ -933,6 +948,7 @@
                         {t('jiraImport.mapping.subtask')}
                       </span>
                     {/if}
+                    {@render reviewMapping(mapping)}
                   </div>
                   <div class="w-64 flex-shrink-0">
                     <Select
@@ -976,6 +992,7 @@
                           style="background: var(--ds-background-neutral); color: var(--ds-text-subtle);">
                       {mapping.categoryName}
                     </span>
+                    {@render reviewMapping(mapping)}
                   </div>
                   <div class="w-64 flex-shrink-0">
                     <Select
@@ -1052,6 +1069,7 @@
                               style="background: var(--ds-background-neutral); color: var(--ds-text-subtle);">
                           {mapping.windshiftType}
                         </span>
+                        {@render reviewMapping(mapping)}
                       </div>
                       {#if mapping.notes}
                         <p class="text-xs mt-0.5 truncate" style="color: var(--ds-text-subtle);">
@@ -1658,7 +1676,7 @@
         isNavigating ||
         (currentStepId === 'connect' && !connection.isConnected &&
           (!jiraUrl || !apiToken || (deploymentType === 'cloud' && !email))) ||
-        (currentStepId === 'projects' && projects.selected.length === 0) ||
+        (currentStepId === 'projects' && (projects.isLoading || projects.selected.length === 0)) ||
         (currentStepId === 'xray' && !jiraImport.canProceed()) ||
         (currentStepId === 'mapping' && !jiraImport.canProceed())
       }
@@ -1682,3 +1700,9 @@
     </DialogFooter>
   </div>
 </Modal>
+
+{#snippet reviewMapping(mapping)}
+  {#if mapping.needsReview}
+    <Badge variant="warning" size="xs" class="shrink-0">{t('jiraImport.mapping.reviewChoice')}</Badge>
+  {/if}
+{/snippet}

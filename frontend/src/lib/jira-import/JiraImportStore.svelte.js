@@ -3,6 +3,7 @@
 
 import { jiraImport as jiraImportApi } from '../api/misc.js';
 import { createWizardNavigation } from '../utils/wizardNavigation.js';
+import { applyMappingSuggestions } from './reuseMappings.js';
 
 function defaultJiraWizardSteps(includeXray = false) {
   const steps = [
@@ -93,6 +94,15 @@ let analysisState = $state({
   error: null,
 });
 
+let repeatState = $state(null);
+
+function resetRepeatForConnection(connectionId) {
+  if (!repeatState || connectionId === connectionState.connectionId) return;
+  repeatState = null;
+  projectsState.selected = [];
+  projectsState.openIssuesOnly = false;
+}
+
 // Xray choices are intentionally ephemeral. Jira connections remain reusable,
 // while the Xray Cloud client secret is held only for this wizard/import.
 let xrayState = $state({
@@ -165,6 +175,9 @@ export const jiraImport = {
   get analysis() {
     return analysisState;
   },
+  get repeat() {
+    return repeatState;
+  },
   get xray() {
     return xrayState;
   },
@@ -174,14 +187,13 @@ export const jiraImport = {
   // Existing Windshift entities the operator may map onto. Empty lists mean
   // only "create new" is available.
   get mappingTargets() {
-    return (
-      analysisState.result?.mapping_targets || {
-        workspaces: [],
-        item_types: [],
-        statuses: [],
-        custom_fields: [],
-      }
-    );
+    const targets = analysisState.result?.mapping_targets;
+    return {
+      workspaces: targets?.workspaces ?? [],
+      item_types: targets?.item_types ?? [],
+      statuses: targets?.statuses ?? [],
+      custom_fields: targets?.custom_fields ?? [],
+    };
   },
   get import() {
     return importState;
@@ -268,6 +280,7 @@ export const jiraImport = {
 
   // Use a saved connection (for wizard)
   useSavedConnection(connection) {
+    resetRepeatForConnection(connection.id);
     connectionState.connectionId = connection.id;
     connectionState.jiraUrl = connection.instance_url;
     connectionState.email = connection.email;
@@ -275,6 +288,13 @@ export const jiraImport = {
     connectionState.instanceInfo = { display_name: connection.instance_name };
     connectionState.isConnected = true;
     markWizardStepComplete('connect');
+  },
+
+  prepareRepeat(plan) {
+    repeatState = { ...plan, pendingProjects: true, missingProjects: [] };
+    projectsState.openIssuesOnly = plan.open_issues_only;
+    goToWizardStep('projects');
+    return this.loadProjects();
   },
 
   // Connection methods
@@ -292,6 +312,7 @@ export const jiraImport = {
         deployment_type: deploymentType,
       });
 
+      resetRepeatForConnection(response.connection_id);
       connectionState.connectionId = response.connection_id;
       connectionState.instanceInfo = response.instance_info;
       connectionState.jiraUrl = url;
@@ -320,20 +341,32 @@ export const jiraImport = {
   async loadProjects() {
     if (!connectionState.connectionId) return;
 
+    const state = projectsState;
+    const connectionId = connectionState.connectionId;
     projectsState.isLoading = true;
     projectsState.error = null;
     projectsState.available = [];
 
     try {
-      const projects = await jiraImportApi.getProjects(connectionState.connectionId);
-      projectsState.available = projects;
+      const projects = await jiraImportApi.getProjects(connectionId);
+      if (state !== projectsState || connectionId !== connectionState.connectionId) return;
+      state.available = projects;
+      if (repeatState?.pendingProjects) {
+        const available = new Set(projects.map((project) => project.key));
+        state.selected = repeatState.project_keys.filter((key) => available.has(key));
+        repeatState.missingProjects = repeatState.project_keys.filter((key) => !available.has(key));
+        repeatState.pendingProjects = false;
+      }
     } catch (err) {
-      projectsState.error = toProjectError(err);
+      if (state === projectsState && connectionId === connectionState.connectionId) {
+        state.error = toProjectError(err);
+      }
     } finally {
-      projectsState.isLoading = false;
+      if (connectionId === connectionState.connectionId) state.isLoading = false;
     }
 
-    if (projectsState.error) return; // Don't chase counts when the list itself failed.
+    if (state !== projectsState || connectionId !== connectionState.connectionId || state.error)
+      return;
     // Fire-and-forget: counts populate cards after the wizard has already moved on.
     this.loadProjectCounts();
   },
@@ -346,6 +379,7 @@ export const jiraImport = {
     // Capture the request token so a stale openIssuesOnly toggle can't
     // overwrite newer state when its slower response finally lands.
     const requestedOpenOnly = projectsState.openIssuesOnly;
+    const state = projectsState;
     projectsState.isLoadingCounts = true;
     try {
       const counts = await jiraImportApi.getProjectCounts(
@@ -353,12 +387,13 @@ export const jiraImport = {
         keys,
         requestedOpenOnly
       );
-      if (requestedOpenOnly !== projectsState.openIssuesOnly) return; // stale
+      if (state !== projectsState || requestedOpenOnly !== state.openIssuesOnly) return; // stale
       projectsState.available = projectsState.available.map((p) => ({
         ...p,
         issue_count: counts[p.key] ?? null,
       }));
     } catch (err) {
+      if (state !== projectsState || requestedOpenOnly !== state.openIssuesOnly) return;
       // Surface upstream Jira errors (e.g. token revoked between project list
       // and counts) the same way as loadProjects so the UI banner can render.
       // Other errors are non-fatal — cards just keep showing "…".
@@ -369,7 +404,7 @@ export const jiraImport = {
         console.warn('Failed to load Jira project counts:', err);
       }
     } finally {
-      projectsState.isLoadingCounts = false;
+      if (requestedOpenOnly === state.openIssuesOnly) state.isLoadingCounts = false;
     }
   },
 
@@ -407,7 +442,8 @@ export const jiraImport = {
       return { success: false, error: 'No projects selected' };
     }
 
-    analysisState.isAnalyzing = true;
+    const state = analysisState;
+    state.isAnalyzing = true;
     analysisState.error = null;
     analysisState.result = null;
 
@@ -417,19 +453,38 @@ export const jiraImport = {
         projectsState.selected,
         projectsState.openIssuesOnly
       );
+      if (state !== analysisState) return { success: false };
+      if (repeatState) {
+        const analyzed = new Set(result.projects.map((project) => project.key));
+        const missing = projectsState.selected.filter((key) => !analyzed.has(key));
+        if (missing.length) {
+          repeatState.missingProjects = [...new Set([...repeatState.missingProjects, ...missing])];
+          projectsState.selected = projectsState.selected.filter((key) => analyzed.has(key));
+          return { success: false };
+        }
+      }
       analysisState.result = result;
       markWizardStepComplete('projects');
       this.configureXray(result.xray);
 
       // Initialize mappings from analysis
       this.initializeMappings(result);
+      if (repeatState) {
+        applyMappingSuggestions(
+          mappingsState,
+          this.mappingTargets,
+          null,
+          repeatState.choices,
+          false
+        );
+      }
 
       return { success: true };
     } catch (err) {
-      analysisState.error = err.message || 'Failed to analyze projects';
-      return { success: false, error: analysisState.error };
+      state.error = err.message || 'Failed to analyze projects';
+      return { success: false, error: state.error };
     } finally {
-      analysisState.isAnalyzing = false;
+      state.isAnalyzing = false;
     }
   },
 
@@ -475,12 +530,14 @@ export const jiraImport = {
       const existing = issueTypesByName.get(it.name);
       if (existing) {
         existing.jiraIds.push(it.id); // Add additional Jira ID
+        existing.mixedSourceTypes ||= existing.hierarchyLevel !== it.hierarchy_level;
       } else {
         issueTypesByName.set(it.name, {
           jiraIds: [it.id], // Array of all Jira IDs with this name
           jiraName: it.name,
           isSubtask: it.subtask,
           hierarchyLevel: it.hierarchy_level,
+          mixedSourceTypes: false,
           windshiftId: null,
           createNew: true,
         });
@@ -494,11 +551,13 @@ export const jiraImport = {
       const existing = statusesByName.get(s.name);
       if (existing) {
         existing.jiraIds.push(s.id); // Add additional Jira ID
+        existing.mixedSourceTypes ||= existing.categoryKey !== s.category_key;
       } else {
         statusesByName.set(s.name, {
           jiraIds: [s.id], // Array of all Jira IDs with this name
           jiraName: s.name,
           categoryKey: s.category_key,
+          mixedSourceTypes: false,
           categoryName: s.category_name,
           color: s.color,
           windshiftId: null,
@@ -552,17 +611,27 @@ export const jiraImport = {
   },
 
   // Mapping setters
+  autoMap() {
+    return applyMappingSuggestions(
+      mappingsState,
+      this.mappingTargets,
+      analysisState.result?.mapping_history,
+      repeatState?.choices,
+      true
+    );
+  },
+
   setWorkspaceMapping(jiraKey, config) {
     const mapping = mappingsState.workspaces.find((m) => m.jiraKey === jiraKey);
     if (mapping) {
-      Object.assign(mapping, config);
+      Object.assign(mapping, config, { edited: true, needsReview: false });
     }
   },
 
   setWorkspaceKeyAliasAcknowledged(jiraKey, acknowledged) {
     const mapping = mappingsState.workspaces.find((m) => m.jiraKey === jiraKey);
     if (mapping?.workspaceKeyCollisionFound) {
-      mapping.keyAliasAcknowledged = acknowledged;
+      this.setWorkspaceMapping(jiraKey, { keyAliasAcknowledged: acknowledged });
     }
   },
 
@@ -571,6 +640,8 @@ export const jiraImport = {
     if (mapping) {
       mapping.windshiftId = windshiftId;
       mapping.createNew = createNew;
+      mapping.edited = true;
+      mapping.needsReview = false;
     }
   },
 
@@ -579,6 +650,8 @@ export const jiraImport = {
     if (mapping) {
       mapping.windshiftId = windshiftId;
       mapping.createNew = createNew;
+      mapping.edited = true;
+      mapping.needsReview = false;
     }
   },
 
@@ -587,6 +660,8 @@ export const jiraImport = {
     if (mapping) {
       mapping.action = action;
       mapping.windshiftId = windshiftId;
+      mapping.edited = true;
+      mapping.needsReview = false;
     }
   },
 
@@ -594,6 +669,8 @@ export const jiraImport = {
     const mapping = mappingsState.customFields.find((m) => m.jiraId === jiraId);
     if (mapping?.windshiftType === 'asset') {
       mapping.assetSchemaId = assetSchemaId;
+      mapping.edited = true;
+      mapping.needsReview = false;
     }
   },
 
@@ -776,6 +853,7 @@ export const jiraImport = {
 
   // Reset everything
   reset() {
+    repeatState = null;
     importPollGeneration++;
 
     connectionState = {

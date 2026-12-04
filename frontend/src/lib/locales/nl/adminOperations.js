@@ -436,6 +436,7 @@ export default {
     deleteData: 'Gegevens verwijderen',
     unavailable: 'Niet beschikbaar',
     removeFromList: 'Uit lijst verwijderen',
+    repeatImport: 'Import herhalen',
     importRemovedFromHistory: 'Import uit geschiedenis verwijderd',
     dataDeleted: 'Geïmporteerde Jira-gegevens verwijderd. Je kunt de import opnieuw uitvoeren.',
     deleteImportedTitle: 'Geïmporteerde Jira-gegevens verwijderen',

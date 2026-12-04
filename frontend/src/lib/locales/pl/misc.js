@@ -68,6 +68,7 @@ export default {
         'Nie skonfigurowano przechowywania załączników. Ustaw parametr --attachment-path przy uruchamianiu serwera, aby włączyć import załączników.',
     },
     projects: {
+      repeatMissing: 'Niektóre projekty z tego importu są niedostępne: {projects}. Sprawdź wybór, aby kontynuować.',
       selected: 'Wybierz projekty do importu (wybrano {selected} z {total})',
       openIssuesOnly: 'Importuj tylko otwarte zgłoszenia',
       openIssuesOnlyDesc: 'Wyklucza zgłoszenia z kategorią statusu „Ukończone”',
@@ -75,6 +76,10 @@ export default {
       issues: '{count} zgłoszeń',
     },
     mapping: {
+      autoMap: 'Mapuj automatycznie',
+      autoMapResult: 'Uzupełnione mapowania: {count}',
+      repeatReview: 'Przed kontynuowaniem sprawdź wcześniejsze wybory, oznaczone mapowania i opcjonalne integracje Jira.',
+      reviewChoice: 'Sprawdź mapowanie',
       workspaces: 'Przestrzenie robocze',
       workspacesDesc: 'Każdy projekt Jira jest importowany do nowej lub istniejącej przestrzeni roboczej Windshift',
       createNewWorkspace: 'Utwórz nową przestrzeń roboczą',

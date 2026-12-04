@@ -75,6 +75,7 @@ type JiraAnalysisResult struct {
 	AssetSchemas              []JiraAssetSchemaInfo                  `json:"asset_schemas,omitempty"`
 	ServiceManagementProjects []JiraServiceManagementProjectAnalysis `json:"service_management_projects,omitempty"`
 	MappingTargets            jiraimport.MappingTargets              `json:"mapping_targets"`
+	MappingHistory            jiraMappingChoices                     `json:"mapping_history,omitempty"`
 	Xray                      JiraXrayAnalysis                       `json:"xray"`
 	TotalIssues               int                                    `json:"total_issues"`
 	TotalAssets               int                                    `json:"total_assets"`

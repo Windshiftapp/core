@@ -63,6 +63,7 @@ export default {
       noAttachmentsDesc: 'Kein Anhangsspeicher ist konfiguriert. Setzen Sie den --attachment-path Parameter beim Starten des Servers, um Anhänge zu importieren.',
     },
     projects: {
+      repeatMissing: 'Einige Projekte aus diesem Import sind nicht verfügbar: {projects}. Prüfen Sie die Auswahl, um fortzufahren.',
       selected: 'Projekte zum Importieren auswählen ({selected} von {total} ausgewählt)',
       openIssuesOnly: 'Nur offene Vorgänge importieren',
       openIssuesOnlyDesc: 'Schließt Vorgänge mit Statuskategorie "Erledigt" aus',
@@ -70,6 +71,10 @@ export default {
       issues: '{count} Vorgänge',
     },
     mapping: {
+      autoMap: 'Automatisch zuordnen',
+      autoMapResult: 'Ausgefüllte Zuordnungen: {count}',
+      repeatReview: 'Prüfen Sie vor dem Fortfahren die bisherigen Zuordnungen, die markierten Einträge und die optionalen Jira-Integrationen.',
+      reviewChoice: 'Zuordnung prüfen',
       workspaces: 'Arbeitsbereiche',
       workspacesDesc: 'Jedes Jira-Projekt wird zu einem Windshift-Arbeitsbereich',
       issueTypes: 'Vorgangstypen',

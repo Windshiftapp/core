@@ -291,6 +291,10 @@ export const jiraImport = {
     fetchAPI(`/admin/jira-import/assets/${schemaId}/types?connection_id=${connectionId}`),
   // Get import job status
   getJobStatus: (jobId) => fetchAPI(`/admin/jira-import/jobs/${jobId}`),
+  getRepeatPlan: (connectionId, jobId) =>
+    fetchAPI(
+      `/admin/jira-import/jobs/${encodeURIComponent(jobId)}/repeat?connection_id=${encodeURIComponent(connectionId)}`
+    ),
   // Delete connection
   deleteConnection: (connectionId) =>
     fetchAPI(`/admin/jira-import/connections/${connectionId}`, {

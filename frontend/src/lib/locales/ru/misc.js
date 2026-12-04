@@ -24,6 +24,7 @@ export default {
       noAttachmentsDesc: 'Хранилище вложений не настроено. Чтобы импортировать вложения, задайте параметр --attachment-path при запуске сервера.',
     },
     projects: {
+      repeatMissing: 'Некоторые проекты из этого импорта недоступны: {projects}. Проверьте выбор, чтобы продолжить.',
       selected: 'Выберите проекты для импорта: {selected} из {total}',
       openIssuesOnly: 'Импортировать только открытые задачи',
       openIssuesOnlyDesc: 'Исключает задачи с категорией статуса «Done»',
@@ -31,6 +32,10 @@ export default {
       issues: 'Задач: {count}',
     },
     mapping: {
+      autoMap: 'Сопоставить автоматически',
+      autoMapResult: 'Заполнено сопоставлений: {count}',
+      repeatReview: 'Перед продолжением проверьте предыдущий выбор, отмеченные сопоставления и необязательные интеграции Jira.',
+      reviewChoice: 'Проверить сопоставление',
       workspaces: 'Рабочие пространства', workspacesDesc: 'Каждый проект Jira станет рабочим пространством Windshift',
       createNewWorkspace: 'Создать новое рабочее пространство',
       issueTypes: 'Типы задач', issueTypesDesc: 'Типы задач будут созданы в Windshift как типы элементов',

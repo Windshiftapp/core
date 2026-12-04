@@ -436,6 +436,7 @@ export default {
     deleteData: 'Delete data',
     unavailable: 'Unavailable',
     removeFromList: 'Remove from list',
+    repeatImport: 'Repeat import',
     importRemovedFromHistory: 'Import removed from history',
     dataDeleted: 'Imported Jira data deleted. You can run the import again.',
     deleteImportedTitle: 'Delete imported Jira data',

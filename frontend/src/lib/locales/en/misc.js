@@ -68,6 +68,7 @@ export default {
         'No attachment storage is configured. Set the --attachment-path parameter when starting the server to enable attachment imports.',
     },
     projects: {
+      repeatMissing: 'Some projects from this import are unavailable: {projects}. Review the selection to continue.',
       selected: 'Select projects to import ({selected} of {total} selected)',
       openIssuesOnly: 'Import open issues only',
       openIssuesOnlyDesc: 'Excludes issues with status category "Done"',
@@ -75,6 +76,10 @@ export default {
       issues: '{count} issues',
     },
     mapping: {
+      autoMap: 'Auto-map',
+      autoMapResult: 'Mappings filled: {count}',
+      repeatReview: 'Review the previous choices and any flagged mappings before continuing. Review optional Jira integrations again.',
+      reviewChoice: 'Review mapping',
       workspaces: 'Workspaces',
       workspacesDesc: 'Each Jira project imports into a new or existing Windshift workspace',
       createNewWorkspace: 'Create a new workspace',

@@ -440,6 +440,7 @@ export default {
     deleteData: 'Удалить данные',
     unavailable: 'Недоступно',
     removeFromList: 'Убрать из списка',
+    repeatImport: 'Повторить импорт',
     importRemovedFromHistory: 'Импорт убран из истории',
     dataDeleted: 'Импортированные данные Jira удалены. Теперь импорт можно запустить снова.',
     deleteImportedTitle: 'Удаление импортированных данных Jira',

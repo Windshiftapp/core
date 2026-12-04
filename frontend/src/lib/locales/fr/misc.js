@@ -68,6 +68,7 @@ export default {
         'Aucun stockage de pièces jointes n’est configuré. Définissez le paramètre --attachment-path lors du démarrage du serveur pour activer l’importation des pièces jointes.',
     },
     projects: {
+      repeatMissing: 'Certains projets de cet import sont indisponibles : {projects}. Vérifiez la sélection pour continuer.',
       selected: 'Sélectionnez les projets à importer ({selected} sur {total} sélectionnés)',
       openIssuesOnly: 'Importer uniquement les tickets ouverts',
       openIssuesOnlyDesc: 'Exclut les tickets ayant la catégorie de statut « Terminé »',
@@ -75,6 +76,10 @@ export default {
       issues: '{count} tickets',
     },
     mapping: {
+      autoMap: 'Mapper automatiquement',
+      autoMapResult: 'Mappages renseignés : {count}',
+      repeatReview: 'Vérifiez les choix précédents, les mappages signalés et les intégrations Jira facultatives avant de continuer.',
+      reviewChoice: 'Vérifier le mappage',
       workspaces: 'Espaces de travail',
       workspacesDesc: 'Chaque projet Jira deviendra un espace de travail Windshift',
       issueTypes: 'Types de tickets',
