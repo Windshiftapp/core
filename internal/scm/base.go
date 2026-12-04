@@ -164,13 +164,13 @@ func paginationNext(header http.Header) (next, hasLink bool) {
 	return false, hasLink
 }
 
-// repoCommentsPageHasNext reports whether a repository comment feed has more
-// rows. It compares the total with page*pageRows rather than a caller-tracked
+// pagedResponseHasNext reports whether a paged collection has more rows. It
+// compares the total with page*pageRows rather than a caller-tracked
 // accumulation because providers cap page sizes below the requested limit; a
 // short final page can cost one extra request but never drops rows. An empty
-// page is terminal: comments written during the sweep are read by the next run
+// page is terminal: rows written during the sweep are read by the next run
 // from its run-start checkpoint.
-func repoCommentsPageHasNext(header http.Header, page, pageRows, requestedLimit int) bool {
+func pagedResponseHasNext(header http.Header, page, pageRows, requestedLimit int) bool {
 	if pageRows == 0 {
 		return false
 	}

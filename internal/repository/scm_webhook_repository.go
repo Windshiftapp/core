@@ -177,9 +177,9 @@ func (r *SCMWebhookRepository) RotateConfigWithPending(ctx context.Context, repo
 			_, err = r.db.ExecWriteContext(ctx, `
 				UPDATE scm_webhooks
 				SET webhook_key = ?, webhook_secret_encrypted = ?, webhook_external_id = ?,
-				    pending_external_id = ?, is_active = true, updated_at = CURRENT_TIMESTAMP
+				    pending_external_id = ?, events = ?, is_active = true, updated_at = CURRENT_TIMESTAMP
 				WHERE workspace_repository_id = ?
-			`, newKey, encryptedSecret, nullWebhookString(externalID), nullWebhookString(pendingExternalID), repoID)
+			`, newKey, encryptedSecret, nullWebhookString(externalID), nullWebhookString(pendingExternalID), events, repoID)
 			if err == nil {
 				key = newKey
 			}
@@ -187,9 +187,9 @@ func (r *SCMWebhookRepository) RotateConfigWithPending(ctx context.Context, repo
 			_, err = r.db.ExecWriteContext(ctx, `
 				UPDATE scm_webhooks
 				SET webhook_secret_encrypted = ?, webhook_external_id = ?, pending_external_id = ?,
-				    is_active = true, updated_at = CURRENT_TIMESTAMP
+				    events = ?, is_active = true, updated_at = CURRENT_TIMESTAMP
 				WHERE workspace_repository_id = ?
-			`, encryptedSecret, nullWebhookString(externalID), nullWebhookString(pendingExternalID), repoID)
+			`, encryptedSecret, nullWebhookString(externalID), nullWebhookString(pendingExternalID), events, repoID)
 		}
 	}
 	if err != nil {

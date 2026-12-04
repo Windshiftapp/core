@@ -359,7 +359,7 @@ func (s *IssueSyncService) SyncIssueByNumber(ctx context.Context, workspaceRepos
 		return nil
 	}
 
-	if err := s.syncIssue(ctx, issueProvider, config, parts[0], parts[1], issue, true, false, false); err != nil {
+	if err := s.syncIssue(ctx, issueProvider, config, parts[0], parts[1], issue, true, false, config.SyncComments); err != nil {
 		s.recordSyncError(config.ID, err.Error())
 		return err
 	}
@@ -444,9 +444,9 @@ func issueMatchesFilter(config *models.IssueSyncConfig, issue *Issue) bool {
 // syncIssue syncs a single remote issue to a Windshift item. force ignores the
 // per-item updated_at equality check so webhook- and comment-driven runs still
 // reconcile the issue's discussion. skipComments leaves the comment thread to a
-// repository-level pass; deferBackfill marks a mapping created by an
-// incremental run whose older comments the repository feed cannot see.
-func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue, force, skipComments, deferBackfill bool) error {
+// repository-level pass. backfillPending marks a mapping created without a full
+// thread read, so a failed inline thread fetch can still be retried later.
+func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue, force, skipComments, backfillPending bool) error {
 	// Serialize per issue within this process so an overlapping poll and
 	// webhook cannot both create the item. The mapping's unique constraint
 	// remains the cross-process backstop.
@@ -464,7 +464,7 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 	).Scan(&syncItemID, &itemID, &lastGHUpdated, &syncLock)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		if err := s.createItemFromIssueWithBackfill(ctx, config, issue, deferBackfill); err != nil {
+		if err := s.createItemFromIssueWithBackfill(ctx, config, issue, backfillPending); err != nil {
 			return err
 		}
 		if config.SyncComments && !skipComments {

@@ -485,19 +485,13 @@
 
     try {
       if (!createdWorkspaceId) {
-        const payload = {
+        const workspace = await workspaces.create({
           name: workspaceForm.name.trim(),
           key: workspaceForm.key.trim().toUpperCase(),
           description: workspaceForm.description || '',
           active: true,
-        };
-        try {
-          const workspace = await workspaces.create(payload);
-          createdWorkspaceId = workspace.id;
-        } catch (createErr) {
-          createdWorkspaceId = await findWorkspaceByKey(payload.key);
-          if (!createdWorkspaceId) throw createErr;
-        }
+        });
+        createdWorkspaceId = workspace.id;
         await setup.updateWizardState('workspace', [...selectedRepoIds], createdWorkspaceId);
       }
 
@@ -512,19 +506,6 @@
       console.error('Failed to finish setup assistant:', err);
       error = err?.message || t('setup.workspaceCreateFailed');
       workspaceBusy = false;
-    }
-  }
-
-  async function findWorkspaceByKey(key) {
-    try {
-      const page = await workspaces.getPage({ search: key, page_size: 50 });
-      const match = (page?.data || []).find(
-        (workspace) => String(workspace.key || '').toUpperCase() === key
-      );
-      return match?.id || null;
-    } catch (err) {
-      surfaceError(err, { context: 'setup.findWorkspace', silent: true });
-      return null;
     }
   }
 
@@ -544,41 +525,44 @@
       connectionId = existing.id;
     }
 
-    const linkedExternalIDs = new Set();
+    const linkedByExternalID = new Map();
     try {
       const linked = await workspaceSCM.getLinkedRepos(workspaceId, connectionId);
       for (const repository of linked || []) {
-        linkedExternalIDs.add(String(repository.repository_external_id));
+        linkedByExternalID.set(String(repository.repository_external_id), repository);
       }
     } catch (err) {
       surfaceError(err, { context: 'setup.loadLinkedRepositories', silent: true });
     }
 
     for (const repo of selectedRepositories) {
-      let linked = null;
-      if (linkedExternalIDs.has(String(repo.id))) {
-        continue;
-      }
-      try {
-        linked = await workspaceSCM.linkRepo(workspaceId, connectionId, {
-          repository_external_id: String(repo.id),
-          repository_name: repo.full_name || repo.name,
-          repository_url: repo.url || repo.clone_url,
-          default_branch: repo.default_branch || 'main',
-        });
-      } catch (err) {
-        if (!String(err?.message || '').toLowerCase().includes('already')) {
-          throw err;
-        }
-      }
-      if (linked?.id) {
+      const externalID = String(repo.id);
+      let linked = linkedByExternalID.get(externalID) || null;
+      if (!linked) {
         try {
-          await workspaceSCM.rotateWebhookSecret(linked.id);
+          linked = await workspaceSCM.linkRepo(workspaceId, connectionId, {
+            repository_external_id: externalID,
+            repository_name: repo.full_name || repo.name,
+            repository_url: repo.url || repo.clone_url,
+            default_branch: repo.default_branch || 'main',
+          });
         } catch (err) {
-          // Webhooks are best-effort here: a manual GitHub App may not have the
-          // Webhooks permission yet. The repository is still linked.
-          surfaceError(err, { context: 'setup.enableWebhook', silent: true });
+          if (!String(err?.message || '').toLowerCase().includes('already')) {
+            throw err;
+          }
+          const repositories = await workspaceSCM.getLinkedRepos(workspaceId, connectionId);
+          linked = (repositories || []).find(
+            (repository) => String(repository.repository_external_id) === externalID
+          ) || null;
         }
+      }
+      if (!linked?.id) continue;
+      try {
+        const config = await workspaceSCM.getWebhookConfig(linked.id);
+        if (config?.configured && !config?.pending_cleanup) continue;
+        await workspaceSCM.rotateWebhookSecret(linked.id);
+      } catch (err) {
+        surfaceError(err, { context: 'setup.enableWebhook', silent: true });
       }
     }
   }

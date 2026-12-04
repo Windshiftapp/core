@@ -147,10 +147,25 @@ var ErrGitHubAppInstallationBound = errors.New("GitHub App provider already has 
 // routine provider update, because workspace connections resolve credentials
 // through this provider.
 func (r *SCMGitHubAppRepository) SetInstallationBinding(ctx context.Context, id int, installationID string) error {
+	return setInstallationBinding(ctx, r.db, id, installationID)
+}
+
+// SetInstallationBindingTx is the transaction-scoped form used when the binding
+// must commit atomically with the provider edit.
+func (r *SCMGitHubAppRepository) SetInstallationBindingTx(ctx context.Context, tx database.Tx, id int, installationID string) error {
+	return setInstallationBinding(ctx, tx, id, installationID)
+}
+
+type installationBindingWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func setInstallationBinding(ctx context.Context, q installationBindingWriter, id int, installationID string) error {
 	if installationID == "" {
 		return nil
 	}
-	result, err := r.db.ExecWriteContext(ctx, `
+	result, err := q.ExecContext(ctx, `
 		UPDATE scm_providers SET github_app_installation_id = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
 		  AND (github_app_installation_id IS NULL
@@ -169,7 +184,7 @@ func (r *SCMGitHubAppRepository) SetInstallationBinding(ctx context.Context, id 
 	}
 
 	var current sql.NullString
-	err = r.db.QueryRowContext(ctx, `SELECT github_app_installation_id FROM scm_providers WHERE id = ?`, id).Scan(&current)
+	err = q.QueryRowContext(ctx, `SELECT github_app_installation_id FROM scm_providers WHERE id = ?`, id).Scan(&current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}

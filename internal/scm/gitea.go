@@ -483,7 +483,7 @@ func (g *GiteaProvider) ListIssueComments(ctx context.Context, owner, repo strin
 
 // ListRepoCommentsPage reads one page of the repository's issue comments.
 // Forgejo caps response rows below the requested limit and reports the total
-// with X-Total-Count, which repoCommentsPageHasNext uses for paging.
+// with X-Total-Count, which pagedResponseHasNext uses for paging.
 func (g *GiteaProvider) ListRepoCommentsPage(ctx context.Context, owner, repo string, since *time.Time, page, perPage int) ([]RepoComment, bool, error) {
 	if page < 1 {
 		page = 1
@@ -520,7 +520,7 @@ func (g *GiteaProvider) ListRepoCommentsPage(ctx context.Context, owner, repo st
 		}
 		comments = append(comments, RepoComment{IssueNumber: number, Comment: row.toIssueComment()})
 	}
-	return comments, repoCommentsPageHasNext(headers, page, len(rows), limit), nil
+	return comments, pagedResponseHasNext(headers, page, len(rows), limit), nil
 }
 
 // ListPullRequestReviewEvents normalizes Gitea review bodies and their inline
@@ -625,8 +625,8 @@ func (g *GiteaProvider) ListIssues(ctx context.Context, owner, repo string, opts
 // pull requests unless type=issues is set, and the page size is capped by the
 // configurable MAX_RESPONSE_ITEMS. hasNext follows the Link header, then
 // X-Total-Count, and only falls back to a full-page comparison when the server
-// sends neither: a server-side cap can return fewer rows while more pages
-// remain.
+// sends neither. Total-count termination counts rows actually received, so a
+// server-side cap never looks like the end of the collection.
 func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, opts ListIssueOptions) ([]Issue, bool, error) {
 	page := opts.Page
 	if page == 0 {
@@ -668,11 +668,7 @@ func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, 
 		}
 		issues = append(issues, gi.toIssue())
 	}
-	hasNext, err := hasMorePages(headers, (page-1)*limit, len(giteaIssues), limit)
-	if err != nil {
-		return nil, false, err
-	}
-	return issues, hasNext, nil
+	return issues, pagedResponseHasNext(headers, page, len(giteaIssues), limit), nil
 }
 
 // GetIssue gets details about a specific issue.
