@@ -3,6 +3,7 @@ package scm
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -18,21 +19,26 @@ const IssueSyncPollInterval = 5 * time.Minute
 const issueSyncWebhookHealthOperation = repository.SCMHealthOperationIssueSyncWebhook
 
 // IssueSyncWebhookState describes the effective inbound mode for one linked
-// repository. Configured only reports a managed remote hook; a connection that
-// cannot manage hooks (or a deployment without a callback URL) stays on
-// polling-only mode.
+// repository. Configured reports a stored remote hook ID, Subscribed reports
+// that the hook's applied subscription set includes issue events, and
+// DeliveryConfirmed reports that at least one delivery has arrived. A hook that
+// exists with only base events stays on polling-only mode: a provider that
+// rejected the issue-event PATCH still sends repository activity, but issue
+// updates only arrive through polling.
 type IssueSyncWebhookState struct {
-	ConnectionID    int        `json:"-"`
-	ProviderType    string     `json:"-"`
-	Managed         bool       `json:"managed"`
-	Configured      bool       `json:"configured"`
-	Active          bool       `json:"active"`
-	LastDeliveryAt  *time.Time `json:"last_delivery_at,omitempty"`
-	LastAttemptAt   *time.Time `json:"last_attempt_at,omitempty"`
-	LastSuccessAt   *time.Time `json:"last_success_at,omitempty"`
-	LastFailureAt   *time.Time `json:"last_failure_at,omitempty"`
-	ProvisionFailed bool       `json:"provision_failed"`
-	ProvisionError  string     `json:"provision_error,omitempty"`
+	ConnectionID      int        `json:"-"`
+	ProviderType      string     `json:"-"`
+	Managed           bool       `json:"managed"`
+	Configured        bool       `json:"configured"`
+	Subscribed        bool       `json:"subscribed"`
+	DeliveryConfirmed bool       `json:"delivery_confirmed"`
+	Active            bool       `json:"active"`
+	LastDeliveryAt    *time.Time `json:"last_delivery_at,omitempty"`
+	LastAttemptAt     *time.Time `json:"last_attempt_at,omitempty"`
+	LastSuccessAt     *time.Time `json:"last_success_at,omitempty"`
+	LastFailureAt     *time.Time `json:"last_failure_at,omitempty"`
+	ProvisionFailed   bool       `json:"provision_failed"`
+	ProvisionError    string     `json:"provision_error,omitempty"`
 }
 
 // GetWebhookState loads the managed-hook and provisioning status for a linked
@@ -54,17 +60,20 @@ func (s *IssueSyncService) GetWebhookState(ctx context.Context, workspaceReposit
 
 	var active bool
 	var lastDelivery sql.NullTime
+	var events string
 	err = s.db.QueryRowContext(ctx, `
-		SELECT is_active, last_delivery_at
+		SELECT is_active, last_delivery_at, COALESCE(events, '[]')
 		FROM scm_webhooks
 		WHERE workspace_repository_id = ? AND COALESCE(webhook_external_id, '') <> ''
-	`, workspaceRepositoryID).Scan(&active, &lastDelivery)
+	`, workspaceRepositoryID).Scan(&active, &lastDelivery, &events)
 	switch {
 	case err == nil:
 		state.Configured = true
 		state.Active = active
+		state.Subscribed = webhookEventsIncludeIssueEvents(events)
 		if lastDelivery.Valid {
 			state.LastDeliveryAt = &lastDelivery.Time
+			state.DeliveryConfirmed = true
 		}
 	case err != sql.ErrNoRows:
 		return IssueSyncWebhookState{}, fmt.Errorf("load repository webhook: %w", err)
@@ -97,6 +106,25 @@ func (s *IssueSyncService) GetWebhookState(ctx context.Context, workspaceReposit
 	}
 
 	return state, nil
+}
+
+// webhookEventsIncludeIssueEvents reports whether the stored subscription set
+// (written only after a successful remote update) carries issue traffic.
+func webhookEventsIncludeIssueEvents(raw string) bool {
+	var events []string
+	if json.Unmarshal([]byte(raw), &events) != nil {
+		return false
+	}
+	issue, comment := false, false
+	for _, event := range events {
+		switch event {
+		case "issues":
+			issue = true
+		case "issue_comment":
+			comment = true
+		}
+	}
+	return issue && comment
 }
 
 // RecordWebhookProvisioning stores the outcome of the one-time provisioning

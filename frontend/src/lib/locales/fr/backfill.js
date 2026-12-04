@@ -651,6 +651,7 @@ export default {
     "webhookRotateFailed": "Échec de la génération du secret du webhook GitLab",
     "webhookSecretOnce": "Copiez ce secret maintenant. Il ne sera plus affiché.",
     "webhookSecretRotated": "Secret du webhook GitLab généré",
+    "webhookCleanupPending": "Le webhook a été mis à jour, mais l'ancien hook n'a pas pu être supprimé du fournisseur. Utilisez à nouveau le même bouton pour terminer le nettoyage.",
   },
   "settings": {
     "adminItems": {

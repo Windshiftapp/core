@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -48,6 +49,34 @@ func (r *SystemSettingRepository) GetValue(key string) (value string, ok bool, e
 		return "", false, nil
 	}
 	return val.String, true, nil
+}
+
+// ErrSetupWorkspaceClaimed means another finish request already recorded the
+// setup assistant's workspace. The losing transaction must roll back.
+var ErrSetupWorkspaceClaimed = errors.New("setup workspace already claimed")
+
+// ClaimSetupWorkspaceTx records the setup assistant's workspace only while the
+// marker is still empty. It runs inside the workspace creation transaction so
+// ownership cannot commit without the workspace, and a concurrent request sees
+// zero affected rows instead of overwriting the winner.
+func (r *SystemSettingRepository) ClaimSetupWorkspaceTx(ctx context.Context, tx database.Tx, workspaceID int) error {
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO system_settings (key, value, value_type, description, category)
+		VALUES ('setup_workspace_id', ?, 'string', 'Workspace created by the setup assistant', 'setup')
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+		WHERE system_settings.value IS NULL OR system_settings.value = ''
+	`, fmt.Sprintf("%d", workspaceID))
+	if err != nil {
+		return fmt.Errorf("claim setup workspace: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read setup workspace claim result: %w", err)
+	}
+	if rows == 0 {
+		return ErrSetupWorkspaceClaimed
+	}
+	return nil
 }
 
 // Upsert writes value for the given key, inserting a new row when the key

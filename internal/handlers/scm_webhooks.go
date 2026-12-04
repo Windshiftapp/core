@@ -40,6 +40,7 @@ type repoWebhookConfigResponse struct {
 	ProviderType   string     `json:"provider_type"`
 	Managed        bool       `json:"managed"`
 	Configured     bool       `json:"configured"`
+	PendingCleanup bool       `json:"pending_cleanup,omitempty"`
 	CallbackURL    string     `json:"callback_url,omitempty"`
 	Secret         string     `json:"secret,omitempty"`
 	Events         []string   `json:"events"`
@@ -209,6 +210,7 @@ func (h *SCMItemLinksHandler) GetRepoWebhookConfig(w http.ResponseWriter, r *htt
 		return
 	}
 	response.Configured = true
+	response.PendingCleanup = config.PendingExternalID != ""
 	response.CallbackURL = h.webhookCallbackURL(r, access.ProviderType, config.WebhookKey)
 	response.Active = config.Active
 	response.LastDeliveryAt = config.LastDeliveryAt
@@ -277,6 +279,19 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 			return
 		}
 
+		if oldConfig != nil && oldConfig.PendingExternalID != "" {
+			if err := h.deleteManagedWebhook(r.Context(), access, oldConfig.PendingExternalID); err != nil {
+				slog.Warn("pending managed webhook cleanup failed",
+					slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", err))
+				respondServiceUnavailable(w, r, "A previous repository webhook replacement is still present at the source provider. Retry the rotation to finish its removal.")
+				return
+			}
+			if err := h.webhookRepo.ClearPendingExternalID(r.Context(), repoID, oldConfig.PendingExternalID); err != nil {
+				respondInternalError(w, r, err)
+				return
+			}
+		}
+
 		if inPlaceSecretRotation && oldConfig != nil && oldConfig.ExternalID != "" {
 			// Update the existing hook in place. The old ID and URL stay valid
 			// until the new config is committed, so a failure never strands it.
@@ -319,7 +334,7 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 	}
 
 	eventsJSON, _ := json.Marshal(events)
-	key, err := h.webhookRepo.RotateConfig(r.Context(), repoID, newKey, encrypted, string(eventsJSON), externalID, managedRemote)
+	key, err := h.webhookRepo.RotateConfigWithPending(r.Context(), repoID, newKey, encrypted, string(eventsJSON), externalID, replacedExternalID, managedRemote)
 	if err != nil {
 		if managedRemote {
 			// Compensation must survive the request context that just failed.
@@ -344,24 +359,33 @@ func (h *SCMItemLinksHandler) RotateRepoWebhookSecret(w http.ResponseWriter, r *
 		return
 	}
 
+	pendingCleanup := false
 	if replacedExternalID != "" {
-		// The local row now points at the replacement; the old hook can go.
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 		defer cancel()
 		if cleanupErr := h.deleteManagedWebhook(cleanupCtx, access, replacedExternalID); cleanupErr != nil {
 			slog.Warn("delete of replaced managed webhook failed",
 				slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", cleanupErr))
+			pendingCleanup = true
+		} else if clearErr := h.webhookRepo.ClearPendingExternalID(cleanupCtx, repoID, replacedExternalID); clearErr != nil {
+			slog.Warn("clear pending managed webhook deletion failed",
+				slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", clearErr))
+			pendingCleanup = true
 		}
+	}
+	if managedRemote && !pendingCleanup {
+		h.recordWebhookProvisioningSuccess(r.Context(), repoID)
 	}
 
 	respondJSONOK(w, repoWebhookConfigResponse{
-		ProviderType: access.ProviderType,
-		Managed:      managedRemote,
-		Configured:   true,
-		CallbackURL:  h.webhookCallbackURL(r, access.ProviderType, key),
-		Secret:       secret,
-		Events:       events,
-		Active:       true,
+		ProviderType:   access.ProviderType,
+		Managed:        managedRemote,
+		Configured:     true,
+		PendingCleanup: pendingCleanup,
+		CallbackURL:    h.webhookCallbackURL(r, access.ProviderType, key),
+		Secret:         secret,
+		Events:         events,
+		Active:         true,
 	})
 }
 
@@ -388,7 +412,7 @@ func (h *SCMItemLinksHandler) EnsureManagedWebhook(ctx context.Context, repoID i
 
 	config, err := h.webhookRepo.GetConfig(ctx, repoID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), "", "", "")
+		return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), "", "", "", "")
 	}
 	if err != nil {
 		return err
@@ -400,7 +424,7 @@ func (h *SCMItemLinksHandler) EnsureManagedWebhook(ctx context.Context, repoID i
 		if decryptErr != nil {
 			return decryptErr
 		}
-		return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), config.WebhookKey, secret, config.EncryptedSecret)
+		return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), config.WebhookKey, secret, config.EncryptedSecret, config.PendingExternalID)
 	}
 
 	secret, err := h.encryption.Decrypt(config.EncryptedSecret)
@@ -411,7 +435,7 @@ func (h *SCMItemLinksHandler) EnsureManagedWebhook(ctx context.Context, repoID i
 		if errors.Is(err, scm.ErrNotFound) {
 			// The hook was removed outside Windshift; register a fresh one with
 			// the same callback key and secret.
-			return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), config.WebhookKey, secret, config.EncryptedSecret)
+			return h.provisionManagedWebhookConfig(ctx, repoID, access, events, string(eventsJSON), config.WebhookKey, secret, config.EncryptedSecret, config.PendingExternalID)
 		}
 		return err
 	}
@@ -461,8 +485,9 @@ func (h *SCMItemLinksHandler) RefreshManagedWebhookEvents(ctx context.Context, r
 
 // provisionManagedWebhookConfig registers a hook. Empty key/secret generate
 // fresh credentials; repair passes the existing ones so the local row and the
-// receiver keep matching.
-func (h *SCMItemLinksHandler) provisionManagedWebhookConfig(ctx context.Context, repoID int, access repository.SCMWebhookRepositoryAccess, events []string, eventsJSON, key, secret, encrypted string) error {
+// receiver keep matching. pendingExternalID carries an outgoing hook whose
+// deletion is still owed so it is not forgotten by the repair write.
+func (h *SCMItemLinksHandler) provisionManagedWebhookConfig(ctx context.Context, repoID int, access repository.SCMWebhookRepositoryAccess, events []string, eventsJSON, key, secret, encrypted, pendingExternalID string) error {
 	if key == "" || secret == "" {
 		generatedSecret, err := randomWebhookValue(32)
 		if err != nil {
@@ -488,7 +513,10 @@ func (h *SCMItemLinksHandler) provisionManagedWebhookConfig(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if _, err := h.webhookRepo.RotateConfig(ctx, repoID, key, encrypted, eventsJSON, externalID, false); err != nil {
+	if pendingExternalID == externalID {
+		pendingExternalID = ""
+	}
+	if _, err := h.webhookRepo.RotateConfigWithPending(ctx, repoID, key, encrypted, eventsJSON, externalID, pendingExternalID, false); err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if cleanupErr := h.deleteManagedWebhook(cleanupCtx, access, externalID); cleanupErr != nil {
@@ -496,15 +524,35 @@ func (h *SCMItemLinksHandler) provisionManagedWebhookConfig(ctx context.Context,
 		}
 		return err
 	}
+	if pendingExternalID != "" {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if cleanupErr := h.deleteManagedWebhook(cleanupCtx, access, pendingExternalID); cleanupErr != nil {
+			slog.Warn("cleanup of pending managed webhook failed",
+				slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", cleanupErr))
+		} else if clearErr := h.webhookRepo.ClearPendingExternalID(cleanupCtx, repoID, pendingExternalID); clearErr != nil {
+			slog.Warn("clear pending managed webhook deletion failed",
+				slog.String("component", "scm"), slog.Int("repository_id", repoID), slog.Any("error", clearErr))
+		}
+	}
 	return nil
 }
 
 func (h *SCMItemLinksHandler) managedWebhookTarget(ctx context.Context, access repository.SCMWebhookRepositoryAccess) (provider scm.Provider, owner, repo string, err error) {
+	return resolveManagedWebhookTarget(ctx, h.credResolver, access)
+}
+
+// resolveManagedWebhookTarget loads the provider and repository coordinates for
+// a linked repository. Shared by registration, rotation, and cleanup paths.
+func resolveManagedWebhookTarget(ctx context.Context, resolver *scm.CredentialResolver, access repository.SCMWebhookRepositoryAccess) (provider scm.Provider, owner, repo string, err error) {
+	if resolver == nil {
+		return nil, "", "", errors.New("SCM credential resolver is not configured")
+	}
 	owner, repo, ok := utils.SplitRepositoryPath(access.RepositoryName)
 	if !ok {
 		return nil, "", "", errors.New("invalid repository name")
 	}
-	provider, err = h.credResolver.GetProviderForConnection(ctx, access.ConnectionID)
+	provider, err = resolver.GetProviderForConnection(ctx, access.ConnectionID)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -537,20 +585,20 @@ func (h *SCMItemLinksHandler) DeleteRepoWebhookConfig(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
-	access, ok := h.webhookRepoAdmin(w, r, repoID)
+	_, ok = h.webhookRepoAdmin(w, r, repoID)
 	if !ok {
 		return
 	}
 	unlock := scmhooks.LockLifecycle()
 	defer unlock()
 
-	config, configErr := h.webhookRepo.GetConfig(r.Context(), repoID)
+	_, configErr := h.webhookRepo.GetConfig(r.Context(), repoID)
 	if configErr != nil && !errors.Is(configErr, repository.ErrNotFound) {
 		respondInternalError(w, r, configErr)
 		return
 	}
-	if configErr == nil && config.ExternalID != "" && managedWebhookProvider(access.ProviderType) {
-		if err := h.deleteManagedWebhook(r.Context(), access, config.ExternalID); err != nil {
+	if configErr == nil {
+		if err := removeManagedRepositoryWebhooks(r.Context(), h.webhookRepo, h.credResolver, repoID); err != nil {
 			respondServiceUnavailable(w, r, "Could not remove the webhook from the source provider. Retry the deletion.")
 			return
 		}
@@ -632,6 +680,65 @@ func (h *SCMItemLinksHandler) deleteManagedWebhook(ctx context.Context, access r
 		return err
 	}
 	return nil
+}
+
+// removeManagedRepositoryWebhooks removes every remote hook ID recorded for a
+// linked repository before the caller cascades its local rows. GitHub and
+// Forgejo/Gitea share the managed path; GitLab webhooks stay manual. Both the
+// current hook and an outgoing hook whose deletion is still owed are removed,
+// and a provider 404 counts as already gone.
+func removeManagedRepositoryWebhooks(ctx context.Context, webhookRepo *repository.SCMWebhookRepository, resolver *scm.CredentialResolver, repoID int) error {
+	access, err := webhookRepo.GetRepositoryAccess(ctx, repoID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !managedWebhookProvider(access.ProviderType) {
+		return nil
+	}
+	config, err := webhookRepo.GetConfig(ctx, repoID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, 2)
+	for _, id := range []string{config.ExternalID, config.PendingExternalID} {
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	provider, owner, repo, err := resolveManagedWebhookTarget(ctx, resolver, access)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := provider.DeleteWebhook(ctx, owner, repo, id); err != nil && !errors.Is(err, scm.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+// recordWebhookProvisioningSuccess replaces a provisioning failure recorded by
+// the settings-save path after a manual repair (for example a secret rotation).
+func (h *SCMItemLinksHandler) recordWebhookProvisioningSuccess(ctx context.Context, repoID int) {
+	if h.issueSyncService == nil {
+		return
+	}
+	enabled, err := h.webhookRepo.IssueSyncEnabled(ctx, repoID)
+	if err != nil || !enabled {
+		return
+	}
+	if err := h.issueSyncService.RecordWebhookProvisioning(ctx, repoID, nil); err != nil {
+		slog.Warn("record issue sync webhook provisioning", slog.Int("repository_id", repoID), slog.Any("error", err))
+	}
 }
 
 type gitLabWebhookPayload struct {
@@ -949,8 +1056,9 @@ func (h *SCMItemLinksHandler) acceptWebhookDelivery(w http.ResponseWriter, r *ht
 			status, errorMessage = "failed", syncErr.Error()
 			slog.Warn("SCM webhook sync failed", slog.Int("repository_id", target.WorkspaceRepositoryID), slog.Any("error", syncErr))
 		}
-		updateErr := h.webhookRepo.CompleteDelivery(ctx, target.ID, deliveryID, status, errorMessage, time.Since(started))
-		if updateErr != nil {
+		completeCtx, completeCancel := context.WithTimeout(baseCtx, 10*time.Second)
+		defer completeCancel()
+		if updateErr := h.webhookRepo.CompleteDelivery(completeCtx, target.ID, deliveryID, status, errorMessage, time.Since(started)); updateErr != nil {
 			slog.Warn("SCM webhook delivery update failed", slog.Int("webhook_id", target.ID), slog.Any("error", updateErr))
 		}
 	}()

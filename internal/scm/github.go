@@ -1271,7 +1271,7 @@ func (g *GitHubProvider) ListRepoCommentsPage(ctx context.Context, owner, repo s
 		}
 		comments = append(comments, RepoComment{IssueNumber: number, Comment: row.toIssueComment()})
 	}
-	return comments, repoCommentsPageHasNext(headers, page, len(rows), perPage), nil
+	return comments, pagedResponseHasNext(headers, page, len(rows), perPage), nil
 }
 
 // ListPullRequestReviewEvents returns submitted review bodies and inline

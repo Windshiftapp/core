@@ -93,6 +93,12 @@ func (s *WorkspaceService) createWorkspaceTx(ctx context.Context, tx database.Tx
 	}
 	clone.destinationID = int(newID)
 
+	if params.AfterCreateTx != nil {
+		if err := params.AfterCreateTx(ctx, tx, int(newID)); err != nil {
+			return nil, err
+		}
+	}
+
 	// CreatorID 0 means "unknown actor" (Jira import jobs); those workspaces
 	// are created without an administrator grant, matching the legacy path.
 	if params.CreatorID > 0 {

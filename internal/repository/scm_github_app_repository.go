@@ -141,6 +141,62 @@ func (r *SCMGitHubAppRepository) UpdateManifest(ctx context.Context, id int, upd
 // workspace connection using this provider.
 var ErrGitHubAppInstallationBound = errors.New("GitHub App provider already has a different installation")
 
+// SetInstallationBinding stores an installation chosen by an administrator
+// without allowing an existing binding to be replaced. It is the shared write
+// path for admin edits; rebinding requires an explicit migration, not a
+// routine provider update, because workspace connections resolve credentials
+// through this provider.
+func (r *SCMGitHubAppRepository) SetInstallationBinding(ctx context.Context, id int, installationID string) error {
+	return setInstallationBinding(ctx, r.db, id, installationID)
+}
+
+// SetInstallationBindingTx is the transaction-scoped form used when the binding
+// must commit atomically with the provider edit.
+func (r *SCMGitHubAppRepository) SetInstallationBindingTx(ctx context.Context, tx database.Tx, id int, installationID string) error {
+	return setInstallationBinding(ctx, tx, id, installationID)
+}
+
+type installationBindingWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func setInstallationBinding(ctx context.Context, q installationBindingWriter, id int, installationID string) error {
+	if installationID == "" {
+		return nil
+	}
+	result, err := q.ExecContext(ctx, `
+		UPDATE scm_providers SET github_app_installation_id = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+		  AND (github_app_installation_id IS NULL
+		       OR github_app_installation_id = ''
+		       OR github_app_installation_id = ?)
+	`, installationID, id, installationID)
+	if err != nil {
+		return fmt.Errorf("store GitHub App installation binding for provider %d: %w", id, err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read GitHub App installation binding result for provider %d: %w", id, err)
+	}
+	if rows > 0 {
+		return nil
+	}
+
+	var current sql.NullString
+	err = q.QueryRowContext(ctx, `SELECT github_app_installation_id FROM scm_providers WHERE id = ?`, id).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read GitHub App installation binding for provider %d: %w", id, err)
+	}
+	if current.Valid && current.String != "" && current.String != installationID {
+		return ErrGitHubAppInstallationBound
+	}
+	return fmt.Errorf("store GitHub App installation binding for provider %d: no rows updated", id)
+}
+
 // SetInstallation stores a verified installation and enables the provider. A
 // retry with the same installation ID is idempotent; a different ID is refused.
 func (r *SCMGitHubAppRepository) SetInstallation(ctx context.Context, id int, installationID, accountLogin string, accountID int64) error {

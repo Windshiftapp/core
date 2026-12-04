@@ -953,12 +953,13 @@ func (s *Server) initialize() error {
 	ssoHandler := handlers.NewSSOHandlerWithTrust(s.db, sessionManager, permService, emailVerificationService, s.pluginManager, cfg.Auth.SessionSecret, baseURL, cfg.AllowedHosts, cfg.DisableCSRF, ipExtractor, trustPolicy)
 
 	s.scmHTTPClients = scm.NewHTTPClientPool()
-	scmProviderHandler := handlers.NewSCMProviderHandler(s.db, cfg.Auth.SessionSecret, baseURL, s.scmHTTPClients)
+	scmBaseURL := cfg.BaseURL
+	scmProviderHandler := handlers.NewSCMProviderHandler(s.db, cfg.Auth.SessionSecret, scmBaseURL, s.scmHTTPClients)
 	scmProviderHandler.SetPermissionService(permService)
 	s.secretEncryption = scmProviderHandler.GetEncryption()
 	scmWorkspaceRepo := repository.NewSCMWorkspaceRepository(s.db)
-	scmWorkspaceHandler := handlers.NewSCMWorkspaceHandler(scmWorkspaceRepo, scmProviderHandler.GetEncryption(), scmProviderHandler, scm.NewCredentialResolver(s.db, scmProviderHandler.GetEncryption(), s.scmHTTPClients), permService, baseURL)
-	scmItemLinksHandler := handlers.NewSCMItemLinksHandler(s.db, scmProviderHandler.GetEncryption(), permService, baseURL, s.scmHTTPClients)
+	scmWorkspaceHandler := handlers.NewSCMWorkspaceHandler(scmWorkspaceRepo, scmProviderHandler.GetEncryption(), scmProviderHandler, scm.NewCredentialResolver(s.db, scmProviderHandler.GetEncryption(), s.scmHTTPClients), permService, scmBaseURL)
+	scmItemLinksHandler := handlers.NewSCMItemLinksHandler(s.db, scmProviderHandler.GetEncryption(), permService, scmBaseURL, s.scmHTTPClients)
 	userSCMTokenHandler := handlers.NewUserSCMTokenHandler(repository.NewUserSCMTokenRepository(s.db), scmProviderHandler.GetEncryption(), s.scmHTTPClients)
 	milestonePlanningService := services.NewPlanningService(s.db)
 	milestonePlanningService.SetSCMWorkspaceRepository(scmWorkspaceRepo)
@@ -1917,6 +1918,7 @@ func (s *Server) initialize() error {
 	// after construction.
 	v2Access := authz.New(s.db, permService)
 	workspaceAppService := services.NewWorkspaceApplicationService(s.db, v2Access, authorizationCacheInvalidator)
+	setupHandler.SetWorkspaceCreator(workspaceAppService)
 	workspaceBundleImportService := services.NewWorkspaceBundleImportService(
 		s.db,
 		repository.NewConfigurationSetRepository(s.db),

@@ -362,23 +362,15 @@ func (h *SCMProviderHandler) UpdateProvider(w http.ResponseWriter, r *http.Reque
 		workspaceRestrictionMode = "unrestricted"
 	}
 
-	if req.IsDefault {
-		_, err = h.db.ExecWrite("UPDATE scm_providers SET is_default = false WHERE is_default = true AND id != ?", id)
-		if err != nil {
-			respondInternalError(w, r, err)
-			return
-		}
-	}
-
 	query := `UPDATE scm_providers SET
 		slug = ?, name = ?, provider_type = ?, auth_method = ?,
 		enabled = ?, is_default = ?, base_url = ?, oauth_client_id = ?,
-		github_app_id = ?, github_app_installation_id = ?, github_org_id = ?,
+		github_app_id = ?, github_org_id = ?,
 		scopes = ?, workspace_restriction_mode = ?, updated_at = CURRENT_TIMESTAMP`
 	args := []any{
 		req.Slug, req.Name, req.ProviderType, req.AuthMethod,
 		req.Enabled, req.IsDefault, nullString(req.BaseURL), nullString(req.OAuthClientID),
-		nullString(req.GitHubAppID), nullString(req.GitHubAppInstallationID), nullInt64(req.GitHubOrgID),
+		nullString(req.GitHubAppID), nullInt64(req.GitHubOrgID),
 		req.Scopes, workspaceRestrictionMode,
 	}
 
@@ -398,8 +390,25 @@ func (h *SCMProviderHandler) UpdateProvider(w http.ResponseWriter, r *http.Reque
 	query += " WHERE id = ?"
 	args = append(args, id)
 
-	_, err = h.db.ExecWrite(query, args...)
+	err = database.WithTx(h.db, func(tx database.Tx) error {
+		if req.GitHubAppInstallationID != "" && (req.AuthMethod == "" || req.AuthMethod == models.SCMAuthMethodGitHubApp) {
+			if bindErr := h.githubRepo.SetInstallationBindingTx(r.Context(), tx, id, req.GitHubAppInstallationID); bindErr != nil {
+				return bindErr
+			}
+		}
+		if req.IsDefault {
+			if _, execErr := tx.ExecContext(r.Context(), "UPDATE scm_providers SET is_default = false WHERE is_default = true AND id != ?", id); execErr != nil {
+				return execErr
+			}
+		}
+		_, execErr := tx.ExecContext(r.Context(), query, args...)
+		return execErr
+	})
 	if err != nil {
+		if errors.Is(err, repository.ErrGitHubAppInstallationBound) {
+			respondConflict(w, r, "This GitHub App provider is already bound to a different installation. Create a new provider to use another installation.")
+			return
+		}
 		if database.IsUniqueConstraintError(err) {
 			respondConflict(w, r, "Provider with this slug already exists")
 			return

@@ -292,7 +292,11 @@
     try {
       const config = await workspaceSCM.rotateWebhookSecret(repoId);
       webhookConfigs = { ...webhookConfigs, [repoId]: config };
-      successToast(t('scmSettings.webhookSecretRotated'));
+      if (config?.pending_cleanup) {
+        errorToast(t('scmSettings.webhookCleanupPending'));
+      } else {
+        successToast(t('scmSettings.webhookSecretRotated'));
+      }
     } catch (error) {
       console.error('Failed to update repository webhook:', error);
       errorToast(t('scmSettings.webhookRotateFailed'));
@@ -576,6 +580,9 @@
                                 {/if}
                                 {#if webhookConfig.managed}
                                   <p class="text-xs text-ds-text-success">{t('scmSettings.webhookManaged')}</p>
+                                {/if}
+                                {#if webhookConfig.pending_cleanup}
+                                  <p class="text-xs" style="color: var(--ds-text-warning);">{t('scmSettings.webhookCleanupPending')}</p>
                                 {/if}
                               </div>
                             {/if}

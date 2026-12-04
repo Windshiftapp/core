@@ -436,7 +436,7 @@ func (h *IssueSyncHandler) GetSyncStatus(w http.ResponseWriter, r *http.Request)
 	if state, err := h.issueSyncService.GetWebhookState(r.Context(), config.WorkspaceRepositoryID); err == nil {
 		response["provider_type"] = state.ProviderType
 		response["webhook"] = state
-		if state.Managed && state.Configured {
+		if state.Managed && state.Configured && state.Active && state.Subscribed {
 			response["sync_mode"] = "webhook+polling"
 		}
 	} else {

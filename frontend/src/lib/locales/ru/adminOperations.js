@@ -506,6 +506,7 @@ export default {
     rotateWebhookSecret: 'Сменить секрет',
     webhookSecretOnce: 'Скопируйте секрет сейчас — повторно он показан не будет.',
     webhookSecretRotated: 'Секрет webhook GitLab создан',
+    webhookCleanupPending: 'Вебхук обновлён, но удалить предыдущий хук у провайдера не удалось. Нажмите ту же кнопку ещё раз, чтобы завершить очистку.',
     webhookLoadFailed: 'Не удалось загрузить настройки webhook GitLab',
     webhookRotateFailed: 'Не удалось создать секрет webhook GitLab',
   },

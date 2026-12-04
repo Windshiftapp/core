@@ -13,6 +13,7 @@ import (
 	"windshift/internal/database"
 	"windshift/internal/logger"
 	"windshift/internal/models"
+	"windshift/internal/repository"
 	"windshift/internal/scm"
 	"windshift/internal/utils"
 )
@@ -449,16 +450,11 @@ func (h *SCMProviderHandler) RefreshGitHubAppInstallation(w http.ResponseWriter,
 		return
 	}
 
-	// Update installation_id
-	_, err = h.db.ExecWrite(`
-		UPDATE scm_providers SET
-			github_app_installation_id = ?,
-			github_app_installation_login = ?,
-			enabled = true,
-			updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?
-	`, fmt.Sprintf("%d", foundInstallation.ID), foundInstallation.AccountLogin, id)
-	if err != nil {
+	if err := h.githubRepo.SetInstallation(r.Context(), id, fmt.Sprintf("%d", foundInstallation.ID), foundInstallation.AccountLogin, foundInstallation.AccountID); err != nil {
+		if errors.Is(err, repository.ErrGitHubAppInstallationBound) {
+			respondConflict(w, r, "This GitHub App provider is already bound to a different installation. Create a new provider to use another installation.")
+			return
+		}
 		respondInternalError(w, r, err)
 		return
 	}

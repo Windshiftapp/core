@@ -229,7 +229,7 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 	// first time: the repository feed only returns comments updated since the
 	// checkpoint, so an issue that just entered the filter would lose its older
 	// discussion. filtered caches current label eligibility for comment rows.
-	newlyTracked := make(map[int]struct{})
+	deferBackfill := deferComments && opts.Since != nil
 	var eligible map[int]bool
 	if deferComments && len(filterLabels) > 0 {
 		eligible = make(map[int]bool)
@@ -266,7 +266,7 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 			if eligible != nil && issueMatchesFilter(config, &issues[i]) {
 				eligible[issues[i].Number] = true
 			}
-			if err := s.syncIssue(ctx, provider, config, owner, repo, &issues[i], false, deferComments, newlyTracked); err != nil {
+			if err := s.syncIssue(ctx, provider, config, owner, repo, &issues[i], false, deferComments, deferBackfill); err != nil {
 				slog.Error("sync issue", "config_id", config.ID, "issue_number", issues[i].Number, "error", err)
 				issueErrs = append(issueErrs, fmt.Errorf("issue #%d: %w", issues[i].Number, err))
 			}
@@ -280,11 +280,9 @@ func (s *IssueSyncService) syncConfig(ctx context.Context, provider IssueProvide
 
 	var commentErrs []error
 	if deferComments {
-		if opts.Since != nil {
-			if err := s.backfillNewIssueComments(ctx, provider, config, owner, repo, newlyTracked); err != nil {
-				slog.Error("backfill new issue comments", "config_id", config.ID, "error", err)
-				commentErrs = append(commentErrs, err)
-			}
+		if err := s.backfillPendingIssueComments(ctx, provider, config, owner, repo, eligible); err != nil {
+			slog.Error("backfill pending issue comments", "config_id", config.ID, "error", err)
+			commentErrs = append(commentErrs, err)
 		}
 		if err := s.syncRepoComments(ctx, provider, repoComments, config, owner, repo, opts.Since, eligible); err != nil {
 			slog.Error("sync repository comments", "config_id", config.ID, "error", err)
@@ -361,7 +359,7 @@ func (s *IssueSyncService) SyncIssueByNumber(ctx context.Context, workspaceRepos
 		return nil
 	}
 
-	if err := s.syncIssue(ctx, issueProvider, config, parts[0], parts[1], issue, true, false, nil); err != nil {
+	if err := s.syncIssue(ctx, issueProvider, config, parts[0], parts[1], issue, true, false, config.SyncComments); err != nil {
 		s.recordSyncError(config.ID, err.Error())
 		return err
 	}
@@ -446,9 +444,9 @@ func issueMatchesFilter(config *models.IssueSyncConfig, issue *Issue) bool {
 // syncIssue syncs a single remote issue to a Windshift item. force ignores the
 // per-item updated_at equality check so webhook- and comment-driven runs still
 // reconcile the issue's discussion. skipComments leaves the comment thread to a
-// repository-level pass; newlyTracked records issues mapped for the first time
-// so an incremental run can backfill their older discussion.
-func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue, force, skipComments bool, newlyTracked map[int]struct{}) error {
+// repository-level pass. backfillPending marks a mapping created without a full
+// thread read, so a failed inline thread fetch can still be retried later.
+func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, issue *Issue, force, skipComments, backfillPending bool) error {
 	// Serialize per issue within this process so an overlapping poll and
 	// webhook cannot both create the item. The mapping's unique constraint
 	// remains the cross-process backstop.
@@ -466,11 +464,8 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 	).Scan(&syncItemID, &itemID, &lastGHUpdated, &syncLock)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		if err := s.createItemFromIssue(ctx, config, issue); err != nil {
+		if err := s.createItemFromIssueWithBackfill(ctx, config, issue, backfillPending); err != nil {
 			return err
-		}
-		if newlyTracked != nil {
-			newlyTracked[issue.Number] = struct{}{}
 		}
 		if config.SyncComments && !skipComments {
 			var newSyncItemID, newItemID int
@@ -480,7 +475,10 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 			).Scan(&newSyncItemID, &newItemID); lookupErr != nil {
 				return fmt.Errorf("lookup created sync item: %w", lookupErr)
 			}
-			return s.syncComments(ctx, provider, owner, repo, issue.Number, newSyncItemID, newItemID)
+			if syncErr := s.syncComments(ctx, provider, owner, repo, issue.Number, newSyncItemID, newItemID); syncErr != nil {
+				return syncErr
+			}
+			return s.clearCommentBackfillPending(ctx, newSyncItemID)
 		}
 		return nil
 	}
@@ -503,7 +501,10 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 	staleSnapshot := lastGHUpdated.Valid && issue.UpdatedAt.Before(lastGHUpdated.Time)
 	if staleSnapshot || (!force && lastGHUpdated.Valid && !issue.UpdatedAt.After(lastGHUpdated.Time)) {
 		if config.SyncComments && !skipComments {
-			return s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
+			if syncErr := s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID); syncErr != nil {
+				return syncErr
+			}
+			return s.clearCommentBackfillPending(ctx, syncItemID)
 		}
 		return nil
 	}
@@ -513,7 +514,10 @@ func (s *IssueSyncService) syncIssue(ctx context.Context, provider IssueProvider
 	}
 
 	if config.SyncComments && !skipComments {
-		return s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID)
+		if syncErr := s.syncComments(ctx, provider, owner, repo, issue.Number, syncItemID, itemID); syncErr != nil {
+			return syncErr
+		}
+		return s.clearCommentBackfillPending(ctx, syncItemID)
 	}
 
 	return nil
@@ -531,8 +535,10 @@ func (s *IssueSyncService) lockIssue(configID, issueNumber int) func() {
 	return s.issueLocks[index].Unlock
 }
 
-// createItemFromIssue creates a new Windshift item from a remote issue.
-func (s *IssueSyncService) createItemFromIssue(ctx context.Context, config *models.IssueSyncConfig, issue *Issue) error {
+// createItemFromIssueWithBackfill creates a new Windshift item from a remote
+// issue. backfillPending records that the full comment thread still has to be
+// read, so a failed thread fetch survives the run that created the mapping.
+func (s *IssueSyncService) createItemFromIssueWithBackfill(ctx context.Context, config *models.IssueSyncConfig, issue *Issue, backfillPending bool) error {
 	statusID := s.resolveStatusID(config, issue.State)
 
 	assigneeID := s.resolveAssigneeID(config, issue)
@@ -562,11 +568,12 @@ func (s *IssueSyncService) createItemFromIssue(ctx context.Context, config *mode
 			if _, err := tx.ExecContext(ctx, `
 			INSERT INTO issue_sync_items (
 				issue_sync_config_id, item_id, github_issue_number, github_issue_id,
-				github_issue_url, last_synced_at, last_github_updated_at, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				github_issue_url, last_synced_at, last_github_updated_at, comment_backfill_pending,
+				created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`,
 				config.ID, itemID, issue.Number, issue.ID,
-				issue.URL, now, issue.UpdatedAt, now, now,
+				issue.URL, now, issue.UpdatedAt, backfillPending, now, now,
 			); err != nil {
 				return fmt.Errorf("insert sync item: %w", err)
 			}
@@ -967,33 +974,83 @@ func reconcileComments(ctx context.Context, tx database.Tx, commentSvc *services
 	return changed, writeErrs
 }
 
-// backfillNewIssueComments reads the full thread for issues first mapped by an
-// incremental run. The repository feed only carries comments updated since the
-// checkpoint, so without this backfill an issue that just entered the filter
-// would start with an empty discussion.
-func (s *IssueSyncService) backfillNewIssueComments(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, newlyTracked map[int]struct{}) error {
+// backfillPendingIssueComments reads the full thread for every mapping that
+// still owes one. The marker is written when an incremental run creates the
+// mapping and is cleared only after the thread commits, so a transient fetch
+// failure is retried by the next scheduled run instead of being lost with the
+// run that created the mapping.
+func (s *IssueSyncService) backfillPendingIssueComments(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, eligible map[int]bool) error {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT github_issue_number, id, item_id FROM issue_sync_items WHERE issue_sync_config_id = ? AND comment_backfill_pending = ?",
+		config.ID, true)
+	if err != nil {
+		return fmt.Errorf("list pending comment backfills: %w", err)
+	}
+	type pendingBackfill struct {
+		number     int
+		syncItemID int
+		itemID     int
+	}
+	var pending []pendingBackfill
+	for rows.Next() {
+		var row pendingBackfill
+		if err := rows.Scan(&row.number, &row.syncItemID, &row.itemID); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan pending comment backfill: %w", err)
+		}
+		pending = append(pending, row)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate pending comment backfills: %w", err)
+	}
+	_ = rows.Close()
+
 	var backfillErrs []error
-	for number := range newlyTracked {
+	for _, row := range pending {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("backfill interrupted: %w", err)
 		}
-		var syncItemID, itemID int
-		if err := s.db.QueryRowContext(ctx,
-			"SELECT id, item_id FROM issue_sync_items WHERE issue_sync_config_id = ? AND github_issue_number = ?",
-			config.ID, number,
-		).Scan(&syncItemID, &itemID); err != nil {
-			backfillErrs = append(backfillErrs, fmt.Errorf("lookup new issue #%d: %w", number, err))
+		issue, issueErr := provider.GetIssue(ctx, owner, repo, row.number)
+		if errors.Is(issueErr, ErrNotFound) {
+			if clearErr := s.clearCommentBackfillPending(ctx, row.syncItemID); clearErr != nil {
+				backfillErrs = append(backfillErrs, fmt.Errorf("issue #%d: %w", row.number, clearErr))
+			}
 			continue
 		}
-		unlock := s.lockIssue(config.ID, number)
-		err := s.syncComments(ctx, provider, owner, repo, number, syncItemID, itemID)
+		if issueErr != nil {
+			backfillErrs = append(backfillErrs, fmt.Errorf("issue #%d: %w", row.number, issueErr))
+			continue
+		}
+		matches := !issue.IsPullRequest && issueMatchesFilter(config, issue)
+		if eligible != nil {
+			eligible[row.number] = matches
+		}
+		if !matches {
+			continue
+		}
+		unlock := s.lockIssue(config.ID, row.number)
+		err := s.syncComments(ctx, provider, owner, repo, row.number, row.syncItemID, row.itemID)
+		if err == nil {
+			err = s.clearCommentBackfillPending(ctx, row.syncItemID)
+		}
 		unlock()
 		if err != nil {
-			backfillErrs = append(backfillErrs, err)
+			backfillErrs = append(backfillErrs, fmt.Errorf("issue #%d: %w", row.number, err))
 		}
 	}
 	if len(backfillErrs) > 0 {
-		return fmt.Errorf("backfill new issue comments: %w", errors.Join(backfillErrs...))
+		return fmt.Errorf("backfill pending issue comments: %w", errors.Join(backfillErrs...))
+	}
+	return nil
+}
+
+// clearCommentBackfillPending retires a satisfied full-thread backfill marker.
+func (s *IssueSyncService) clearCommentBackfillPending(ctx context.Context, syncItemID int) error {
+	if _, err := s.db.ExecWriteContext(ctx,
+		"UPDATE issue_sync_items SET comment_backfill_pending = ?, updated_at = ? WHERE id = ? AND comment_backfill_pending = ?",
+		false, time.Now(), syncItemID, true); err != nil {
+		return fmt.Errorf("clear comment backfill pending: %w", err)
 	}
 	return nil
 }
@@ -1104,7 +1161,7 @@ func (s *IssueSyncService) syncRepoCommentPage(ctx context.Context, provider Iss
 // label filter. eligible is the run-scoped cache seeded from the issue pass;
 // a nil cache means the config has no filter.
 func (s *IssueSyncService) issueEligible(ctx context.Context, provider IssueProvider, config *models.IssueSyncConfig, owner, repo string, number int, eligible map[int]bool) (bool, error) {
-	if eligible == nil {
+	if eligible == nil && (config.FilterLabels == "" || config.FilterLabels == "[]") {
 		return true, nil
 	}
 	if ok, seen := eligible[number]; seen {
@@ -1112,14 +1169,18 @@ func (s *IssueSyncService) issueEligible(ctx context.Context, provider IssueProv
 	}
 	issue, err := provider.GetIssue(ctx, owner, repo, number)
 	if errors.Is(err, ErrNotFound) {
-		eligible[number] = false
+		if eligible != nil {
+			eligible[number] = false
+		}
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("check issue #%d filter: %w", number, err)
 	}
 	ok := !issue.IsPullRequest && issueMatchesFilter(config, issue)
-	eligible[number] = ok
+	if eligible != nil {
+		eligible[number] = ok
+	}
 	return ok, nil
 }
 

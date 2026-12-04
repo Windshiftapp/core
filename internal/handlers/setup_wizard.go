@@ -1,13 +1,17 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"windshift/internal/models"
 	"windshift/internal/repository"
+	"windshift/internal/services"
 )
 
 const (
@@ -29,6 +33,7 @@ type setupWizardProvider struct {
 type setupWizardState struct {
 	Pending          bool                 `json:"pending"`
 	Step             string               `json:"step"`
+	WorkspaceID      int                  `json:"workspace_id,omitempty"`
 	RepositoryIDs    []string             `json:"repository_ids,omitempty"`
 	RepositoryIDsSet bool                 `json:"repository_ids_set"`
 	GitHubProvider   *setupWizardProvider `json:"github_provider,omitempty"`
@@ -37,6 +42,132 @@ type setupWizardState struct {
 type setupWizardUpdate struct {
 	NextStep      string   `json:"next_step"`
 	RepositoryIDs []string `json:"repository_ids"`
+}
+
+// setupWorkspaceCreator is the workspace application service used by the
+// setup assistant. It owns sanitization, permission checks, audit, and the
+// creation transaction.
+type setupWorkspaceCreator interface {
+	Create(ctx context.Context, actor services.AuditActor, params services.CreateWorkspaceParams) (*models.Workspace, error)
+}
+
+// SetWorkspaceCreator wires the workspace application service used by the
+// setup assistant's create operation.
+func (h *SetupHandler) SetWorkspaceCreator(creator setupWorkspaceCreator) {
+	h.workspaceCreator = creator
+}
+
+type setupWorkspaceRequest struct {
+	Name        string `json:"name"`
+	Key         string `json:"key"`
+	Description string `json:"description"`
+}
+
+func (h *SetupHandler) setupWorkspaceID() (int, error) {
+	raw, err := h.settingString("setup_workspace_id", "")
+	if err != nil {
+		return 0, err
+	}
+	if raw == "" {
+		return 0, nil
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid setup workspace id %q: %w", raw, err)
+	}
+	if id <= 0 {
+		return 0, fmt.Errorf("invalid setup workspace id %q", raw)
+	}
+	return id, nil
+}
+
+func (h *SetupHandler) setupWorkspaceExists(id int) (bool, error) {
+	return h.workspaceRepo.Exists(id)
+}
+
+// CreateSetupWizardWorkspace creates the setup assistant's workspace and
+// records its ID in the same transaction. A retried request or one whose
+// response was lost returns the wizard-owned workspace instead of creating
+// another one. A duplicate key that has no wizard marker is refused rather
+// than adopted.
+func (h *SetupHandler) CreateSetupWizardWorkspace(w http.ResponseWriter, r *http.Request) {
+	user, ok := RequireAuth(w, r)
+	if !ok {
+		return
+	}
+	if h.workspaceCreator == nil {
+		respondInternalError(w, r, errors.New("setup workspace creator is not configured"))
+		return
+	}
+	if id, err := h.setupWorkspaceID(); err != nil {
+		respondInternalError(w, r, err)
+		return
+	} else if id > 0 {
+		exists, existsErr := h.setupWorkspaceExists(id)
+		if existsErr != nil {
+			respondInternalError(w, r, existsErr)
+			return
+		}
+		if exists {
+			respondJSONOK(w, map[string]any{"id": id})
+			return
+		}
+	}
+
+	req, ok := decodeJSON[setupWorkspaceRequest](w, r)
+	if !ok {
+		return
+	}
+	active := true
+	workspace, err := h.workspaceCreator.Create(r.Context(), services.AuditActor{
+		UserID: user.ID, Username: user.Username,
+	}, services.CreateWorkspaceParams{
+		Name: req.Name, Key: req.Key, Description: req.Description, Active: &active,
+		AfterCreateTx: h.settings.ClaimSetupWorkspaceTx,
+	})
+	if err != nil {
+		if errors.Is(err, repository.ErrSetupWorkspaceClaimed) {
+			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 {
+				exists, existsErr := h.setupWorkspaceExists(id)
+				if existsErr != nil {
+					respondInternalError(w, r, existsErr)
+					return
+				}
+				if exists {
+					respondJSONOK(w, map[string]any{"id": id})
+					return
+				}
+			}
+			respondInternalError(w, r, err)
+			return
+		}
+		if errors.Is(err, repository.ErrDuplicateEntry) {
+			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 {
+				exists, existsErr := h.setupWorkspaceExists(id)
+				if existsErr != nil {
+					respondInternalError(w, r, existsErr)
+					return
+				}
+				if exists {
+					respondJSONOK(w, map[string]any{"id": id})
+					return
+				}
+			}
+			respondConflict(w, r, "A workspace with this key already exists")
+			return
+		}
+		if errors.Is(err, services.ErrWorkspaceMutationForbidden) {
+			respondForbidden(w, r)
+			return
+		}
+		if errors.Is(err, services.ErrWorkspaceMutationInvalid) {
+			respondValidationError(w, r, err.Error())
+			return
+		}
+		respondInternalError(w, r, err)
+		return
+	}
+	respondJSONCreated(w, workspace)
 }
 
 func (h *SetupHandler) settingString(key, fallback string) (string, error) {
@@ -76,6 +207,11 @@ func (h *SetupHandler) GetSetupWizardState(w http.ResponseWriter, r *http.Reques
 		if json.Unmarshal([]byte(raw), &ids) == nil {
 			state.RepositoryIDs = ids
 			state.RepositoryIDsSet = true
+		}
+	}
+	if workspaceIDRaw, wsErr := h.settingString("setup_workspace_id", ""); wsErr == nil {
+		if workspaceID, convErr := strconv.Atoi(workspaceIDRaw); convErr == nil && workspaceID > 0 {
+			state.WorkspaceID = workspaceID
 		}
 	}
 

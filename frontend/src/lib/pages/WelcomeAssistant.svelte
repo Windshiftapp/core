@@ -2,7 +2,6 @@
   import { onMount, tick } from 'svelte';
   import { setup } from '../api/admin.js';
   import { scmProviders, workspaceSCM } from '../api/scm.js';
-  import { workspaces } from '../api/workspaces.js';
   import User from '@lucide/svelte/icons/user';
   import Blocks from '@lucide/svelte/icons/blocks';
   import ClipboardList from '@lucide/svelte/icons/clipboard-list';
@@ -115,6 +114,7 @@
   function applyWizardState(state) {
     githubProvider = state?.github_provider || null;
     setupCompletedLocally = true;
+    createdWorkspaceId = Number(state?.workspace_id) > 0 ? Number(state.workspace_id) : null;
     selectedRepoIds = Array.isArray(state?.repository_ids) ? state.repository_ids : [];
     const canResumeWorkspace =
       state?.step === 'workspace' && state.repository_ids_set !== false;
@@ -484,14 +484,13 @@
 
     try {
       if (!createdWorkspaceId) {
-        const payload = {
+        const workspace = await setup.createWizardWorkspace({
           name: workspaceForm.name.trim(),
           key: workspaceForm.key.trim().toUpperCase(),
           description: workspaceForm.description || '',
-          active: true,
-        };
-        const workspace = await workspaces.create(payload);
+        });
         createdWorkspaceId = workspace.id;
+        await setup.updateWizardState('workspace', [...selectedRepoIds]);
       }
 
       if (githubProvider?.id && selectedRepositories.length > 0) {
@@ -524,28 +523,45 @@
       connectionId = existing.id;
     }
 
+    const linkedByExternalID = new Map();
+    try {
+      const linked = await workspaceSCM.getLinkedRepos(workspaceId, connectionId);
+      for (const repository of linked || []) {
+        linkedByExternalID.set(String(repository.repository_external_id), repository);
+      }
+    } catch (err) {
+      surfaceError(err, { context: 'setup.loadLinkedRepositories', silent: true });
+    }
+
     for (const repo of selectedRepositories) {
-      let linked = null;
-      try {
-        linked = await workspaceSCM.linkRepo(workspaceId, connectionId, {
-          repository_external_id: String(repo.id),
-          repository_name: repo.full_name || repo.name,
-          repository_url: repo.url || repo.clone_url,
-          default_branch: repo.default_branch || 'main',
-        });
-      } catch (err) {
-        if (!String(err?.message || '').toLowerCase().includes('already')) {
-          throw err;
+      const externalID = String(repo.id);
+      let linked = linkedByExternalID.get(externalID) || null;
+      if (!linked) {
+        try {
+          linked = await workspaceSCM.linkRepo(workspaceId, connectionId, {
+            repository_external_id: externalID,
+            repository_name: repo.full_name || repo.name,
+            repository_url: repo.url || repo.clone_url,
+            default_branch: repo.default_branch || 'main',
+          });
+        } catch (err) {
+          if (!String(err?.message || '').toLowerCase().includes('already')) {
+            throw err;
+          }
+          const repositories = await workspaceSCM.getLinkedRepos(workspaceId, connectionId);
+          linked = (repositories || []).find(
+            (repository) => String(repository.repository_external_id) === externalID
+          ) || null;
+          if (!linked?.id) throw err;
         }
       }
-      if (linked?.id) {
-        try {
-          await workspaceSCM.rotateWebhookSecret(linked.id);
-        } catch (err) {
-          // Webhooks are best-effort here: a manual GitHub App may not have the
-          // Webhooks permission yet. The repository is still linked.
-          surfaceError(err, { context: 'setup.enableWebhook', silent: true });
-        }
+      if (!linked?.id) throw new Error(`Repository ${externalID} was not linked`);
+      try {
+        const config = await workspaceSCM.getWebhookConfig(linked.id);
+        if (config?.configured && !config?.pending_cleanup) continue;
+        await workspaceSCM.rotateWebhookSecret(linked.id);
+      } catch (err) {
+        surfaceError(err, { context: 'setup.enableWebhook', silent: true });
       }
     }
   }
