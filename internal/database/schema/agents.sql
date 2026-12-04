@@ -364,6 +364,8 @@ CREATE TABLE IF NOT EXISTS agent_template_catalog (
 
 -- migration: 20260620_workspace_agent_binding_repos
 
+-- migration: 20261220_agent_pr_reviews
+
 -- Review-only coding-agent runs (WI-2596). The unique key makes overlapping
 -- action triggers, duplicate deliveries, and retries converge on one advisory
 -- review per action, item, repository, PR, and immutable head revision.
@@ -378,6 +380,7 @@ CREATE TABLE IF NOT EXISTS agent_pr_reviews (
     pr_number INTEGER NOT NULL,
     base_sha TEXT NOT NULL,
     head_sha TEXT NOT NULL,
+    marker TEXT NOT NULL UNIQUE, -- unguessable idempotency marker in the advisory comment
     agent_run_id INTEGER, -- soft ref to agent_runs
     status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued','posting','posted','failed')),

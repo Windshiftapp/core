@@ -2,7 +2,9 @@ package repository
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -27,15 +29,22 @@ func NewAgentPRReviewRepository(db database.Database) *AgentPRReviewRepository {
 // reserved. It returns the row ID (existing or new) and whether this call
 // created it.
 func (r *AgentPRReviewRepository) Reserve(ctx context.Context, review *models.AgentPRReview) (id int, created bool, err error) {
+	if review.Marker == "" {
+		review.Marker, err = newReviewMarker()
+		if err != nil {
+			return 0, false, err
+		}
+	}
 	err = r.db.QueryRowWriteContext(ctx, `
 		INSERT INTO agent_pr_reviews (
 			workspace_id, action_id, execution_log_id, item_id,
-			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha, status
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')
+			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha, marker, status
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')
 		ON CONFLICT(action_id, item_id, workspace_repository_id, pr_number, head_sha) DO NOTHING
 		RETURNING id
 	`, review.WorkspaceID, review.ActionID, review.ExecutionLogID, review.ItemID,
 		review.WorkspaceRepositoryID, review.RepoSlug, review.PRNumber, review.BaseSHA, review.HeadSHA,
+		review.Marker,
 	).Scan(&id)
 	if err == nil {
 		return id, true, nil
@@ -44,14 +53,22 @@ func (r *AgentPRReviewRepository) Reserve(ctx context.Context, review *models.Ag
 		return 0, false, fmt.Errorf("reserve agent PR review: %w", err)
 	}
 	err = r.db.QueryRowReadContext(ctx, `
-		SELECT id FROM agent_pr_reviews
+		SELECT id, marker FROM agent_pr_reviews
 		WHERE action_id = ? AND item_id = ? AND workspace_repository_id = ?
 		  AND pr_number = ? AND head_sha = ?
-	`, review.ActionID, review.ItemID, review.WorkspaceRepositoryID, review.PRNumber, review.HeadSHA).Scan(&id)
+	`, review.ActionID, review.ItemID, review.WorkspaceRepositoryID, review.PRNumber, review.HeadSHA).Scan(&id, &review.Marker)
 	if err != nil {
 		return 0, false, fmt.Errorf("load reserved agent PR review: %w", err)
 	}
 	return id, false, nil
+}
+
+func newReviewMarker() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate review marker: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // AttachRun records the queued run on the review row.
@@ -104,7 +121,11 @@ func (r *AgentPRReviewRepository) ReleaseStale(ctx context.Context, reviewID int
 	res, err := r.db.ExecWriteContext(ctx, `
 		DELETE FROM agent_pr_reviews
 		WHERE id = ? AND comment_id IS NULL AND (
-			(status = 'queued' AND agent_run_id IS NULL AND updated_at < ?) OR
+			(status = 'queued' AND updated_at < ? AND (
+				agent_run_id IS NULL OR agent_run_id IN (
+					SELECT id FROM agent_runs WHERE status IN ('succeeded','failed','canceled','killed')
+				)
+			)) OR
 			(status = 'posting' AND updated_at < ?)
 		)
 	`, reviewID, cutoff, cutoff)
@@ -119,12 +140,23 @@ func (r *AgentPRReviewRepository) ReleaseStale(ctx context.Context, reviewID int
 // marker, so a crash after comment insertion but before ledger completion is
 // adopted instead of posting a duplicate.
 func (r *AgentPRReviewRepository) CommentForReview(ctx context.Context, itemID, reviewID int) (int, error) {
+	var marker string
+	err := r.db.QueryRowReadContext(ctx, `SELECT marker FROM agent_pr_reviews WHERE id = ?`, reviewID).Scan(&marker)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("load review marker: %w", err)
+	}
+	if marker == "" {
+		marker = fmt.Sprintf("%d", reviewID)
+	}
 	var commentID int
-	err := r.db.QueryRowReadContext(ctx, `
+	err = r.db.QueryRowReadContext(ctx, `
 		SELECT id FROM comments
 		WHERE item_id = ? AND content LIKE ?
 		ORDER BY id DESC LIMIT 1
-	`, itemID, fmt.Sprintf("%%<!-- windshift-pr-review:%d -->%%", reviewID)).Scan(&commentID)
+	`, itemID, fmt.Sprintf("%%<!-- windshift-pr-review:%s -->%%", marker)).Scan(&commentID)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
@@ -186,7 +218,7 @@ func (r *AgentPRReviewRepository) Load(ctx context.Context, key *models.ReviewRu
 	var lastError sql.NullString
 	err := r.db.QueryRowReadContext(ctx, `
 		SELECT id, workspace_id, action_id, COALESCE(execution_log_id, 0), item_id,
-			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha,
+			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha, marker,
 			agent_run_id, status, comment_id, COALESCE(last_error, ''), attempts,
 			created_at, updated_at
 		FROM agent_pr_reviews
@@ -194,7 +226,7 @@ func (r *AgentPRReviewRepository) Load(ctx context.Context, key *models.ReviewRu
 		  AND pr_number = ? AND head_sha = ?
 	`, key.ActionID, key.ItemID, key.WorkspaceRepositoryID, key.PRNumber, key.HeadSHA).Scan(
 		&review.ID, &review.WorkspaceID, &review.ActionID, &executionLogID, &review.ItemID,
-		&review.WorkspaceRepositoryID, &review.RepoSlug, &review.PRNumber, &review.BaseSHA, &review.HeadSHA,
+		&review.WorkspaceRepositoryID, &review.RepoSlug, &review.PRNumber, &review.BaseSHA, &review.HeadSHA, &review.Marker,
 		&runID, &review.Status, &commentID, &lastError, &review.Attempts,
 		&review.CreatedAt, &review.UpdatedAt,
 	)

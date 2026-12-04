@@ -135,6 +135,7 @@ type AgentPRReview struct {
 	PRNumber              int       `json:"pr_number"`
 	BaseSHA               string    `json:"base_sha"`
 	HeadSHA               string    `json:"head_sha"`
+	Marker                string    `json:"marker,omitempty"`
 	AgentRunID            *int      `json:"agent_run_id,omitempty"`
 	Status                string    `json:"status"`
 	CommentID             *int      `json:"comment_id,omitempty"`

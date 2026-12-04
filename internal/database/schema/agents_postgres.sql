@@ -321,6 +321,8 @@ CREATE TABLE IF NOT EXISTS agent_template_catalog (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- migration: 20261220_agent_pr_reviews
+
 -- Review-only coding-agent runs (WI-2596). See agents.sql for the dedup key.
 CREATE TABLE IF NOT EXISTS agent_pr_reviews (
     id SERIAL PRIMARY KEY,
@@ -333,6 +335,7 @@ CREATE TABLE IF NOT EXISTS agent_pr_reviews (
     pr_number INTEGER NOT NULL,
     base_sha TEXT NOT NULL,
     head_sha TEXT NOT NULL,
+    marker TEXT NOT NULL UNIQUE,
     agent_run_id INTEGER,
     status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued','posting','posted','failed')),

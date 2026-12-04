@@ -1141,13 +1141,13 @@ func (s *BindingService) promptSuffixForRun(ctx context.Context, binding *models
 // explicitly scoped binding keeps only its own read-only scopes; an unscoped
 // binding gets the private-test read-only preset rather than its write-capable
 // default.
-func reviewRunScopes(bindingScopes []string) []string {
+func reviewRunScopes(bindingScopes []string) ([]string, bool) {
 	private := make(map[string]bool, len(auth.DefaultCodingAgentPrivateTestScopes))
 	for _, scope := range auth.DefaultCodingAgentPrivateTestScopes {
 		private[scope] = true
 	}
 	if len(bindingScopes) == 0 {
-		return append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...)
+		return append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...), true
 	}
 	out := make([]string, 0, len(bindingScopes))
 	seen := make(map[string]bool, len(bindingScopes))
@@ -1157,7 +1157,7 @@ func reviewRunScopes(bindingScopes []string) []string {
 			seen[scope] = true
 		}
 	}
-	return out
+	return out, len(out) > 0
 }
 
 // reviewFetchRefs tries the PR head branch and provider PR refs before the
@@ -1479,8 +1479,12 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 	if trigger.IsReview() && req.Token != nil {
 		// Review runs inspect and report; they never mutate the workspace or
 		// push. Never widen an explicitly scoped binding while narrowing it to
-		// the read-only surface.
-		req.Token.Scopes = reviewRunScopes(req.Token.Scopes)
+		// the read-only surface; an empty intersection fails closed.
+		scopes, ok := reviewRunScopes(req.Token.Scopes)
+		if !ok {
+			return 0, errors.New("review run requires at least one read-only binding scope")
+		}
+		req.Token.Scopes = scopes
 	}
 
 	runID, err := s.runs.Start(ctx, req)
@@ -1798,7 +1802,11 @@ func (s *BindingService) ResolveRunInputs(ctx context.Context, run *models.Agent
 		spec.Scopes = append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...)
 	}
 	if run.Trigger.IsReview() && spec != nil {
-		spec.Scopes = reviewRunScopes(spec.Scopes)
+		scopes, ok := reviewRunScopes(spec.Scopes)
+		if !ok {
+			return nil, errors.New("review run requires at least one read-only binding scope")
+		}
+		spec.Scopes = scopes
 	}
 
 	// Repo-prep inputs for a remote runner, one per bound repo, primary first

@@ -1,6 +1,7 @@
 package v2
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -53,7 +54,15 @@ func decodeOptionalJSON(r *http.Request, target any) error {
 	if err != nil || mediaType != "application/json" {
 		return newError(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 	}
-	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	const maxBody = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil {
+		return newError(http.StatusBadRequest, "invalid_request", "Request body could not be read")
+	}
+	if len(body) > maxBody {
+		return newError(http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds 1 MiB")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return newError(http.StatusBadRequest, "invalid_request", "Request body is not valid JSON")

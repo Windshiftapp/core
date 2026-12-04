@@ -96,7 +96,7 @@ func (s *BindingService) DispatchReview(ctx context.Context, req ReviewDispatchR
 	if !ok || repo.SCMConnectionID == nil {
 		return ReviewDispatchResult{}, ErrReviewRepoAccess
 	}
-	if !s.workspaceRepositoryMatches(ctx, req.WorkspaceID, req.WorkspaceRepositoryID, req.RepoSlug) {
+	if !s.workspaceRepositoryMatches(ctx, req.WorkspaceID, req.WorkspaceRepositoryID, req.RepoSlug, *repo.SCMConnectionID) {
 		return ReviewDispatchResult{}, ErrReviewRepoAccess
 	}
 	if s.scmCreds == nil {
@@ -202,8 +202,8 @@ func (s *BindingService) DispatchReview(ctx context.Context, req ReviewDispatchR
 // workspaceRepositoryMatches verifies the event's repository id belongs to the
 // action's workspace and carries the expected slug, so a mismatched id cannot
 // scope dedup or the current-head check to another repository.
-func (s *BindingService) workspaceRepositoryMatches(ctx context.Context, workspaceID, repositoryID int, slug string) bool {
-	if s.db == nil || workspaceID <= 0 || repositoryID <= 0 || slug == "" {
+func (s *BindingService) workspaceRepositoryMatches(ctx context.Context, workspaceID, repositoryID int, slug string, connectionID int) bool {
+	if s.db == nil || workspaceID <= 0 || repositoryID <= 0 || slug == "" || connectionID <= 0 {
 		return false
 	}
 	var name string
@@ -211,8 +211,8 @@ func (s *BindingService) workspaceRepositoryMatches(ctx context.Context, workspa
 		SELECT wr.repository_name
 		FROM workspace_repositories wr
 		JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
-		WHERE wr.id = ? AND wsc.workspace_id = ?
-	`, repositoryID, workspaceID).Scan(&name)
+		WHERE wr.id = ? AND wsc.workspace_id = ? AND wr.workspace_scm_connection_id = ?
+	`, repositoryID, workspaceID, connectionID).Scan(&name)
 	return err == nil && strings.EqualFold(name, slug)
 }
 

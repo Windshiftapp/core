@@ -475,6 +475,7 @@ func (s *AgentPRService) completeReview(ctx context.Context, info PostRunInfo) {
 		AuthorID:              authorID,
 		ActorUserID:           authorID,
 		Content:               body,
+		IsPrivate:             true,
 		SuppressNotifications: true,
 		SuppressActionEvents:  true,
 	})
@@ -527,7 +528,11 @@ func reviewCommentBody(info PostRunInfo, review *models.AgentPRReview) string {
 			b.WriteString(note)
 		}
 	}
-	fmt.Fprintf(&b, "\n\n<!-- windshift-pr-review:%d -->\n", review.ID)
+	marker := review.Marker
+	if marker == "" {
+		marker = fmt.Sprintf("%d", review.ID)
+	}
+	fmt.Fprintf(&b, "\n\n<!-- windshift-pr-review:%s -->\n", marker)
 	return b.String()
 }
 

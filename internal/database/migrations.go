@@ -4312,6 +4312,7 @@ END $$;
 				pr_number INTEGER NOT NULL,
 				base_sha TEXT NOT NULL,
 				head_sha TEXT NOT NULL,
+				marker TEXT NOT NULL UNIQUE,
 				agent_run_id INTEGER,
 				status TEXT NOT NULL DEFAULT 'queued'
 					CHECK (status IN ('queued','posting','posted','failed')),
@@ -4340,6 +4341,7 @@ END $$;
 				pr_number INTEGER NOT NULL,
 				base_sha TEXT NOT NULL,
 				head_sha TEXT NOT NULL,
+				marker TEXT NOT NULL UNIQUE,
 				agent_run_id INTEGER,
 				status TEXT NOT NULL DEFAULT 'queued'
 					CHECK (status IN ('queued','posting','posted','failed')),
