@@ -522,9 +522,15 @@ func (as *ActionService) matchTrigger(action *models.Action, event *models.Actio
 	if target := utils.InterfaceToIntPtr(event.NewValues["action_id"]); target != nil && *target != action.ID {
 		return nil
 	}
+	// A targeted event may also name the trigger position (per-trigger
+	// inactivity thresholds), so only that trigger is considered.
+	targetPosition := utils.InterfaceToIntPtr(event.NewValues["trigger_position"])
 
 	for _, trigger := range action.EffectiveTriggers() {
 		if trigger.TriggerType != event.EventType {
+			continue
+		}
+		if targetPosition != nil && *targetPosition != trigger.Position {
 			continue
 		}
 		if as.triggerConfigMatches(trigger, event) {

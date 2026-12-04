@@ -754,6 +754,16 @@ func (s *SyncService) processPullRequest(ctx context.Context, provider Provider,
 		return nil
 	}
 
+	// Some providers omit the base revision from list responses (GitLab's
+	// merge-request list omits diff_refs). Resolve it from the detail endpoint
+	// when it is missing so a head-updated event still carries an immutable
+	// base revision.
+	if pr.BaseSHA == "" && pr.State == "open" && !pr.IsDraft {
+		if detailed, detailErr := provider.GetPullRequest(ctx, owner, repo, pr.Number); detailErr == nil && detailed != nil && detailed.BaseSHA != "" {
+			pr.BaseSHA = detailed.BaseSHA
+		}
+	}
+
 	// Determine whether this PR is newly observed as merged (used to
 	// gate smart-commit processing for the PR body). Check BEFORE the
 	// upserts overwrite stored state.
@@ -1474,7 +1484,7 @@ func (s *SyncService) refreshItemSCMLink(ctx context.Context, linkID int, userID
 		return fmt.Errorf("invalid repository name format: %s", repositoryName)
 	}
 
-	return s.updateLinkFromProvider(ctx, provider, owner, repo, linkID, linkType, externalID, externalURL.String)
+	return s.updateLinkFromProvider(ctx, provider, owner, repo, linkID, itemID, linkType, externalID, externalURL.String)
 }
 
 // prNumberFromURL extracts the per-repo pull-request number from a PR's HTML
@@ -1498,7 +1508,7 @@ func prNumberFromURL(rawURL string) int {
 }
 
 // updateLinkFromProvider fetches updated metadata from the SCM provider and updates the link row.
-func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provider, owner, repo string, linkID int, linkType models.SCMLinkType, externalID, externalURL string) error {
+func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provider, owner, repo string, linkID, itemID int, linkType models.SCMLinkType, externalID, externalURL string) error {
 	switch linkType {
 	case models.SCMLinkTypePullRequest:
 		// The canonical key is the per-repo PR *number*. Links created before
@@ -1524,14 +1534,40 @@ func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provi
 			state = models.SCMLinkStateClosed
 		}
 
+		// A manually linked PR has no item key, so the repo sync loop never
+		// sees it. Track its head here too and emit a head-updated event when a
+		// new revision appears or a draft becomes ready.
+		var workspaceID, repoID int
+		var previousHeadSHA sql.NullString
+		var previousDraft sql.NullBool
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT wsc.workspace_id, isl.workspace_repository_id, isl.head_sha, isl.is_draft
+			FROM item_scm_links isl
+			JOIN workspace_repositories wr ON wr.id = isl.workspace_repository_id
+			JOIN workspace_scm_connections wsc ON wsc.id = wr.workspace_scm_connection_id
+			WHERE isl.id = ?
+		`, linkID).Scan(&workspaceID, &repoID, &previousHeadSHA, &previousDraft); err != nil {
+			return fmt.Errorf("load link revisions: %w", err)
+		}
+		headChanged := previousHeadSHA.Valid && previousHeadSHA.String != "" && previousHeadSHA.String != pr.HeadSHA
+		becameReady := previousDraft.Valid && previousDraft.Bool && !pr.IsDraft
+		emitHead := (headChanged || becameReady) && pr.State == "open" && !pr.IsDraft
+
 		_, err = s.db.ExecWriteContext(ctx, `
 			UPDATE item_scm_links SET
 				external_id = ?, external_url = ?, title = ?, state = ?,
 				author_external_id = ?, author_name = ?,
+				head_sha = ?, base_sha = ?, is_draft = ?,
 				updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?
-		`, externalID, pr.URL, pr.Title, state, pr.Author.ID, pr.Author.Name, linkID)
-		return err
+		`, externalID, pr.URL, pr.Title, state, pr.Author.ID, pr.Author.Name, pr.HeadSHA, pr.BaseSHA, pr.IsDraft, linkID)
+		if err != nil {
+			return err
+		}
+		if emitHead {
+			s.emitPRHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, *pr)
+		}
+		return nil
 
 	case models.SCMLinkTypeCommit:
 		commit, err := provider.GetCommit(ctx, owner, repo, externalID)

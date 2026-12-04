@@ -115,21 +115,36 @@ func (s *ActionInactivitySweeper) sweep(now time.Time) int {
 	return emitted
 }
 
-// sweepAction evaluates one item_inactive action. Items qualify when they
-// are open, not merged away, past the configured inactivity threshold, and
-// either unmarked or active again since the last firing.
+// sweepAction evaluates one action's item_inactive triggers. Each trigger has
+// its own threshold, and the emitted event carries the trigger position so the
+// runtime matches exactly that trigger.
 func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Time) int {
-	var config models.ActionTriggerConfig
-	if action.TriggerConfig != "" {
-		if err := json.Unmarshal([]byte(action.TriggerConfig), &config); err != nil {
-			slog.Warn("inactivity sweep skipping action with unparsable config",
-				slog.String("component", "actions"), slog.Int("action_id", action.ID), slog.Any("error", err))
-			return 0
+	emitted := 0
+	for _, trigger := range action.EffectiveTriggers() {
+		if trigger.TriggerType != models.ActionTriggerItemInactive {
+			continue
 		}
+		var config models.ActionTriggerConfig
+		if trigger.TriggerConfig != "" {
+			if err := json.Unmarshal([]byte(trigger.TriggerConfig), &config); err != nil {
+				slog.Warn("inactivity sweep skipping trigger with unparsable config",
+					slog.String("component", "actions"), slog.Int("action_id", action.ID),
+					slog.Int("trigger_position", trigger.Position), slog.Any("error", err))
+				continue
+			}
+		}
+		if config.InactiveHours <= 0 {
+			continue
+		}
+		emitted += s.sweepInactiveTrigger(action, trigger.Position, config, now)
 	}
-	if config.InactiveHours <= 0 {
-		return 0
-	}
+	return emitted
+}
+
+// sweepInactiveTrigger evaluates one item_inactive trigger. Items qualify when
+// they are open, not merged away, past the trigger's inactivity threshold, and
+// either unmarked or active again since the last firing.
+func (s *ActionInactivitySweeper) sweepInactiveTrigger(action *models.Action, position int, config models.ActionTriggerConfig, now time.Time) int {
 	// Staleness compares normalized UTC strings so mixed storage formats
 	// (driver-bound timestamps vs CURRENT_TIMESTAMP defaults) stay ordered.
 	cutoff := normalizeSweepTimestamp(now.Add(-time.Duration(config.InactiveHours) * time.Hour))
@@ -163,7 +178,11 @@ func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Ti
 			WorkspaceID: action.WorkspaceID,
 			ItemID:      item.ID,
 			ItemTypeID:  item.ItemTypeID,
-			NewValues:   map[string]any{"action_id": action.ID, "inactive_hours": config.InactiveHours},
+			NewValues: map[string]any{
+				"action_id":        action.ID,
+				"trigger_position": position,
+				"inactive_hours":   config.InactiveHours,
+			},
 		})
 		emitted++
 	}
