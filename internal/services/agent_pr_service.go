@@ -435,7 +435,11 @@ func (s *AgentPRService) completeReview(ctx context.Context, info PostRunInfo) {
 		s.logger.Printf("agent pr: review run=%d has no dispatch record", info.RunID)
 		return
 	}
-	if commentID, cerr := s.reviews.CommentForReview(ctx, review.ItemID, review.ID); cerr == nil && commentID > 0 {
+	authorID := info.TriggeredByUserID
+	if binding, berr := s.bindings.Get(ctx, info.BindingID); berr == nil && binding != nil && binding.ActingUserID > 0 {
+		authorID = binding.ActingUserID
+	}
+	if commentID, cerr := s.reviews.CommentForReview(ctx, review.ItemID, review.ID, authorID); cerr == nil && commentID > 0 {
 		if err := s.reviews.Complete(ctx, review.ID, commentID); err != nil {
 			s.logger.Printf("agent pr: adopt existing review comment %d review=%d: %v", commentID, review.ID, err)
 		}
@@ -466,10 +470,6 @@ func (s *AgentPRService) completeReview(ctx context.Context, info PostRunInfo) {
 		body += fmt.Sprintf("\n\n> **Superseded:** the pull request head has since moved to %#q. This review covers %#q only and is not the current state.\n", currentHead, spec.HeadSHA)
 	}
 
-	authorID := info.TriggeredByUserID
-	if binding, berr := s.bindings.Get(ctx, info.BindingID); berr == nil && binding != nil && binding.ActingUserID > 0 {
-		authorID = binding.ActingUserID
-	}
 	result, err := s.comments.CreateContext(ctx, CreateCommentParams{
 		ItemID:                *info.ItemID,
 		AuthorID:              authorID,

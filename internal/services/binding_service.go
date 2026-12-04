@@ -1833,6 +1833,9 @@ func (s *BindingService) ResolveRunInputs(ctx context.Context, run *models.Agent
 				jr.ContinueBranch = run.Trigger.ContinueHeadBranch
 			}
 			if run.Trigger.IsReview() && strings.EqualFold(run.Trigger.Review.RepoSlug, br.RepoSlug) {
+				if br.SCMConnectionID == nil || !s.workspaceRepositoryMatches(ctx, run.WorkspaceID, run.Trigger.Review.WorkspaceRepositoryID, run.Trigger.Review.RepoSlug, *br.SCMConnectionID) {
+					return nil, fmt.Errorf("resolve run inputs: %w: the binding's source-control connection no longer hosts the reviewed repository", ErrReviewRepoAccess)
+				}
 				jr.ReviewHeadSHA = run.Trigger.Review.HeadSHA
 				jr.ReviewBaseSHA = run.Trigger.Review.BaseSHA
 				jr.ReviewFetchRefs = reviewFetchRefs(run.Trigger.Review.HeadBranch, run.Trigger.Review.PRNumber)

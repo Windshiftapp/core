@@ -63,10 +63,13 @@ func (e *RunCodingAgentNodeExecutor) Execute(node *models.ActionNode, ctx *model
 		return errors.New("run_coding_agent requires the pull request's full base and head commit ids")
 	}
 	repoSlug := strings.TrimSpace(eventString(values["repo.full_name"]))
-	itemID := currentActionItemID(ctx)
-	workspaceID := currentActionWorkspaceID(ctx)
+	itemID := event.ItemID
+	workspaceID := event.WorkspaceID
 	if itemID <= 0 || workspaceID <= 0 {
 		return errors.New("run_coding_agent requires a triggering work item")
+	}
+	if ctx.Item != nil && ctx.Item.ID != itemID {
+		return skipReviewNode(stepResult, "run_coding_agent only reviews the triggering item's pull request, not iterator body items")
 	}
 
 	result, err := e.dispatcher.DispatchReview(ctx.Context, ReviewDispatchRequest{

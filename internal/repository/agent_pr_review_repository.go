@@ -99,12 +99,7 @@ func (r *AgentPRReviewRepository) Release(ctx context.Context, reviewID int) err
 func (r *AgentPRReviewRepository) ReleaseTerminalWithoutReview(ctx context.Context, reviewID int) (bool, error) {
 	res, err := r.db.ExecWriteContext(ctx, `
 		DELETE FROM agent_pr_reviews
-		WHERE id = ? AND comment_id IS NULL
-		  AND (status = 'failed' OR (
-			status = 'queued' AND agent_run_id IN (
-				SELECT id FROM agent_runs WHERE status IN ('failed','canceled','killed')
-			)
-		  ))
+		WHERE id = ? AND comment_id IS NULL AND status = 'failed'
 	`, reviewID)
 	if err != nil {
 		return false, fmt.Errorf("release terminal agent PR review %d: %w", reviewID, err)
@@ -121,14 +116,15 @@ func (r *AgentPRReviewRepository) ReleaseStale(ctx context.Context, reviewID int
 	res, err := r.db.ExecWriteContext(ctx, `
 		DELETE FROM agent_pr_reviews
 		WHERE id = ? AND comment_id IS NULL AND (
-			(status = 'queued' AND updated_at < ? AND (
-				agent_run_id IS NULL OR agent_run_id IN (
-					SELECT id FROM agent_runs WHERE status IN ('succeeded','failed','canceled','killed')
-				)
+			(status = 'queued' AND agent_run_id IS NULL AND updated_at < ?) OR
+			(status = 'queued' AND agent_run_id IN (
+				SELECT id FROM agent_runs
+				WHERE status IN ('succeeded','failed','canceled','killed')
+				  AND ended_at IS NOT NULL AND ended_at < ?
 			)) OR
 			(status = 'posting' AND updated_at < ?)
 		)
-	`, reviewID, cutoff, cutoff)
+	`, reviewID, cutoff, cutoff, cutoff)
 	if err != nil {
 		return false, fmt.Errorf("release stale agent PR review %d: %w", reviewID, err)
 	}
@@ -139,24 +135,31 @@ func (r *AgentPRReviewRepository) ReleaseStale(ctx context.Context, reviewID int
 // CommentForReview finds a comment already carrying the review's idempotency
 // marker, so a crash after comment insertion but before ledger completion is
 // adopted instead of posting a duplicate.
-func (r *AgentPRReviewRepository) CommentForReview(ctx context.Context, itemID, reviewID int) (int, error) {
+func (r *AgentPRReviewRepository) CommentForReview(ctx context.Context, itemID, reviewID, authorID int) (int, error) {
 	var marker string
-	err := r.db.QueryRowReadContext(ctx, `SELECT marker FROM agent_pr_reviews WHERE id = ?`, reviewID).Scan(&marker)
+	var recorded sql.NullInt64
+	err := r.db.QueryRowReadContext(ctx, `SELECT marker, comment_id FROM agent_pr_reviews WHERE id = ?`, reviewID).Scan(&marker, &recorded)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, fmt.Errorf("load review marker: %w", err)
 	}
+	if recorded.Valid {
+		return int(recorded.Int64), nil
+	}
 	if marker == "" {
 		marker = fmt.Sprintf("%d", reviewID)
 	}
+	query := `SELECT id FROM comments WHERE item_id = ? AND content LIKE ?`
+	args := []any{itemID, fmt.Sprintf("%%<!-- windshift-pr-review:%s -->%%", marker)}
+	if authorID > 0 {
+		query += ` AND author_id = ?`
+		args = append(args, authorID)
+	}
+	query += ` ORDER BY id DESC LIMIT 1`
 	var commentID int
-	err = r.db.QueryRowReadContext(ctx, `
-		SELECT id FROM comments
-		WHERE item_id = ? AND content LIKE ?
-		ORDER BY id DESC LIMIT 1
-	`, itemID, fmt.Sprintf("%%<!-- windshift-pr-review:%s -->%%", marker)).Scan(&commentID)
+	err = r.db.QueryRowReadContext(ctx, query, args...).Scan(&commentID)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}

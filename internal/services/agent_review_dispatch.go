@@ -142,7 +142,7 @@ func (s *BindingService) DispatchReview(ctx context.Context, req ReviewDispatchR
 		return ReviewDispatchResult{}, err
 	}
 	if !created {
-		if commentID, cerr := s.reviews.CommentForReview(ctx, req.ItemID, reviewID); cerr == nil && commentID > 0 {
+		if commentID, cerr := s.reviews.CommentForReview(ctx, req.ItemID, reviewID, binding.ActingUserID); cerr == nil && commentID > 0 {
 			if err := s.reviews.Complete(ctx, reviewID, commentID); err != nil {
 				s.logger.Printf("binding service: adopt review comment %d for review %d: %v", commentID, reviewID, err)
 			}

@@ -339,7 +339,7 @@ func (s *RunService) Report(ctx context.Context, runID int, result RunnerResult)
 	)
 	if st != nil {
 		req = st.req
-		if !noChanges {
+		if !noChanges && !st.req.Trigger.IsReview() {
 			branch = st.branch
 			baseCommit = st.baseCommit
 		}
