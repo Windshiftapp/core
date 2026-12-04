@@ -115,6 +115,18 @@ func internalTransport() *http.Transport {
 	return transport
 }
 
+// ProbeClient returns the HTTP client the healthcheck command uses. A pinned
+// certificate always wins, for an inferred or explicitly supplied target. An
+// inferred listener probe dials directly (proxy disabled); an explicitly
+// supplied remote URL keeps http.DefaultClient so its proxy environment still
+// applies.
+func ProbeClient(explicitTarget bool, certPath string, timeout time.Duration) (*http.Client, error) {
+	if strings.TrimSpace(certPath) != "" || !explicitTarget {
+		return Client(certPath, timeout)
+	}
+	return http.DefaultClient, nil
+}
+
 func loadLeafCertificate(certPath string) (*x509.Certificate, error) {
 	pemBytes, err := os.ReadFile(certPath) //nolint:gosec // operator-configured TLS certificate path
 	if err != nil {

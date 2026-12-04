@@ -2937,6 +2937,26 @@ func (s *Server) Port() int {
 	return s.actualPort
 }
 
+// BoundHost returns the numeric address the HTTP listener actually bound to,
+// including an IPv6 zone. It is the address in-process clients must dial, so a
+// hostname bind cannot be re-resolved to a different backend. A wildcard bind
+// returns the unspecified address; pass it through internalhttp.HostForDial to
+// reach loopback.
+func (s *Server) BoundHost() string {
+	if s.listener == nil {
+		return s.config.Host
+	}
+	tcpAddr, ok := s.listener.Addr().(*net.TCPAddr)
+	if !ok {
+		return s.config.Host
+	}
+	host := tcpAddr.IP.String()
+	if tcpAddr.Zone != "" {
+		host += "%" + tcpAddr.Zone
+	}
+	return host
+}
+
 // DB returns the database instance (for testing).
 // deadcode-keep: called by core-tests/tests/helpers.go
 func (s *Server) DB() database.Database {

@@ -58,22 +58,23 @@ func main() {
 		tlsCert := os.Getenv("TLS_CERT")
 		directTLS := tlsCert != "" && os.Getenv("TLS_KEY") != ""
 
-		// Always use the internal client, even without direct TLS: its transport
-		// disables the proxy environment so a non-loopback bind is dialed
-		// directly instead of through an outbound proxy.
+		explicitTarget := len(os.Args) > 2
+		target := internalhttp.BaseURL(os.Getenv("HOST"), os.Getenv("PORT"), os.Getenv("WINDSHIFT_CONTEXT_PATH"), directTLS) + "/readyz"
+		if explicitTarget {
+			target = os.Args[2]
+		}
+
+		// An inferred listener probe dials directly; an explicit remote URL keeps
+		// the default proxy-aware client unless a direct-TLS certificate is
+		// pinned.
 		certPath := ""
 		if directTLS {
 			certPath = tlsCert
 		}
-		client, clientErr := internalhttp.Client(certPath, 5*time.Second)
+		client, clientErr := internalhttp.ProbeClient(explicitTarget, certPath, 5*time.Second)
 		if clientErr != nil {
 			fmt.Fprintln(os.Stderr, clientErr)
 			os.Exit(1)
-		}
-
-		target := internalhttp.BaseURL(os.Getenv("HOST"), os.Getenv("PORT"), os.Getenv("WINDSHIFT_CONTEXT_PATH"), directTLS) + "/readyz"
-		if len(os.Args) > 2 {
-			target = os.Args[2]
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -137,7 +138,7 @@ func main() {
 	var sshDB database.Database
 	if cfg.SSH.Enabled {
 		directTLS := cfg.TLSCertPath != "" && cfg.TLSKeyPath != ""
-		apiURL := internalhttp.BaseURL(cfg.Host, strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
+		apiURL := internalhttp.BaseURL(srv.BoundHost(), strconv.Itoa(srv.Port()), cfg.ContextPath, directTLS)
 		// The TUI always uses the internal client so its bearer-authenticated
 		// requests go straight to the configured listener rather than through
 		// an outbound proxy.
