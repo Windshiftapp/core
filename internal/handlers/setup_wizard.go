@@ -29,6 +29,7 @@ type setupWizardProvider struct {
 type setupWizardState struct {
 	Pending          bool                 `json:"pending"`
 	Step             string               `json:"step"`
+	WorkspaceID      int                  `json:"workspace_id,omitempty"`
 	RepositoryIDs    []string             `json:"repository_ids,omitempty"`
 	RepositoryIDsSet bool                 `json:"repository_ids_set"`
 	GitHubProvider   *setupWizardProvider `json:"github_provider,omitempty"`
@@ -36,6 +37,7 @@ type setupWizardState struct {
 
 type setupWizardUpdate struct {
 	NextStep      string   `json:"next_step"`
+	WorkspaceID   int      `json:"workspace_id,omitempty"`
 	RepositoryIDs []string `json:"repository_ids"`
 }
 
@@ -76,6 +78,11 @@ func (h *SetupHandler) GetSetupWizardState(w http.ResponseWriter, r *http.Reques
 		if json.Unmarshal([]byte(raw), &ids) == nil {
 			state.RepositoryIDs = ids
 			state.RepositoryIDsSet = true
+		}
+	}
+	if workspaceIDRaw, wsErr := h.settingString("setup_workspace_id", ""); wsErr == nil {
+		if workspaceID, convErr := strconv.Atoi(workspaceIDRaw); convErr == nil && workspaceID > 0 {
+			state.WorkspaceID = workspaceID
 		}
 	}
 
@@ -150,6 +157,12 @@ func (h *SetupHandler) UpdateSetupWizardState(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if err := h.writeSetting("setup_github_repo_ids", string(raw)); err != nil {
+			respondInternalError(w, r, err)
+			return
+		}
+	}
+	if req.WorkspaceID > 0 {
+		if err := h.writeSetting("setup_workspace_id", strconv.Itoa(req.WorkspaceID)); err != nil {
 			respondInternalError(w, r, err)
 			return
 		}

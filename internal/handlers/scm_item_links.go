@@ -32,6 +32,7 @@ type SCMItemLinksHandler struct {
 	permissionService *services.PermissionService
 	baseURL           string
 	issueReconciler   *scmhooks.IssueReconciler
+	issueSyncService  *scm.IssueSyncService
 }
 
 // Errors returned when a managed webhook cannot be provisioned.
@@ -131,6 +132,7 @@ func (h *SCMItemLinksHandler) SetIssueSync(service *scm.IssueSyncService) {
 	if service == nil {
 		return
 	}
+	h.issueSyncService = service
 	h.issueReconciler = scmhooks.NewIssueReconciler(scmhooks.IssueReconcilerOptions{
 		SyncIssue: service.SyncIssueByNumber,
 		Complete:  h.webhookRepo.CompleteDelivery,

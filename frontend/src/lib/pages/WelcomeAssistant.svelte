@@ -115,6 +115,7 @@
   function applyWizardState(state) {
     githubProvider = state?.github_provider || null;
     setupCompletedLocally = true;
+    createdWorkspaceId = Number(state?.workspace_id) > 0 ? Number(state.workspace_id) : null;
     selectedRepoIds = Array.isArray(state?.repository_ids) ? state.repository_ids : [];
     const canResumeWorkspace =
       state?.step === 'workspace' && state.repository_ids_set !== false;
@@ -490,8 +491,14 @@
           description: workspaceForm.description || '',
           active: true,
         };
-        const workspace = await workspaces.create(payload);
-        createdWorkspaceId = workspace.id;
+        try {
+          const workspace = await workspaces.create(payload);
+          createdWorkspaceId = workspace.id;
+        } catch (createErr) {
+          createdWorkspaceId = await findWorkspaceByKey(payload.key);
+          if (!createdWorkspaceId) throw createErr;
+        }
+        await setup.updateWizardState('workspace', [...selectedRepoIds], createdWorkspaceId);
       }
 
       if (githubProvider?.id && selectedRepositories.length > 0) {
@@ -505,6 +512,19 @@
       console.error('Failed to finish setup assistant:', err);
       error = err?.message || t('setup.workspaceCreateFailed');
       workspaceBusy = false;
+    }
+  }
+
+  async function findWorkspaceByKey(key) {
+    try {
+      const page = await workspaces.getPage({ search: key, page_size: 50 });
+      const match = (page?.data || []).find(
+        (workspace) => String(workspace.key || '').toUpperCase() === key
+      );
+      return match?.id || null;
+    } catch (err) {
+      surfaceError(err, { context: 'setup.findWorkspace', silent: true });
+      return null;
     }
   }
 
@@ -524,8 +544,21 @@
       connectionId = existing.id;
     }
 
+    const linkedExternalIDs = new Set();
+    try {
+      const linked = await workspaceSCM.getLinkedRepos(workspaceId, connectionId);
+      for (const repository of linked || []) {
+        linkedExternalIDs.add(String(repository.repository_external_id));
+      }
+    } catch (err) {
+      surfaceError(err, { context: 'setup.loadLinkedRepositories', silent: true });
+    }
+
     for (const repo of selectedRepositories) {
       let linked = null;
+      if (linkedExternalIDs.has(String(repo.id))) {
+        continue;
+      }
       try {
         linked = await workspaceSCM.linkRepo(workspaceId, connectionId, {
           repository_external_id: String(repo.id),

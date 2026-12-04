@@ -373,12 +373,12 @@ func (h *SCMProviderHandler) UpdateProvider(w http.ResponseWriter, r *http.Reque
 	query := `UPDATE scm_providers SET
 		slug = ?, name = ?, provider_type = ?, auth_method = ?,
 		enabled = ?, is_default = ?, base_url = ?, oauth_client_id = ?,
-		github_app_id = ?, github_app_installation_id = ?, github_org_id = ?,
+		github_app_id = ?, github_org_id = ?,
 		scopes = ?, workspace_restriction_mode = ?, updated_at = CURRENT_TIMESTAMP`
 	args := []any{
 		req.Slug, req.Name, req.ProviderType, req.AuthMethod,
 		req.Enabled, req.IsDefault, nullString(req.BaseURL), nullString(req.OAuthClientID),
-		nullString(req.GitHubAppID), nullString(req.GitHubAppInstallationID), nullInt64(req.GitHubOrgID),
+		nullString(req.GitHubAppID), nullInt64(req.GitHubOrgID),
 		req.Scopes, workspaceRestrictionMode,
 	}
 
@@ -397,6 +397,17 @@ func (h *SCMProviderHandler) UpdateProvider(w http.ResponseWriter, r *http.Reque
 
 	query += " WHERE id = ?"
 	args = append(args, id)
+
+	if req.GitHubAppInstallationID != "" && (req.AuthMethod == "" || req.AuthMethod == models.SCMAuthMethodGitHubApp) {
+		if err := h.githubRepo.SetInstallationBinding(r.Context(), id, req.GitHubAppInstallationID); err != nil {
+			if errors.Is(err, repository.ErrGitHubAppInstallationBound) {
+				respondConflict(w, r, "This GitHub App provider is already bound to a different installation. Create a new provider to use another installation.")
+				return
+			}
+			respondInternalError(w, r, err)
+			return
+		}
+	}
 
 	_, err = h.db.ExecWrite(query, args...)
 	if err != nil {

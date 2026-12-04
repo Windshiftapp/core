@@ -623,8 +623,10 @@ func (g *GiteaProvider) ListIssues(ctx context.Context, owner, repo string, opts
 
 // ListIssuesPage lists one issue page. Forgejo's issues endpoint also returns
 // pull requests unless type=issues is set, and the page size is capped by the
-// configurable MAX_RESPONSE_ITEMS. hasNext follows the Link header and only
-// falls back to a full-page comparison when the server sends no Link header.
+// configurable MAX_RESPONSE_ITEMS. hasNext follows the Link header, then
+// X-Total-Count, and only falls back to a full-page comparison when the server
+// sends neither: a server-side cap can return fewer rows while more pages
+// remain.
 func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, opts ListIssueOptions) ([]Issue, bool, error) {
 	page := opts.Page
 	if page == 0 {
@@ -666,20 +668,11 @@ func (g *GiteaProvider) ListIssuesPage(ctx context.Context, owner, repo string, 
 		}
 		issues = append(issues, gi.toIssue())
 	}
-	return issues, pageHasNext(headers, len(giteaIssues), limit), nil
-}
-
-// pageHasNext prefers the provider's pagination metadata. A Link header without
-// rel="next" is authoritative even when the page looks full, which keeps a
-// server-side cap from silently truncating a cold import.
-func pageHasNext(headers http.Header, rowCount, requestedLimit int) bool {
-	if rowCount == 0 {
-		return false
+	hasNext, err := hasMorePages(headers, (page-1)*limit, len(giteaIssues), limit)
+	if err != nil {
+		return nil, false, err
 	}
-	if next, hasLink := paginationNext(headers); hasLink {
-		return next
-	}
-	return rowCount == requestedLimit
+	return issues, hasNext, nil
 }
 
 // GetIssue gets details about a specific issue.

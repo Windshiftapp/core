@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS scm_webhooks (
 	workspace_repository_id INTEGER NOT NULL UNIQUE REFERENCES workspace_repositories(id) ON DELETE CASCADE,
 	webhook_key TEXT NOT NULL UNIQUE,
 	webhook_external_id TEXT,
+	pending_external_id TEXT, -- Outgoing remote hook whose deletion is still owed
 	webhook_secret_encrypted TEXT NOT NULL,
 	events TEXT NOT NULL DEFAULT '["push","tag_push","merge_request","note","release"]',
 	is_active BOOLEAN NOT NULL DEFAULT true,
@@ -414,6 +415,7 @@ CREATE TABLE IF NOT EXISTS issue_sync_items (
 	github_issue_url TEXT NOT NULL,
 	last_synced_at DATETIME,
 	last_github_updated_at DATETIME,                 -- GitHub's updated_at at last sync
+	comment_backfill_pending BOOLEAN NOT NULL DEFAULT FALSE, -- Full thread still owed for this mapping
 	sync_lock BOOLEAN DEFAULT FALSE,                     -- Prevents re-entrant sync during pushback
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

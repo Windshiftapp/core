@@ -4185,6 +4185,38 @@ END $$;
 				ON item_history(new_value, item_id)
 				WHERE field_name = 'iteration_id';
 		`,
+	},
+	{
+		Version:       "20261218_scm_webhook_pending_cleanup",
+		Name:          "Track remote webhook deletions still owed after rotation",
+		CheckSQLite:   sqliteColumnCheck("scm_webhooks", "pending_external_id"),
+		CheckPostgres: pgColumnCheck("scm_webhooks", "pending_external_id"),
+		SQLite:        "ALTER TABLE scm_webhooks ADD COLUMN pending_external_id TEXT",
+		Postgres:      "ALTER TABLE scm_webhooks ADD COLUMN IF NOT EXISTS pending_external_id TEXT",
+	},
+	{
+		Version:       "20261218_issue_comment_backfill_pending",
+		Name:          "Persist pending full-thread comment backfills",
+		CheckSQLite:   sqliteColumnCheck("issue_sync_items", "comment_backfill_pending"),
+		CheckPostgres: pgColumnCheck("issue_sync_items", "comment_backfill_pending"),
+		SQLite:        "ALTER TABLE issue_sync_items ADD COLUMN comment_backfill_pending BOOLEAN NOT NULL DEFAULT FALSE",
+		Postgres:      "ALTER TABLE issue_sync_items ADD COLUMN IF NOT EXISTS comment_backfill_pending BOOLEAN NOT NULL DEFAULT FALSE",
+	},
+	{
+		Version:       "20261218_setup_wizard_workspace_id",
+		Name:          "Persist the workspace created by the setup assistant",
+		CheckSQLite:   "SELECT COUNT(*) FROM system_settings WHERE key='setup_workspace_id'",
+		CheckPostgres: "SELECT COUNT(*) FROM system_settings WHERE key='setup_workspace_id'",
+		SQLite: `
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_workspace_id', '', 'string', 'Workspace created by the setup assistant', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+		`,
+		Postgres: `
+			INSERT INTO system_settings (key, value, value_type, description, category)
+			VALUES ('setup_workspace_id', '', 'string', 'Workspace created by the setup assistant', 'setup')
+			ON CONFLICT(key) DO NOTHING;
+		`,
 	}}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (
