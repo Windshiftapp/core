@@ -141,14 +141,12 @@ func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Ti
 	return emitted
 }
 
-// inactivityTriggerKey identifies an item_inactive trigger by its stored
-// config, so reordering or removing sibling triggers does not move its firing
-// mark. The mark-key migration backfills pre-upgrade marks with the action's
-// trigger_config, which is the same value for the action's original trigger,
-// so an upgrade does not re-fire. A config edit intentionally starts a fresh
-// mark.
+// inactivityTriggerKey identifies an item_inactive trigger by a canonical form
+// of its stored config, so reordering or removing sibling triggers does not
+// move its firing mark, and re-serializing the same config on save does not
+// re-arm it. A genuine config change (24h to 48h) starts a fresh mark.
 func inactivityTriggerKey(trigger models.ActionTrigger) string {
-	return trigger.TriggerConfig
+	return models.ActionTriggerKey(trigger.TriggerType, trigger.TriggerConfig)
 }
 
 // sweepInactiveTrigger evaluates one item_inactive trigger. Items qualify when

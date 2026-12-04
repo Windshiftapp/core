@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -4289,35 +4290,144 @@ END $$;
 		Name:          "Key inactivity marks by trigger identity",
 		CheckSQLite:   sqliteColumnCheck("action_trigger_marks", "trigger_key"),
 		CheckPostgres: pgColumnCheck("action_trigger_marks", "trigger_key"),
-		SQLite: `
-			CREATE TABLE action_trigger_marks_migration (
-				action_id INTEGER NOT NULL,
-				item_id INTEGER NOT NULL,
-				trigger_key TEXT NOT NULL DEFAULT '',
-				last_activity_at DATETIME NOT NULL,
-				marked_at DATETIME NOT NULL,
-				PRIMARY KEY (action_id, item_id, trigger_key),
-				FOREIGN KEY (action_id) REFERENCES actions(id) ON DELETE CASCADE,
-				FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
-			);
-			INSERT INTO action_trigger_marks_migration (action_id, item_id, trigger_key, last_activity_at, marked_at)
-			SELECT m.action_id, m.item_id, COALESCE(a.trigger_config, ''), m.last_activity_at, m.marked_at
-			FROM action_trigger_marks m
-			LEFT JOIN actions a ON a.id = m.action_id;
-			DROP TABLE action_trigger_marks;
-			ALTER TABLE action_trigger_marks_migration RENAME TO action_trigger_marks;
-			CREATE INDEX IF NOT EXISTS idx_action_trigger_marks_item ON action_trigger_marks(item_id);
-		`,
-		Postgres: `
-			ALTER TABLE action_trigger_marks ADD COLUMN IF NOT EXISTS trigger_key TEXT NOT NULL DEFAULT '';
-			UPDATE action_trigger_marks m
-			SET trigger_key = COALESCE(a.trigger_config, '')
-			FROM actions a
-			WHERE a.id = m.action_id;
-			ALTER TABLE action_trigger_marks DROP CONSTRAINT IF EXISTS action_trigger_marks_pkey;
-			ALTER TABLE action_trigger_marks ADD PRIMARY KEY (action_id, item_id, trigger_key);
-		`,
+		SQLite:        "applyActionTriggerMarkKeySQLite:v1",
+		Postgres:      "applyActionTriggerMarkKeyPostgres:v1",
+		ApplySQLite:   applyActionTriggerMarkKeySQLite,
+		ApplyPostgres: applyActionTriggerMarkKeyPostgres,
 	}}
+
+// actionTriggerMarkKeyRow is one pre-migration inactivity mark with the
+// action's original trigger identity, used to backfill the canonical key.
+type actionTriggerMarkKeyRow struct {
+	actionID, itemID       int
+	lastActivity, markedAt time.Time
+	key                    string
+}
+
+// applyActionTriggerMarkKeySQLite rebuilds action_trigger_marks with the
+// canonical trigger key and backfills existing marks from the action's trigger
+// identity, so an upgrade does not re-fire an unchanged item.
+func applyActionTriggerMarkKeySQLite(db Database) (retErr error) {
+	sqliteDB, ok := db.(*SQLiteDB)
+	if !ok {
+		return fmt.Errorf("expected SQLite database, got %T", db)
+	}
+
+	ctx := context.Background()
+	conn, err := sqliteDB.writeConn.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire SQLite write connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin action trigger mark rebuild: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	marks, err := loadActionTriggerMarkKeys(ctx, tx)
+	if err != nil {
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TABLE action_trigger_marks_migration (
+			action_id INTEGER NOT NULL,
+			item_id INTEGER NOT NULL,
+			trigger_key TEXT NOT NULL DEFAULT '',
+			last_activity_at DATETIME NOT NULL,
+			marked_at DATETIME NOT NULL,
+			PRIMARY KEY (action_id, item_id, trigger_key),
+			FOREIGN KEY (action_id) REFERENCES actions(id) ON DELETE CASCADE,
+			FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create action trigger marks migration table: %w", err)
+	}
+	for _, mark := range marks {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO action_trigger_marks_migration (action_id, item_id, trigger_key, last_activity_at, marked_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, mark.actionID, mark.itemID, mark.key, mark.lastActivity, mark.markedAt); err != nil {
+			return fmt.Errorf("copy action trigger mark: %w", err)
+		}
+	}
+	for _, statement := range []string{
+		`DROP TABLE action_trigger_marks`,
+		`ALTER TABLE action_trigger_marks_migration RENAME TO action_trigger_marks`,
+		`CREATE INDEX IF NOT EXISTS idx_action_trigger_marks_item ON action_trigger_marks(item_id)`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("rebuild action trigger marks: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit action trigger mark rebuild: %w", err)
+	}
+	return nil
+}
+
+// applyActionTriggerMarkKeyPostgres adds the canonical trigger key and
+// backfills existing marks from the action's trigger identity.
+func applyActionTriggerMarkKeyPostgres(db Database) error {
+	return WithTx(db, func(tx Tx) error {
+		if _, err := tx.Exec(`ALTER TABLE action_trigger_marks ADD COLUMN IF NOT EXISTS trigger_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add action trigger mark key: %w", err)
+		}
+		marks, err := loadActionTriggerMarkKeys(context.Background(), tx)
+		if err != nil {
+			return err
+		}
+		for _, mark := range marks {
+			if _, err := tx.Exec(`UPDATE action_trigger_marks SET trigger_key = ? WHERE action_id = ? AND item_id = ?`, mark.key, mark.actionID, mark.itemID); err != nil {
+				return fmt.Errorf("backfill action trigger mark key: %w", err)
+			}
+		}
+		if _, err := tx.Exec(`ALTER TABLE action_trigger_marks DROP CONSTRAINT IF EXISTS action_trigger_marks_pkey`); err != nil {
+			return fmt.Errorf("drop action trigger mark primary key: %w", err)
+		}
+		if _, err := tx.Exec(`ALTER TABLE action_trigger_marks ADD PRIMARY KEY (action_id, item_id, trigger_key)`); err != nil {
+			return fmt.Errorf("add action trigger mark primary key: %w", err)
+		}
+		return nil
+	})
+}
+
+// queryContexter is the query surface shared by database.Tx and *sql.Tx.
+type queryContexter interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// loadActionTriggerMarkKeys reads every mark with the canonical key of the
+// action's original trigger.
+func loadActionTriggerMarkKeys(ctx context.Context, q queryContexter) ([]actionTriggerMarkKeyRow, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT m.action_id, m.item_id, m.last_activity_at, m.marked_at,
+		       COALESCE(a.trigger_type, ''), COALESCE(a.trigger_config, '')
+		FROM action_trigger_marks m
+		LEFT JOIN actions a ON a.id = m.action_id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("load action trigger marks: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	marks := []actionTriggerMarkKeyRow{}
+	for rows.Next() {
+		var mark actionTriggerMarkKeyRow
+		var triggerType, triggerConfig string
+		if err := rows.Scan(&mark.actionID, &mark.itemID, &mark.lastActivity, &mark.markedAt, &triggerType, &triggerConfig); err != nil {
+			return nil, fmt.Errorf("scan action trigger mark: %w", err)
+		}
+		mark.key = models.ActionTriggerKey(models.ActionTriggerType(triggerType), triggerConfig)
+		marks = append(marks, mark)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate action trigger marks: %w", err)
+	}
+	return marks, nil
+}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (
 	source_ref TEXT PRIMARY KEY,

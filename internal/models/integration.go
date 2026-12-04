@@ -1026,6 +1026,35 @@ func (a *Action) ReconcilePrimaryTrigger() {
 	a.Triggers[0].TriggerConfig = a.TriggerConfig
 }
 
+// CanonicalActionTriggerConfig returns a whitespace-, key-order-, and
+// null-independent JSON encoding of a trigger config, so a re-serialized but
+// semantically unchanged config keeps the same identity. Empty or invalid
+// configs are returned trimmed. Storing an action must not change the identity
+// of a trigger whose config the write did not actually change.
+func CanonicalActionTriggerConfig(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var config ActionTriggerConfig
+	if err := json.Unmarshal([]byte(trimmed), &config); err != nil {
+		return trimmed
+	}
+	canonical, err := json.Marshal(config)
+	if err != nil {
+		return trimmed
+	}
+	return string(canonical)
+}
+
+// ActionTriggerKey is the stable identity of one trigger, used by firing-mark
+// stores such as the inactivity sweeper. It survives reordering and
+// re-serialization of the trigger config while changing when the config's
+// semantics change.
+func ActionTriggerKey(triggerType ActionTriggerType, config string) string {
+	return string(triggerType) + "\n" + CanonicalActionTriggerConfig(config)
+}
+
 // ActionTriggerConfig represents trigger-specific configuration
 type ActionTriggerConfig struct {
 	FromStatusID *int `json:"from_status_id,omitempty"` // null means any status
