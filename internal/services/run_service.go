@@ -921,7 +921,9 @@ func (s *RunService) LatestRunForItem(ctx context.Context, itemID int) (*models.
 	if len(runs) == 0 {
 		return nil, nil
 	}
-	return runs[0], nil
+	// List projections omit trigger_json; re-run needs the full trigger to
+	// preserve (or reject) a review run and its instruction.
+	return s.repo.Get(ctx, runs[0].ID)
 }
 
 func (s *RunService) PRContinuationOwner(ctx context.Context, workspaceID int, repoSlug string, prNumber int) (*repository.AgentPROwnership, error) {

@@ -27,12 +27,13 @@ type RepoSpec struct {
 	// ContinueBranch names the existing PR head for a continuation.
 	ContinueBranch string
 	// ReviewHeadSHA / ReviewBaseSHA pin a review-only checkout to the exact
-	// PR revisions the action observed. ReviewFetchRef is the PR head branch,
-	// fetched first so providers that reject a direct SHA want still resolve
-	// from local history. Review mode never creates a pushable run branch.
-	ReviewHeadSHA  string
-	ReviewBaseSHA  string
-	ReviewFetchRef string
+	// PR revisions the action observed. ReviewFetchRefs are best-effort refs
+	// (head branch, provider PR refs) fetched first so a fork PR or a provider
+	// that rejects a direct SHA want still resolves from local history. Review
+	// mode never creates a pushable run branch.
+	ReviewHeadSHA   string
+	ReviewBaseSHA   string
+	ReviewFetchRefs []string
 	// DestDir overrides the checkout path, not the cache path.
 	DestDir string
 }
@@ -165,7 +166,6 @@ func (p *Preparer) Prepare(ctx context.Context, spec RepoSpec, runID int) (*Prep
 		if err := validateCommitSHA(spec.ReviewBaseSHA); err != nil {
 			return nil, fmt.Errorf("repoprep: review base: %w", err)
 		}
-		fetchRef = spec.ReviewFetchRef
 	}
 
 	repoKey := fmt.Sprintf("%d:%s", spec.WorkspaceID, spec.RepoSlug)
@@ -179,14 +179,15 @@ func (p *Preparer) Prepare(ctx context.Context, spec RepoSpec, runID int) (*Prep
 		return nil, fmt.Errorf("ensure bare cache: %w", err)
 	}
 	if review {
-		// Fetch the head branch first when known; some providers reject a
-		// direct want of a commit that is not reachable from an advertised ref.
-		if fetchRef != "" {
-			if err := validateBranch(fetchRef); err != nil {
-				return nil, fmt.Errorf("repoprep: review fetch ref: %w", err)
+		// Try each advertised ref best-effort; a fork PR's branch is not in the
+		// target repository, and some providers reject a direct SHA want.
+		for _, ref := range spec.ReviewFetchRefs {
+			if err := validateBranch(ref); err != nil {
+				p.logger.Printf("repoprep: skip invalid review fetch ref %q: %v", ref, err)
+				continue
 			}
-			if err := p.fetchRef(ctx, cacheDir, fetchRef, spec.Token); err != nil {
-				return nil, fmt.Errorf("fetch %s: %w", fetchRef, err)
+			if err := p.fetchRef(ctx, cacheDir, ref, spec.Token); err != nil {
+				p.logger.Printf("repoprep: review fetch ref %s unavailable: %v", ref, err)
 			}
 		}
 		if err := p.fetchCommit(ctx, cacheDir, spec.ReviewBaseSHA, spec.Token); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"windshift/internal/database"
 	"windshift/internal/models"
@@ -93,6 +94,44 @@ func (r *AgentPRReviewRepository) ReleaseTerminalWithoutReview(ctx context.Conte
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// ReleaseStale removes an abandoned reservation: a queued row with no run (a
+// crash between reservation and enqueue) or a posting row that never recorded
+// its comment. The cutoff keeps a concurrent delivery from stealing a live
+// reservation.
+func (r *AgentPRReviewRepository) ReleaseStale(ctx context.Context, reviewID int, cutoff time.Time) (bool, error) {
+	res, err := r.db.ExecWriteContext(ctx, `
+		DELETE FROM agent_pr_reviews
+		WHERE id = ? AND comment_id IS NULL AND (
+			(status = 'queued' AND agent_run_id IS NULL AND updated_at < ?) OR
+			(status = 'posting' AND updated_at < ?)
+		)
+	`, reviewID, cutoff, cutoff)
+	if err != nil {
+		return false, fmt.Errorf("release stale agent PR review %d: %w", reviewID, err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// CommentForReview finds a comment already carrying the review's idempotency
+// marker, so a crash after comment insertion but before ledger completion is
+// adopted instead of posting a duplicate.
+func (r *AgentPRReviewRepository) CommentForReview(ctx context.Context, itemID, reviewID int) (int, error) {
+	var commentID int
+	err := r.db.QueryRowReadContext(ctx, `
+		SELECT id FROM comments
+		WHERE item_id = ? AND content LIKE ?
+		ORDER BY id DESC LIMIT 1
+	`, itemID, fmt.Sprintf("%%<!-- windshift-pr-review:%d -->%%", reviewID)).Scan(&commentID)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("find review comment: %w", err)
+	}
+	return commentID, nil
 }
 
 // ClaimForPost moves the row from queued to posting for the matching run.

@@ -5,6 +5,7 @@
   import { actionTemplates } from '../../api/actions.js';
   import { agentBindings } from '../../api/agentBindings.js';
   import { t } from '../../stores/i18n.svelte.js';
+  import { permissionStore } from '../../stores/permissions.svelte.js';
   import Button from '../../components/Button.svelte';
   import Select from '../../components/Select.svelte';
 
@@ -22,8 +23,11 @@
   let readyCodingAgents = $derived(bindings.filter(
     (binding) => binding.profile_type === 'coding' && binding.lifecycle === 'ready'
   ));
+  let canApplyCodingAgentTemplate = $derived(
+    readyCodingAgents.length > 0 && permissionStore.hasPermissionKey('action.set_actor')
+  );
   let visibleTemplates = $derived(templates.filter(
-    (template) => !template.requires_coding_agent_binding || readyCodingAgents.length > 0
+    (template) => !template.requires_coding_agent_binding || canApplyCodingAgentTemplate
   ));
 
   $effect(() => {
@@ -36,7 +40,7 @@
     try {
       const [templateList, bindingList] = await Promise.all([
         actionTemplates.list(),
-        agentBindings.listForWorkspace(workspaceId).catch(() => []),
+        agentBindings.listCatalog(workspaceId).catch(() => []),
       ]);
       templates = templateList || [];
       bindings = bindingList || [];

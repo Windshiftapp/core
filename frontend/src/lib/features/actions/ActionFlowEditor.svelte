@@ -235,7 +235,7 @@
       docker_environment: () => actionCapabilities.getForWorkspace(workspaceId, 'docker_environment'),
       http_client: () => actionCapabilities.getForWorkspace(workspaceId, 'http_client'),
       llm_connection: () => actionCapabilities.getForWorkspace(workspaceId, 'llm_connection'),
-      agentBindings: () => agentBindings.listForWorkspace(workspaceId),
+      agentBindings: () => agentBindings.listCatalog(workspaceId),
     };
     lookups = Object.fromEntries(Object.keys(requests).map((key) => [key, { items: [], state: 'loading' }]));
     for (const [key, request] of Object.entries(requests)) {

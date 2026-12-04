@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"windshift/internal/models"
 )
@@ -141,9 +142,21 @@ func (s *BindingService) DispatchReview(ctx context.Context, req ReviewDispatchR
 		return ReviewDispatchResult{}, err
 	}
 	if !created {
-		retryable, rerr := s.reviews.ReleaseTerminalWithoutReview(ctx, reviewID)
+		if commentID, cerr := s.reviews.CommentForReview(ctx, req.ItemID, reviewID); cerr == nil && commentID > 0 {
+			if err := s.reviews.Complete(ctx, reviewID, commentID); err != nil {
+				s.logger.Printf("binding service: adopt review comment %d for review %d: %v", commentID, reviewID, err)
+			}
+			return ReviewDispatchResult{ReviewID: reviewID, Duplicate: true}, nil
+		}
+		retryable, rerr := s.reviews.ReleaseStale(ctx, reviewID, time.Now().UTC().Add(-5*time.Minute))
 		if rerr != nil {
-			s.logger.Printf("binding service: release failed review %d: %v", reviewID, rerr)
+			s.logger.Printf("binding service: release stale review %d: %v", reviewID, rerr)
+		}
+		if !retryable {
+			retryable, rerr = s.reviews.ReleaseTerminalWithoutReview(ctx, reviewID)
+			if rerr != nil {
+				s.logger.Printf("binding service: release failed review %d: %v", reviewID, rerr)
+			}
 		}
 		if !retryable {
 			return ReviewDispatchResult{ReviewID: reviewID, Duplicate: true}, nil

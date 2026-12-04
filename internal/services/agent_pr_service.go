@@ -435,6 +435,12 @@ func (s *AgentPRService) completeReview(ctx context.Context, info PostRunInfo) {
 		s.logger.Printf("agent pr: review run=%d has no dispatch record", info.RunID)
 		return
 	}
+	if commentID, cerr := s.reviews.CommentForReview(ctx, review.ItemID, review.ID); cerr == nil && commentID > 0 {
+		if err := s.reviews.Complete(ctx, review.ID, commentID); err != nil {
+			s.logger.Printf("agent pr: adopt existing review comment %d review=%d: %v", commentID, review.ID, err)
+		}
+		return
+	}
 	claimed, err := s.reviews.ClaimForPost(ctx, review.ID, info.RunID)
 	if err != nil {
 		s.logger.Printf("agent pr: claim review %d run=%d: %v", review.ID, info.RunID, err)

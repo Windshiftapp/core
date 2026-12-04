@@ -103,8 +103,16 @@ func (s *ActionApplicationService) ApplyTemplate(ctx context.Context, userID, wo
 	if err := s.requireManage(userID, workspaceID); err != nil {
 		return nil, err
 	}
-	if _, ok := actiontemplates.Get(key); !ok {
+	template, ok := actiontemplates.Get(key)
+	if !ok {
 		return nil, repository.ErrNotFound
+	}
+	if template.RequiresCodingAgentBinding {
+		// The action must run under the applying user for SCM credentials, which
+		// normal action creation treats as an actor override.
+		if err := s.requireSetActor(userID); err != nil {
+			return nil, err
+		}
 	}
 	meta := ActionWriteMeta{
 		Actor:             actor,

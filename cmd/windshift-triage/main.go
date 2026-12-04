@@ -44,7 +44,8 @@ func runPrepare(args []string) error {
 	continueBranch := fs.String("continue-branch", "", "existing PR head branch to continue (overrides base-ref; pushes back to it)")
 	reviewHead := fs.String("review-head", "", "exact PR head commit to check out (review-only)")
 	reviewBase := fs.String("review-base", "", "exact PR base commit for the reviewed diff (review-only)")
-	reviewFetchRef := fs.String("review-fetch-ref", "", "PR head branch fetched before the exact review commit (review-only)")
+	var reviewFetchRefs stringListFlag
+	fs.Var(&reviewFetchRefs, "review-fetch-ref", "ref fetched before the exact review commit; repeatable (review-only)")
 	readOnly := fs.Bool("read-only", false, "checkout is review-only; no branch is eligible for push")
 	destDir := fs.String("dest-dir", "", "place the checkout here instead of the default per-run location (WI-449 multi-repo sibling layout)")
 	runID := fs.Int("run-id", 0, "run id")
@@ -69,16 +70,16 @@ func runPrepare(args []string) error {
 		return fmt.Errorf("--read-only cannot be combined with --continue-branch")
 	}
 	pr, err := prep.Prepare(context.Background(), repoprep.RepoSpec{
-		WorkspaceID:    *wsID,
-		RepoSlug:       *repo,
-		RemoteURL:      *remoteURL,
-		BaseRef:        *baseRef,
-		ContinueBranch: *continueBranch,
-		ReviewHeadSHA:  *reviewHead,
-		ReviewBaseSHA:  *reviewBase,
-		ReviewFetchRef: *reviewFetchRef,
-		DestDir:        *destDir,
-		Token:          token,
+		WorkspaceID:     *wsID,
+		RepoSlug:        *repo,
+		RemoteURL:       *remoteURL,
+		BaseRef:         *baseRef,
+		ContinueBranch:  *continueBranch,
+		ReviewHeadSHA:   *reviewHead,
+		ReviewBaseSHA:   *reviewBase,
+		ReviewFetchRefs: reviewFetchRefs,
+		DestDir:         *destDir,
+		Token:           token,
 	}, *runID)
 	if err != nil {
 		return err
@@ -202,6 +203,18 @@ func runPush(args []string) error {
 		return err
 	}
 	return emit(map[string]any{"head_sha": head, "skipped": false})
+}
+
+type stringListFlag []string
+
+func (f *stringListFlag) String() string { return strings.Join(*f, ",") }
+
+func (f *stringListFlag) Set(value string) error {
+	if value == "" {
+		return nil
+	}
+	*f = append(*f, value)
+	return nil
 }
 
 func requireTransport(t string) error {

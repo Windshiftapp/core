@@ -210,7 +210,7 @@ func agentRunError(err error) error {
 		return newError(http.StatusNotFound, "not_found", "Agent run was not found")
 	case errors.Is(err, services.ErrAgentRunUnavailable):
 		return newError(http.StatusServiceUnavailable, "service_unavailable", err.Error())
-	case errors.Is(err, services.ErrRerunNoPriorRun), errors.Is(err, services.ErrRerunNoBinding), errors.Is(err, services.ErrBindingBudgetExceeded):
+	case errors.Is(err, services.ErrRerunNoPriorRun), errors.Is(err, services.ErrRerunNoBinding), errors.Is(err, services.ErrRerunReviewUnsupported), errors.Is(err, services.ErrBindingBudgetExceeded):
 		return newError(http.StatusConflict, "conflict", err.Error())
 	default:
 		return internalError(err)

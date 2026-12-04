@@ -119,6 +119,10 @@ var (
 	// agent binding (manual/test run, or the binding was deleted), so its
 	// configuration can't be reconstructed.
 	ErrRerunNoBinding = errors.New("binding service: the last run has no active agent binding to re-run")
+	// ErrRerunReviewUnsupported — review runs are revision-scoped; replaying the
+	// last review would turn a read-only run into a branch-editing run or
+	// duplicate an advisory for the same revision.
+	ErrRerunReviewUnsupported = errors.New("binding service: review-only runs cannot be re-run; wait for a new pull request revision")
 )
 
 // SCMCredentialResolver resolves run credentials. The user variant uses a
@@ -1133,6 +1137,47 @@ func (s *BindingService) promptSuffixForRun(ctx context.Context, binding *models
 	return suffix + renderInstruction(trigger)
 }
 
+// reviewRunScopes narrows a review run's token to the read-only surface. An
+// explicitly scoped binding keeps only its own read-only scopes; an unscoped
+// binding gets the private-test read-only preset rather than its write-capable
+// default.
+func reviewRunScopes(bindingScopes []string) []string {
+	private := make(map[string]bool, len(auth.DefaultCodingAgentPrivateTestScopes))
+	for _, scope := range auth.DefaultCodingAgentPrivateTestScopes {
+		private[scope] = true
+	}
+	if len(bindingScopes) == 0 {
+		return append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...)
+	}
+	out := make([]string, 0, len(bindingScopes))
+	seen := make(map[string]bool, len(bindingScopes))
+	for _, scope := range bindingScopes {
+		if private[scope] && !seen[scope] {
+			out = append(out, scope)
+			seen[scope] = true
+		}
+	}
+	return out
+}
+
+// reviewFetchRefs tries the PR head branch and provider PR refs before the
+// exact SHA, so a fork PR whose branch is absent from the target repository
+// still resolves through refs/pull/<n>/head or refs/merge-requests/<n>/head.
+func reviewFetchRefs(headBranch string, prNumber int) []string {
+	refs := make([]string, 0, 3)
+	seen := map[string]bool{}
+	add := func(ref string) {
+		if ref != "" && !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	}
+	add(headBranch)
+	add(fmt.Sprintf("refs/pull/%d/head", prNumber))
+	add(fmt.Sprintf("refs/merge-requests/%d/head", prNumber))
+	return refs
+}
+
 // renderInstruction quotes the triggering directive and directs terse requests to item context.
 func renderInstruction(trigger *models.RunTrigger) string {
 	if !trigger.HasInstruction() {
@@ -1397,10 +1442,10 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 			if trigger.IsContinuation() && trigger.ContinueRepoSlug == br.RepoSlug {
 				spec.ContinueBranch = trigger.ContinueHeadBranch
 			}
-			if trigger.IsReview() && trigger.Review.RepoSlug == br.RepoSlug {
+			if trigger.IsReview() && strings.EqualFold(trigger.Review.RepoSlug, br.RepoSlug) {
 				spec.ReviewHeadSHA = trigger.Review.HeadSHA
 				spec.ReviewBaseSHA = trigger.Review.BaseSHA
-				spec.ReviewFetchRef = trigger.Review.HeadBranch
+				spec.ReviewFetchRefs = reviewFetchRefs(trigger.Review.HeadBranch, trigger.Review.PRNumber)
 			}
 			req.Repos = append(req.Repos, spec)
 		}
@@ -1433,8 +1478,9 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 	req.Token, req.Grants = s.bindingTokenAndGrants(binding, itemID, triggeredByUserID, skills)
 	if trigger.IsReview() && req.Token != nil {
 		// Review runs inspect and report; they never mutate the workspace or
-		// push. Keep the token on the read-only private-verification surface.
-		req.Token.Scopes = append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...)
+		// push. Never widen an explicitly scoped binding while narrowing it to
+		// the read-only surface.
+		req.Token.Scopes = reviewRunScopes(req.Token.Scopes)
 	}
 
 	runID, err := s.runs.Start(ctx, req)
@@ -1600,6 +1646,9 @@ func (s *BindingService) RerunForItem(ctx context.Context, itemID, triggeredByUs
 	if latest == nil {
 		return false, ErrRerunNoPriorRun
 	}
+	if latest.Trigger.IsReview() {
+		return false, ErrRerunReviewUnsupported
+	}
 	if latest.BindingID == nil {
 		return false, ErrRerunNoBinding
 	}
@@ -1745,14 +1794,18 @@ func (s *BindingService) ResolveRunInputs(ctx context.Context, run *models.Agent
 	// local path.
 	promptSuffix := s.promptSuffixForRun(ctx, binding, skills, run.Trigger, visionSuffix)
 	spec, grants := s.bindingTokenAndGrants(binding, itemID, triggeredBy, skills)
-	if (run.IsEphemeral || run.Trigger.IsReview()) && spec != nil {
+	if run.IsEphemeral && spec != nil {
 		spec.Scopes = append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...)
+	}
+	if run.Trigger.IsReview() && spec != nil {
+		spec.Scopes = reviewRunScopes(spec.Scopes)
 	}
 
 	// Repo-prep inputs for a remote runner, one per bound repo, primary first
 	// (WI-449). Unlike the local path, no SCM token travels here — the remote
 	// runner clones + pushes through the git-proxy with its per-run token.
 	var repos []JobRepo
+	reviewTargetFound := false
 	if binding.HasRepo() {
 		for _, br := range orderReposPrimaryFirst(binding) {
 			baseRef := br.RepoBaseRef
@@ -1771,13 +1824,17 @@ func (s *BindingService) ResolveRunInputs(ctx context.Context, run *models.Agent
 			if run.Trigger.IsContinuation() && run.Trigger.ContinueRepoSlug == br.RepoSlug {
 				jr.ContinueBranch = run.Trigger.ContinueHeadBranch
 			}
-			if run.Trigger.IsReview() && run.Trigger.Review.RepoSlug == br.RepoSlug {
+			if run.Trigger.IsReview() && strings.EqualFold(run.Trigger.Review.RepoSlug, br.RepoSlug) {
 				jr.ReviewHeadSHA = run.Trigger.Review.HeadSHA
 				jr.ReviewBaseSHA = run.Trigger.Review.BaseSHA
-				jr.ReviewFetchRef = run.Trigger.Review.HeadBranch
+				jr.ReviewFetchRefs = reviewFetchRefs(run.Trigger.Review.HeadBranch, run.Trigger.Review.PRNumber)
+				reviewTargetFound = true
 			}
 			repos = append(repos, jr)
 		}
+	}
+	if run.Trigger.IsReview() && !reviewTargetFound {
+		return nil, fmt.Errorf("resolve run inputs: %w: the bound coding agent no longer has the reviewed repository", ErrReviewRepoAccess)
 	}
 	var repo *JobRepo
 	if len(repos) > 0 {

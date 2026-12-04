@@ -78,7 +78,7 @@ func (t *TriageRunner) Run(ctx context.Context, input RunInput, emit EventSink) 
 
 	result := t.Inner.Run(ctx, input, emit)
 
-	if result.Status == models.AgentRunStatusSucceeded {
+	if result.Status == models.AgentRunStatusSucceeded && !input.Repo.ReadOnly {
 		head, skipped, perr := t.push(ctx, prep, proxyURL, tokenFile)
 		switch {
 		case perr != nil:
@@ -217,8 +217,8 @@ func (t *TriageRunner) prepare(ctx context.Context, jr JobRepo, runID int, proxy
 	if jr.ReviewBaseSHA != "" {
 		args = append(args, "--review-base", jr.ReviewBaseSHA)
 	}
-	if jr.ReviewFetchRef != "" {
-		args = append(args, "--review-fetch-ref", jr.ReviewFetchRef)
+	for _, ref := range jr.ReviewFetchRefs {
+		args = append(args, "--review-fetch-ref", ref)
 	}
 	if destDir != "" {
 		args = append(args, "--dest-dir", destDir)

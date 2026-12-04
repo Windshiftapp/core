@@ -16,7 +16,10 @@ import (
 
 func registerActionRoutes(builder *routeBuilder, actions actionApplication) {
 	builder.Read("/action-templates", AuthAuthenticated, []string{"actions:read"}, listActionTemplates(actions))
-	builder.Action(http.MethodPost, "/workspaces/{workspace_id}/action-templates/{template_key}/apply", http.StatusCreated, AuthAuthenticated, []string{"actions:write"}, applyActionTemplate(actions))
+	builder.RawDocumentOptional[applyActionTemplateRequest, *services.ApplyToWorkspaceResult](
+		http.MethodPost, "/workspaces/{workspace_id}/action-templates/{template_key}/apply", http.StatusCreated,
+		"application/json", AuthAuthenticated, []string{"actions:write"}, applyActionTemplate(actions),
+	)
 	builder.Read("/workspaces/{workspace_id}/action-catalog", AuthAuthenticated, []string{"actions:read"}, actionCatalog(actions))
 	builder.JSON(http.MethodPost, "/workspaces/{workspace_id}/actions/validate", http.StatusOK, false, AuthAuthenticated, []string{"actions:write"}, validateAction(actions))
 	builder.Read("/workspaces/{workspace_id}/actions", AuthAuthenticated, []string{"actions:read"}, listActions(actions))
@@ -39,7 +42,7 @@ func listActionTemplates(actions actionApplication) readOperation[[]services.Act
 // applyActionTemplateRequest is the optional apply body. Older callers send
 // no body; templates that require a Coding agent reject binding_id 0.
 type applyActionTemplateRequest struct {
-	BindingID int `json:"binding_id"`
+	BindingID int `json:"binding_id,omitempty"`
 }
 
 func decodeOptionalJSON(r *http.Request, target any) error {
@@ -61,22 +64,25 @@ func decodeOptionalJSON(r *http.Request, target any) error {
 	return nil
 }
 
-func applyActionTemplate(actions actionApplication) actionOperation[*services.ApplyToWorkspaceResult] {
-	return func(r *http.Request) (*services.ApplyToWorkspaceResult, error) {
+func applyActionTemplate(actions actionApplication) Handler {
+	return func(w http.ResponseWriter, r *http.Request) error {
 		user, workspaceID, _, err := actionTarget(r, false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		key := strings.TrimSpace(r.PathValue("template_key"))
 		if key == "" {
-			return nil, newError(http.StatusBadRequest, "invalid_request", "template_key is required")
+			return newError(http.StatusBadRequest, "invalid_request", "template_key is required")
 		}
 		var input applyActionTemplateRequest
 		if err := decodeOptionalJSON(r, &input); err != nil {
-			return nil, err
+			return err
 		}
 		result, err := actions.ApplyTemplate(r.Context(), user.ID, workspaceID, auditActor(r, user), key, input.BindingID)
-		return result, actionError(err)
+		if err != nil {
+			return actionError(err)
+		}
+		return writeDocument(w, http.StatusCreated, result)
 	}
 }
 
