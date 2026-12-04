@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"windshift/internal/database"
 	"windshift/internal/itemevents"
@@ -1328,6 +1329,8 @@ func normalizePageMetadata(raw json.RawMessage) (string, error) {
 
 // deriveExcerpt produces a short plain-text excerpt by stripping common
 // Markdown syntax. Not a full Markdown parser — good enough for snippets.
+// The byte budget is cut on a rune boundary so multi-byte UTF-8 characters
+// survive truncation and PostgreSQL never rejects the excerpt.
 func deriveExcerpt(content string) string {
 	if content == "" {
 		return ""
@@ -1343,7 +1346,13 @@ func deriveExcerpt(content string) string {
 	text = strings.Join(strings.Fields(text), " ")
 	const maxLen = 240
 	if len(text) > maxLen {
-		text = strings.TrimRight(text[:maxLen], " ") + "…"
+		cut := maxLen
+		// Back up over a partial rune at the cutoff; utf8.RuneStart is true
+		// for ASCII bytes and for the first byte of any multi-byte rune.
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = strings.TrimRight(text[:cut], " ") + "…"
 	}
 	return text
 }
