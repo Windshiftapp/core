@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS item_scm_links (
 	head_sha TEXT,                                -- PR head revision at last sync (detects new/force-pushed heads)
 	base_sha TEXT,                                -- PR base revision at last sync (immutable diff base)
 	is_draft BOOLEAN NOT NULL DEFAULT FALSE,      -- PR draft state at last sync (draft→ready gates first review)
+	head_seq INTEGER NOT NULL DEFAULT 0,          -- monotonic head observation counter (distinguishes repeated heads)
 	detection_source TEXT,                        -- 'webhook', 'manual', 'branch_name', 'pr_title', 'pr_body', 'commit_message'
 	smart_commits_applied_at TIMESTAMPTZ,           -- When smart-commit actions for a merged PR body were last applied (prevents re-runs)
 	created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
@@ -224,6 +225,8 @@ CREATE INDEX IF NOT EXISTS idx_item_scm_links_repo ON item_scm_links(workspace_r
 CREATE INDEX IF NOT EXISTS idx_item_scm_links_type ON item_scm_links(link_type);
 CREATE INDEX IF NOT EXISTS idx_item_scm_links_external ON item_scm_links(external_id);
 CREATE INDEX IF NOT EXISTS idx_item_scm_links_state ON item_scm_links(state);
+
+-- migration: 20261219_scm_link_head_sha
 
 -- PR-body smart-commit markers. A PR may be linked to no item after an item
 -- workspace move clears its SCM links, but the merged PR body must not be

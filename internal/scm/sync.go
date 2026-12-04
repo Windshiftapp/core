@@ -1281,31 +1281,47 @@ func (s *SyncService) upsertPullRequestSCMLink(
 		// becoming ready also qualifies so a PR first seen as a draft still
 		// gets its first review.
 		headChanged := previousHeadSHA.Valid && previousHeadSHA.String != "" && previousHeadSHA.String != obs.HeadSHA
-		// A changed head without a diff base (the provider omitted it and the
-		// detail lookup failed) is deferred to the next sync rather than
-		// recorded with an empty base revision.
-		deferHead := headChanged && obs.BaseSHA == ""
-		if deferHead {
-			headChanged = false
-		}
-		becameReady := !deferHead && previousDraft.Valid && previousDraft.Bool && !obs.IsDraft
-		headUpdated = (headChanged || becameReady) && obs.EmitHead
-		storedHeadSHA, storedIsDraft := obs.HeadSHA, obs.IsDraft
-		if deferHead {
-			storedHeadSHA, storedIsDraft = previousHeadSHA.String, previousDraft.Bool
-		}
-		if headUpdated && obs.HeadEvent != nil && previousHeadSHA.Valid {
-			obs.HeadEvent.NewValues["pr.previous_head_sha"] = previousHeadSHA.String
-		}
-		_, err = tx.ExecContext(ctx, `
+		becameReady := previousDraft.Valid && previousDraft.Bool && !obs.IsDraft
+		// A changed head or a draft becoming ready needs a diff base before it
+		// can be reviewed; defer until a later sync resolves it instead of
+		// recording the revision with an empty base.
+		advanceHead := (headChanged || becameReady) && obs.BaseSHA != ""
+		headUpdated = advanceHead && obs.EmitHead
+
+		// Metadata refreshes unconditionally. The head revision only advances
+		// when it actually differs, so repository sync and a concurrent link
+		// refresh cannot both emit the same observation.
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE item_scm_links SET
 				external_url = ?, title = ?, state = ?,
-				author_external_id = ?, author_name = ?,
-				head_sha = ?, base_sha = ?, is_draft = ?, updated_at = CURRENT_TIMESTAMP
+				author_external_id = ?, author_name = ?, updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?
-		`, obs.ExternalURL, obs.Title, obs.State, obs.AuthorExternalID, obs.AuthorName, storedHeadSHA, obs.BaseSHA, storedIsDraft, existingID)
-		if err != nil {
+		`, obs.ExternalURL, obs.Title, obs.State, obs.AuthorExternalID, obs.AuthorName, existingID); err != nil {
 			return false, false, false, err
+		}
+		if advanceHead {
+			var seq int
+			err := tx.QueryRowContext(ctx, `
+				UPDATE item_scm_links SET
+					head_sha = ?, base_sha = ?, is_draft = ?,
+					head_seq = head_seq + 1, updated_at = CURRENT_TIMESTAMP
+				WHERE id = ? AND (head_sha IS DISTINCT FROM ? OR is_draft IS DISTINCT FROM ?)
+				RETURNING head_seq
+			`, obs.HeadSHA, obs.BaseSHA, obs.IsDraft, existingID, obs.HeadSHA, obs.IsDraft).Scan(&seq)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				// Another writer already advanced the head; do not emit.
+				headUpdated = false
+			case err != nil:
+				return false, false, false, err
+			default:
+				if obs.HeadEvent != nil {
+					obs.HeadEvent.NewValues["pr.observation_seq"] = seq
+					if previousHeadSHA.Valid {
+						obs.HeadEvent.NewValues["pr.previous_head_sha"] = previousHeadSHA.String
+					}
+				}
+			}
 		}
 		if becameMerged && s.durableActionEvents != nil {
 			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, obs.MergedEvent); err != nil {
@@ -1559,7 +1575,10 @@ func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provi
 		}
 		headChanged := previousHeadSHA.Valid && previousHeadSHA.String != "" && previousHeadSHA.String != pr.HeadSHA
 		becameReady := previousDraft.Valid && previousDraft.Bool && !pr.IsDraft
-		emitHead := (headChanged || becameReady) && pr.State == "open" && !pr.IsDraft
+		// A changed head or a draft becoming ready needs a diff base before it
+		// can be reviewed; defer until the next refresh resolves it.
+		advanceHead := (headChanged || becameReady) && pr.BaseSHA != ""
+		emitHead := advanceHead && pr.State == "open" && !pr.IsDraft
 
 		// Metadata refreshes unconditionally; the head revision only advances
 		// when it actually differs, so two overlapping refreshes that both read
@@ -1573,25 +1592,29 @@ func (s *SyncService) updateLinkFromProvider(ctx context.Context, provider Provi
 		`, externalID, pr.URL, pr.Title, state, pr.Author.ID, pr.Author.Name, linkID); err != nil {
 			return err
 		}
-		result, err := s.db.ExecWriteContext(ctx, `
-			UPDATE item_scm_links SET
-				head_sha = ?, base_sha = ?, is_draft = ?, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ? AND (head_sha IS DISTINCT FROM ? OR is_draft IS DISTINCT FROM ?)
-		`, pr.HeadSHA, pr.BaseSHA, pr.IsDraft, linkID, pr.HeadSHA, pr.IsDraft)
-		if err != nil {
-			return err
-		}
-		if emitHead && s.actionEvents != nil {
-			affected, rowsErr := result.RowsAffected()
-			if rowsErr != nil {
-				return fmt.Errorf("read head update result: %w", rowsErr)
-			}
-			if affected > 0 {
-				event := s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, *pr)
-				if previousHeadSHA.Valid {
-					event.NewValues["pr.previous_head_sha"] = previousHeadSHA.String
+		if advanceHead {
+			var seq int
+			err := s.db.QueryRowWriteContext(ctx, `
+				UPDATE item_scm_links SET
+					head_sha = ?, base_sha = ?, is_draft = ?,
+					head_seq = head_seq + 1, updated_at = CURRENT_TIMESTAMP
+				WHERE id = ? AND (head_sha IS DISTINCT FROM ? OR is_draft IS DISTINCT FROM ?)
+				RETURNING head_seq
+			`, pr.HeadSHA, pr.BaseSHA, pr.IsDraft, linkID, pr.HeadSHA, pr.IsDraft).Scan(&seq)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				// Another writer already advanced the head; do not emit.
+			case err != nil:
+				return err
+			default:
+				if emitHead && s.actionEvents != nil {
+					event := s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, *pr)
+					event.NewValues["pr.observation_seq"] = seq
+					if previousHeadSHA.Valid {
+						event.NewValues["pr.previous_head_sha"] = previousHeadSHA.String
+					}
+					s.actionEvents.EmitActionEvent(event)
 				}
-				s.actionEvents.EmitActionEvent(event)
 			}
 		}
 		return nil

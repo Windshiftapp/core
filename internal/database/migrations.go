@@ -4275,39 +4275,41 @@ END $$;
 			ALTER TABLE item_scm_links ADD COLUMN head_sha TEXT;
 			ALTER TABLE item_scm_links ADD COLUMN base_sha TEXT;
 			ALTER TABLE item_scm_links ADD COLUMN is_draft BOOLEAN NOT NULL DEFAULT FALSE;
+			ALTER TABLE item_scm_links ADD COLUMN head_seq INTEGER NOT NULL DEFAULT 0;
 		`,
 		Postgres: `
 			ALTER TABLE item_scm_links ADD COLUMN IF NOT EXISTS head_sha TEXT;
 			ALTER TABLE item_scm_links ADD COLUMN IF NOT EXISTS base_sha TEXT;
 			ALTER TABLE item_scm_links ADD COLUMN IF NOT EXISTS is_draft BOOLEAN NOT NULL DEFAULT FALSE;
+			ALTER TABLE item_scm_links ADD COLUMN IF NOT EXISTS head_seq INTEGER NOT NULL DEFAULT 0;
 		`,
 	},
 	{
 		Version:       "20261219_action_trigger_mark_position",
-		Name:          "Key inactivity marks by trigger position",
-		CheckSQLite:   sqliteColumnCheck("action_trigger_marks", "trigger_position"),
-		CheckPostgres: pgColumnCheck("action_trigger_marks", "trigger_position"),
+		Name:          "Key inactivity marks by trigger identity",
+		CheckSQLite:   sqliteColumnCheck("action_trigger_marks", "trigger_key"),
+		CheckPostgres: pgColumnCheck("action_trigger_marks", "trigger_key"),
 		SQLite: `
 			CREATE TABLE action_trigger_marks_migration (
 				action_id INTEGER NOT NULL,
 				item_id INTEGER NOT NULL,
-				trigger_position INTEGER NOT NULL DEFAULT 0,
+				trigger_key TEXT NOT NULL DEFAULT '',
 				last_activity_at DATETIME NOT NULL,
 				marked_at DATETIME NOT NULL,
-				PRIMARY KEY (action_id, item_id, trigger_position),
+				PRIMARY KEY (action_id, item_id, trigger_key),
 				FOREIGN KEY (action_id) REFERENCES actions(id) ON DELETE CASCADE,
 				FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
 			);
-			INSERT INTO action_trigger_marks_migration (action_id, item_id, trigger_position, last_activity_at, marked_at)
-			SELECT action_id, item_id, 0, last_activity_at, marked_at FROM action_trigger_marks;
+			INSERT INTO action_trigger_marks_migration (action_id, item_id, trigger_key, last_activity_at, marked_at)
+			SELECT action_id, item_id, '', last_activity_at, marked_at FROM action_trigger_marks;
 			DROP TABLE action_trigger_marks;
 			ALTER TABLE action_trigger_marks_migration RENAME TO action_trigger_marks;
 			CREATE INDEX IF NOT EXISTS idx_action_trigger_marks_item ON action_trigger_marks(item_id);
 		`,
 		Postgres: `
-			ALTER TABLE action_trigger_marks ADD COLUMN IF NOT EXISTS trigger_position INTEGER NOT NULL DEFAULT 0;
+			ALTER TABLE action_trigger_marks ADD COLUMN IF NOT EXISTS trigger_key TEXT NOT NULL DEFAULT '';
 			ALTER TABLE action_trigger_marks DROP CONSTRAINT IF EXISTS action_trigger_marks_pkey;
-			ALTER TABLE action_trigger_marks ADD PRIMARY KEY (action_id, item_id, trigger_position);
+			ALTER TABLE action_trigger_marks ADD PRIMARY KEY (action_id, item_id, trigger_key);
 		`,
 	}}
 

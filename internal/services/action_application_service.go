@@ -269,7 +269,15 @@ func (s *ActionApplicationService) Update(userID, workspaceID, actionID int, act
 	}
 	if input.TriggerType != nil || input.TriggerConfig != nil || input.Triggers != nil {
 		action.Triggers = updatedActionTriggers(action, input)
-		action.SetPrimaryTrigger()
+		if len(action.Triggers) == 0 {
+			// An explicit empty list clears the action's triggers; leaving the
+			// old primary columns in place would silently keep it. Clear them
+			// so validation reports the missing trigger.
+			action.TriggerType = ""
+			action.TriggerConfig = ""
+		} else {
+			action.SetPrimaryTrigger()
+		}
 	}
 	if input.IsEnabled != nil {
 		action.IsEnabled = *input.IsEnabled
