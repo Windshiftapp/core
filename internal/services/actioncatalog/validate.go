@@ -90,6 +90,8 @@ const (
 	CodeIteratorBodyLeak   = "iterator_body_leak"
 	CodeAmbiguousFlow      = "ambiguous_flow"
 	CodeUnknownCapability  = "unknown_capability"
+	CodeUnknownBinding     = "unknown_binding"
+	CodeBindingRequired    = "binding_required"
 )
 
 // ActionDefinition is the validator's input — a node-and-edge graph plus
@@ -139,6 +141,13 @@ type CapabilityResolver interface {
 
 type typedCapabilityResolver interface {
 	HasCapabilityOfType(workspaceID, capabilityID int, capabilityType models.CapabilityType) bool
+}
+
+// CodingAgentBindingResolver validates run_coding_agent bindings at setup. A
+// nil resolver skips the check (template loading); REST and MCP validation
+// inject the workspace binding service.
+type CodingAgentBindingResolver interface {
+	HasReadyCodingAgent(workspaceID, bindingID int) bool
 }
 
 // Validate runs the full validation pipeline on def and returns a
@@ -281,6 +290,24 @@ func validateDefinitionNode(c *Catalog, node models.ActionNode, path string, wor
 			Message: msg,
 			Path:    path + ".node_config." + field,
 		}}
+	}
+	if node.NodeType == models.ActionNodeRunCodingAgent {
+		var config models.RunCodingAgentNodeConfig
+		_ = json.Unmarshal([]byte(node.NodeConfig), &config)
+		if config.BindingID <= 0 {
+			return ValidationErrors{{
+				Code:    CodeBindingRequired,
+				Message: "A ready coding agent binding is required",
+				Path:    path + ".node_config.binding_id",
+			}}
+		}
+		if resolver, ok := caps.(CodingAgentBindingResolver); ok && !resolver.HasReadyCodingAgent(workspaceID, config.BindingID) {
+			return ValidationErrors{{
+				Code:    CodeUnknownBinding,
+				Message: fmt.Sprintf("Binding %d is not a ready coding agent in this workspace", config.BindingID),
+				Path:    path + ".node_config.binding_id",
+			}}
+		}
 	}
 	if caps == nil || workspaceID <= 0 {
 		return nil

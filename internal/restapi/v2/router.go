@@ -617,7 +617,7 @@ type agentRunApplication interface {
 
 type actionApplication interface {
 	ListTemplates() []services.ActionTemplateSummary
-	ApplyTemplate(context.Context, int, int, services.AuditActor, string) (*services.ApplyToWorkspaceResult, error)
+	ApplyTemplate(context.Context, int, int, services.AuditActor, string, int) (*services.ApplyToWorkspaceResult, error)
 	Catalog(int, int) (services.ActionCatalog, error)
 	Validate(int, int, models.CreateActionRequest) (actioncatalog.ValidationErrors, error)
 	List(int, int) ([]*models.Action, error)

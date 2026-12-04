@@ -555,6 +555,10 @@ export function buildNodePreview({ type, config, triggerType }, editorData = {},
         list(c.remove_label_ids).map((id) => ref(id, d.labels, 'label'))
       );
       break;
+    case 'run_coding_agent':
+      row('binding', ref(c.binding_id, d.codingAgents, 'binding'));
+      row('access', p('reviewOnly'));
+      break;
     case 'execute_script':
       row(
         'source',

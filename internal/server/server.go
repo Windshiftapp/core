@@ -1007,9 +1007,10 @@ func (s *Server) initialize() error {
 	llmModelRefresher := llm.NewModelRefresher(llmModelCache)
 
 	var codingRunSvc *services.RunService
+	var codingPRSvc *services.AgentPRService
 	if cfg.CodingAgent.Enabled {
 		var bootErr error
-		codingRunSvc, bootErr = bootCodingAgentRunService(s.db, tokenManager, agentBindingRepo, scmCredResolver, promptStore.Get(llm.PromptCodingAgentInitial))
+		codingRunSvc, codingPRSvc, bootErr = bootCodingAgentRunService(s.db, tokenManager, agentBindingRepo, scmCredResolver, promptStore.Get(llm.PromptCodingAgentInitial))
 		if bootErr != nil {
 			slog.Warn("coding-agent harness disabled: failed to construct RunService",
 				slog.String("component", "coding-agent"),
@@ -1079,6 +1080,7 @@ func (s *Server) initialize() error {
 		// (cookie handlers, REST v1, MCP/AI tools, automation actions,
 		// recurrence) starts runs — not just the cookie update handler.
 		services.SetItemAssigneeTrigger(bindingSvc)
+		s.actionService.SetCodingAgentReviewDispatcher(bindingSvc)
 	}
 
 	assetHandler := handlers.NewAssetHandler(s.db, permService, cfg.AttachmentPath)
@@ -1230,6 +1232,9 @@ func (s *Server) initialize() error {
 	s.actionService.SetCommentService(commentService)
 	commentService.SetActionEventEmitter(s.actionService)
 	commentService.SetInactivityMarkClearer(repository.NewActionTriggerMarkRepository(s.db))
+	if codingPRSvc != nil {
+		codingPRSvc.SetCommentService(commentService)
+	}
 
 	// Wire email reply service for bidirectional email threading
 	emailReplyService := services.NewEmailReplyService(s.db, smtpSender)
@@ -2020,6 +2025,9 @@ func (s *Server) initialize() error {
 		s.actionService,
 		assetHandler.AssetService(),
 	)
+	if bindingSvc != nil {
+		actionApplication.SetCodingAgentBindingResolver(bindingSvc)
+	}
 	itemApplication := services.NewItemApplicationService(
 		s.db,
 		permService,
@@ -3493,10 +3501,10 @@ func bootCodingAgentRunService(
 	bindings *repository.WorkspaceAgentBindingRepository,
 	cr *scm.CredentialResolver,
 	initialPrompt string,
-) (*services.RunService, error) {
+) (*services.RunService, *services.AgentPRService, error) {
 	tokens, err := services.NewRunTokenService(tm)
 	if err != nil {
-		return nil, fmt.Errorf("coding-agent token service: %w", err)
+		return nil, nil, fmt.Errorf("coding-agent token service: %w", err)
 	}
 
 	// The post-run hook shares binding and SCM resolution with run startup.
@@ -3507,7 +3515,7 @@ func bootCodingAgentRunService(
 		DB:        db,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("coding-agent pr service: %w", err)
+		return nil, nil, fmt.Errorf("coding-agent pr service: %w", err)
 	}
 
 	runRepo := repository.NewAgentRunRepository(db)
@@ -3529,9 +3537,9 @@ func bootCodingAgentRunService(
 		InitialPrompt: initialPrompt,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("coding-agent run service: %w", err)
+		return nil, nil, fmt.Errorf("coding-agent run service: %w", err)
 	}
-	return runSvc, nil
+	return runSvc, prSvc, nil
 }
 
 // newAttachmentStorage builds the configured attachment blob backend. Local

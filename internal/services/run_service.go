@@ -720,6 +720,7 @@ func applyLLMProxyEnv(env map[string]string, grants *models.RunGrants, runID int
 // emitted. No post-run hook fires — no work was produced.
 func (s *RunService) FailRemoteClaim(ctx context.Context, runID int, reason string) {
 	red := RedactString(reason)
+	run, loadErr := s.repo.Get(ctx, runID)
 	transitioned, err := s.repo.FinalizeRunning(ctx, runID, models.AgentRunStatusFailed, red, s.now())
 	if err != nil {
 		s.logger.Printf("run service: fail remote claim run=%d: %v", runID, err)
@@ -728,6 +729,26 @@ func (s *RunService) FailRemoteClaim(ctx context.Context, runID int, reason stri
 	if transitioned {
 		if err := s.repo.AppendEvent(ctx, runID, "lifecycle", fmt.Sprintf(`{"phase":"failed","reason":%q}`, red)); err != nil {
 			s.logger.Printf("run service: append claim-fail event run=%d: %v", runID, err)
+		}
+		if loadErr == nil && run != nil && run.Trigger.IsReview() {
+			bindingID := 0
+			if run.BindingID != nil {
+				bindingID = *run.BindingID
+			}
+			triggeredBy := 0
+			if run.TriggeredByUserID != nil {
+				triggeredBy = *run.TriggeredByUserID
+			}
+			s.invokePostRunHook(PostRunInfo{
+				RunID:             runID,
+				WorkspaceID:       run.WorkspaceID,
+				ItemID:            run.ItemID,
+				BindingID:         bindingID,
+				Status:            models.AgentRunStatusFailed,
+				Error:             red,
+				TriggeredByUserID: triggeredBy,
+				Trigger:           run.Trigger,
+			})
 		}
 	}
 }
@@ -773,9 +794,10 @@ func (s *RunService) PrepareRemoteClaim(ctx context.Context, run *models.AgentRu
 		// Per-repo push refs the remote runner will create (WI-449): the fresh
 		// per-run branch for each repo, or the continuation head branch for the
 		// one repo that continues a PR. Each git grant may push only its ref.
+		// Review runs receive no push ref at all.
 		runBranch := fmt.Sprintf("agent-runs/run-%d", run.ID)
 		var refByRepo map[string]string
-		if !run.IsEphemeral {
+		if !run.IsEphemeral && !run.Trigger.IsReview() {
 			refByRepo = remoteRefByRepo(inputs.Grants, inputs, runBranch)
 		}
 		token, err := s.mintTokenAndGrants(ctx, run.ID, tokenSpec, inputs.Grants, refByRepo)

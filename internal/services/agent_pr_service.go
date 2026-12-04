@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -80,8 +81,17 @@ type AgentPRService struct {
 	bindings  *repository.WorkspaceAgentBindingRepository
 	openPR    OpenPRFn
 	commentPR CommentPRFn
+	reviews   *repository.AgentPRReviewRepository
+	comments  ReviewCommentCreator
 	db        database.Database
 	logger    *log.Logger
+}
+
+// ReviewCommentCreator is the narrow CommentService surface the post-run
+// review path uses so comments keep the canonical history, mention, and
+// automation behavior.
+type ReviewCommentCreator interface {
+	CreateContext(context.Context, CreateCommentParams) (*CreateCommentResult, error)
 }
 
 // AgentPRServiceOptions wires the service.
@@ -93,6 +103,11 @@ type AgentPRServiceOptions struct {
 	CommentPR CommentPRFn
 	DB        database.Database
 	Logger    *log.Logger
+	// Reviews is the review dedup ledger. Optional; constructed from DB.
+	Reviews *repository.AgentPRReviewRepository
+	// Comments creates the advisory item comment. Wired after construction so
+	// the server's fully configured CommentService is shared.
+	Comments ReviewCommentCreator
 }
 
 // NewAgentPRService constructs the service.
@@ -110,13 +125,24 @@ func NewAgentPRService(opts AgentPRServiceOptions) (*AgentPRService, error) {
 	if logger == nil {
 		logger = log.Default()
 	}
+	reviews := opts.Reviews
+	if reviews == nil {
+		reviews = repository.NewAgentPRReviewRepository(opts.DB)
+	}
 	return &AgentPRService{
 		bindings:  opts.Bindings,
 		openPR:    opts.OpenPR,
 		commentPR: opts.CommentPR,
+		reviews:   reviews,
+		comments:  opts.Comments,
 		db:        opts.DB,
 		logger:    logger,
 	}, nil
+}
+
+// SetCommentService completes the late comment-service wiring.
+func (s *AgentPRService) SetCommentService(comments ReviewCommentCreator) {
+	s.comments = comments
 }
 
 // AfterRun implements PostRunHook. The full open-PR-and-link path only
@@ -126,6 +152,10 @@ func NewAgentPRService(opts AgentPRServiceOptions) (*AgentPRService, error) {
 // so a mis-configured binding can't take the run's terminal status
 // down with it.
 func (s *AgentPRService) AfterRun(ctx context.Context, info PostRunInfo) {
+	if info.Trigger.IsReview() {
+		s.completeReview(ctx, info)
+		return
+	}
 	// A review-triggered continuation has a response contract even when the
 	// run failed or produced no commit. Handle it before the fresh-PR success
 	// gates below; sibling changed repos may still open PRs on success.
@@ -384,6 +414,128 @@ func NewPermanentOpenPRError(err error) error {
 func IsPermanentOpenPRError(err error) bool {
 	var p *permanentOpenPRError
 	return errors.As(err, &p)
+}
+
+// completeReview posts the advisory item comment for a review-only run. It is
+// keyed by the durable review row so retries and duplicate deliveries cannot
+// post twice, and it checks the current linked head so an older result is
+// never presented as the current state.
+func (s *AgentPRService) completeReview(ctx context.Context, info PostRunInfo) {
+	spec := info.Trigger.Review
+	if info.ItemID == nil || spec == nil {
+		s.logger.Printf("agent pr: review run=%d has no item or review scope", info.RunID)
+		return
+	}
+	review, err := s.reviews.Load(ctx, spec)
+	if err != nil {
+		s.logger.Printf("agent pr: load review for run=%d: %v", info.RunID, err)
+		return
+	}
+	if review == nil {
+		s.logger.Printf("agent pr: review run=%d has no dispatch record", info.RunID)
+		return
+	}
+	claimed, err := s.reviews.ClaimForPost(ctx, review.ID, info.RunID)
+	if err != nil {
+		s.logger.Printf("agent pr: claim review %d run=%d: %v", review.ID, info.RunID, err)
+		return
+	}
+	if !claimed {
+		s.logger.Printf("agent pr: review %d already posted or owned by another run", review.ID)
+		return
+	}
+	if s.comments == nil {
+		reason := "the comment service is not configured"
+		_ = s.reviews.Fail(ctx, review.ID, reason)
+		s.logger.Printf("agent pr: review %d not posted: %s", review.ID, reason)
+		return
+	}
+
+	body := reviewCommentBody(info, review)
+	currentHead, err := s.reviews.CurrentHeadSHA(ctx, review.ItemID, review.WorkspaceRepositoryID, review.PRNumber)
+	if err != nil {
+		s.logger.Printf("agent pr: current head review=%d: %v", review.ID, err)
+	}
+	if currentHead != "" && !strings.EqualFold(currentHead, spec.HeadSHA) {
+		body += fmt.Sprintf("\n\n> **Superseded:** the pull request head has since moved to %#q. This review covers %#q only and is not the current state.\n", currentHead, spec.HeadSHA)
+	}
+
+	authorID := info.TriggeredByUserID
+	if binding, berr := s.bindings.Get(ctx, info.BindingID); berr == nil && binding != nil && binding.ActingUserID > 0 {
+		authorID = binding.ActingUserID
+	}
+	result, err := s.comments.CreateContext(ctx, CreateCommentParams{
+		ItemID:                *info.ItemID,
+		AuthorID:              authorID,
+		ActorUserID:           authorID,
+		Content:               body,
+		SuppressNotifications: true,
+		SuppressActionEvents:  true,
+	})
+	if err != nil {
+		reason := RedactString(err.Error())
+		_ = s.reviews.Fail(ctx, review.ID, reason)
+		s.logger.Printf("agent pr: post review %d run=%d: %v", review.ID, info.RunID, err)
+		return
+	}
+	if err := s.reviews.Complete(ctx, review.ID, int(result.CommentID)); err != nil {
+		s.logger.Printf("agent pr: complete review %d: %v", review.ID, err)
+	}
+	s.appendReviewEvent(ctx, info.RunID, map[string]any{
+		"phase": "review_posted", "review_id": review.ID, "comment_id": result.CommentID,
+		"repository": spec.RepoSlug, "pr_number": spec.PRNumber, "head_sha": spec.HeadSHA,
+	})
+}
+
+// reviewCommentBody renders the advisory comment. The agent's finish summary is
+// the findings body; the harness supplies the PR/revision header and any
+// failure or incomplete-run context.
+func reviewCommentBody(info PostRunInfo, review *models.AgentPRReview) string {
+	spec := info.Trigger.Review
+	var b strings.Builder
+	fmt.Fprintf(&b, "## Coding agent review: `%s#%d`\n\n", spec.RepoSlug, spec.PRNumber)
+	if spec.PRTitle != "" {
+		fmt.Fprintf(&b, "**%s**\n\n", spec.PRTitle)
+	}
+	fmt.Fprintf(&b, "Reviewed commit: `%s`  \nDiff base: `%s`\n", spec.HeadSHA, spec.BaseSHA)
+	if spec.PRURL != "" {
+		fmt.Fprintf(&b, "Pull request: %s\n", spec.PRURL)
+	}
+	b.WriteString("\n")
+	switch info.Status {
+	case models.AgentRunStatusSucceeded:
+		if note := boundPRNote(info.Summary); note != "" {
+			b.WriteString(note)
+		} else {
+			b.WriteString("The coding agent completed the review without returning a summary. Treat this result as incomplete coverage; no findings were reported.")
+		}
+	case models.AgentRunStatusCanceled, models.AgentRunStatusKilled:
+		b.WriteString("The review-only coding-agent run was canceled before it could complete. Treat this result as incomplete coverage.")
+	default:
+		b.WriteString("The review-only coding-agent run could not complete. Treat this result as incomplete coverage.")
+		if message := strings.TrimSpace(info.Error); message != "" {
+			fmt.Fprintf(&b, "\n\nReason: %s", boundPRNote(message))
+		}
+		if note := boundPRNote(info.Summary); note != "" {
+			b.WriteString("\n\nPartial findings:\n\n")
+			b.WriteString(note)
+		}
+	}
+	fmt.Fprintf(&b, "\n\n<!-- windshift-pr-review:%d -->\n", review.ID)
+	return b.String()
+}
+
+func (s *AgentPRService) appendReviewEvent(ctx context.Context, runID int, payload map[string]any) {
+	if s.db == nil || runID <= 0 {
+		return
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	if _, err := s.db.ExecWriteContext(ctx, `INSERT INTO agent_run_events(run_id, type, payload_json) VALUES (?, 'review', ?)`, runID, string(encoded)); err != nil {
+		s.logger.Printf("agent pr: append review event run=%d: %v", runID, err)
+	}
 }
 
 func (s *AgentPRService) continuationRepo(binding *models.WorkspaceAgentBinding, slug string) (models.BindingRepo, bool) {

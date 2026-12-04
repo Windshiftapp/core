@@ -369,6 +369,14 @@ func Build() (*Catalog, error) {
 	}); err != nil {
 		return nil, err
 	}
+	if err := registerNode[models.RunCodingAgentNodeConfig](c, nodeSpec{
+		Type:        models.ActionNodeRunCodingAgent,
+		Label:       "Run coding agent",
+		Description: "Queue a review-only coding-agent run for the pull request that triggered the action. The bound agent inspects the exact PR revision but cannot push, open a pull request, or merge; its advisory review is posted on the work item.",
+		Category:    CategoryAI,
+	}); err != nil {
+		return nil, err
+	}
 
 	// Drift detector: every ActionNodeType constant must be registered.
 	// AllActionNodeTypes is the authoritative list (kept next to the
@@ -518,6 +526,7 @@ var AllActionNodeTypes = []models.ActionNodeType{
 	models.ActionNodeRelatedItems,
 	models.ActionNodeCreateMilestone,
 	models.ActionNodeExecuteScript,
+	models.ActionNodeRunCodingAgent,
 }
 
 // AllActionTriggerTypes is the trigger counterpart of AllActionNodeTypes.

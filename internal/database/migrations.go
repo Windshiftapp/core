@@ -4294,6 +4294,65 @@ END $$;
 		Postgres:      "applyActionTriggerMarkKeyPostgres:v1",
 		ApplySQLite:   applyActionTriggerMarkKeySQLite,
 		ApplyPostgres: applyActionTriggerMarkKeyPostgres,
+	},
+	{
+		Version:       "20261220_agent_pr_reviews",
+		Name:          "Deduplicate review-only coding-agent dispatches by action and revision",
+		CheckSQLite:   sqliteTableCheck("agent_pr_reviews"),
+		CheckPostgres: pgTableCheck("agent_pr_reviews"),
+		SQLite: `
+			CREATE TABLE IF NOT EXISTS agent_pr_reviews (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				workspace_id INTEGER NOT NULL,
+				action_id INTEGER NOT NULL,
+				execution_log_id INTEGER,
+				item_id INTEGER NOT NULL,
+				workspace_repository_id INTEGER NOT NULL,
+				repo_slug TEXT NOT NULL,
+				pr_number INTEGER NOT NULL,
+				base_sha TEXT NOT NULL,
+				head_sha TEXT NOT NULL,
+				agent_run_id INTEGER,
+				status TEXT NOT NULL DEFAULT 'queued'
+					CHECK (status IN ('queued','posting','posted','failed')),
+				comment_id INTEGER,
+				last_error TEXT,
+				attempts INTEGER NOT NULL DEFAULT 0,
+				created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				UNIQUE(action_id, item_id, workspace_repository_id, pr_number, head_sha),
+				FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+				FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
+				FOREIGN KEY (workspace_repository_id) REFERENCES workspace_repositories(id) ON DELETE CASCADE
+			);
+			CREATE INDEX IF NOT EXISTS idx_agent_pr_reviews_status ON agent_pr_reviews(status, updated_at);
+			CREATE INDEX IF NOT EXISTS idx_agent_pr_reviews_run ON agent_pr_reviews(agent_run_id);
+		`,
+		Postgres: `
+			CREATE TABLE IF NOT EXISTS agent_pr_reviews (
+				id SERIAL PRIMARY KEY,
+				workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+				action_id INTEGER NOT NULL,
+				execution_log_id INTEGER,
+				item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+				workspace_repository_id INTEGER NOT NULL REFERENCES workspace_repositories(id) ON DELETE CASCADE,
+				repo_slug TEXT NOT NULL,
+				pr_number INTEGER NOT NULL,
+				base_sha TEXT NOT NULL,
+				head_sha TEXT NOT NULL,
+				agent_run_id INTEGER,
+				status TEXT NOT NULL DEFAULT 'queued'
+					CHECK (status IN ('queued','posting','posted','failed')),
+				comment_id INTEGER,
+				last_error TEXT,
+				attempts INTEGER NOT NULL DEFAULT 0,
+				created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+				updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+				UNIQUE(action_id, item_id, workspace_repository_id, pr_number, head_sha)
+			);
+			CREATE INDEX IF NOT EXISTS idx_agent_pr_reviews_status ON agent_pr_reviews(status, updated_at);
+			CREATE INDEX IF NOT EXISTS idx_agent_pr_reviews_run ON agent_pr_reviews(agent_run_id);
+		`,
 	}}
 
 // actionTriggerMarkKeyRow is one pre-migration inactivity mark with the

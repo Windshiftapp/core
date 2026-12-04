@@ -38,5 +38,6 @@ export const actionFlowStore = createActionFlowStore({
     notify_customer: { subject: '', message: '' },
     insert_canned_response: { canned_response_id: 0 },
     adjust_labels: { add_label_ids: [], remove_label_ids: [] },
+    run_coding_agent: { binding_id: 0 },
   },
 });

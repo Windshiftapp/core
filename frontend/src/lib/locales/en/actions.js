@@ -32,6 +32,8 @@ export default {
       fromTemplate: 'From template',
       empty: 'No templates available.',
       help: 'Apply a blueprint to this workspace. Each apply creates a new action you can edit.',
+      bindingHint: 'Choose the ready coding agent that reviews linked pull requests.',
+      bindingRequired: 'Select a ready coding agent to apply this template.',
       apply: 'Apply',
     },
 
@@ -91,6 +93,7 @@ export default {
       insertCannedResponse: 'Insert canned response',
       adjustLabels: 'Adjust labels',
       executeScript: 'Run script',
+      runCodingAgent: 'Run coding agent',
       createItem: 'Create work item',
     },
 
@@ -100,6 +103,8 @@ export default {
       loadingName: 'loading name', unavailableName: 'name unavailable',
       status: 'Status', customField: 'Custom field', user: 'User', team: 'Team',
       capability: 'Capability', response: 'Response', label: 'Label', linkType: 'Link type',
+      binding: 'Coding agent',
+      reviewOnly: 'Read-only review; no push, PR, or merge',
       trigger: 'Trigger', from: 'From', to: 'To', field: 'Field', value: 'Value',
       target: 'Target', content: 'Content', recipients: 'Recipients', message: 'Message',
       operator: 'Operator', relation: 'Relation', direction: 'Direction', scope: 'Scope',
@@ -223,6 +228,10 @@ export default {
       selectLabels: 'Select labels...',
       noLabels: 'No workspace labels yet.',
       adjustLabelsHint: 'Missing labels are reported in the run log instead of failing the action.',
+      codingAgent: 'Coding agent',
+      selectCodingAgent: 'Select a ready coding agent...',
+      noCodingAgents: 'No ready coding agent is available in this workspace.',
+      runCodingAgentHint: 'Runs a read-only review of the pull request that triggered the action. The agent cannot push, open another pull request, or merge.',
       includeLink: 'Include link to item',
       // Update Asset config
       sourceAssetField: 'Asset Field on Item',

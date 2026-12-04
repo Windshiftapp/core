@@ -1,7 +1,10 @@
 package v2
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -33,6 +36,31 @@ func listActionTemplates(actions actionApplication) readOperation[[]services.Act
 	}
 }
 
+// applyActionTemplateRequest is the optional apply body. Older callers send
+// no body; templates that require a Coding agent reject binding_id 0.
+type applyActionTemplateRequest struct {
+	BindingID int `json:"binding_id"`
+}
+
+func decodeOptionalJSON(r *http.Request, target any) error {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return newError(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+	}
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return newError(http.StatusBadRequest, "invalid_request", "Request body is not valid JSON")
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return newError(http.StatusBadRequest, "invalid_request", "Request body must contain one JSON value")
+	}
+	return nil
+}
+
 func applyActionTemplate(actions actionApplication) actionOperation[*services.ApplyToWorkspaceResult] {
 	return func(r *http.Request) (*services.ApplyToWorkspaceResult, error) {
 		user, workspaceID, _, err := actionTarget(r, false)
@@ -43,7 +71,11 @@ func applyActionTemplate(actions actionApplication) actionOperation[*services.Ap
 		if key == "" {
 			return nil, newError(http.StatusBadRequest, "invalid_request", "template_key is required")
 		}
-		result, err := actions.ApplyTemplate(r.Context(), user.ID, workspaceID, auditActor(r, user), key)
+		var input applyActionTemplateRequest
+		if err := decodeOptionalJSON(r, &input); err != nil {
+			return nil, err
+		}
+		result, err := actions.ApplyTemplate(r.Context(), user.ID, workspaceID, auditActor(r, user), key, input.BindingID)
 		return result, actionError(err)
 	}
 }
@@ -226,6 +258,8 @@ func actionError(err error) error {
 	switch {
 	case errors.Is(err, services.ErrActionNotVisible), errors.Is(err, repository.ErrNotFound):
 		return newError(http.StatusNotFound, "not_found", "Action was not found")
+	case errors.Is(err, services.ErrCodingAgentBindingRequired), errors.Is(err, services.ErrCodingAgentBindingInvalid):
+		return newError(http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, services.ErrActionDisabled), errors.Is(err, services.ErrActionDefinitionInvalid), errors.As(err, &validation), errors.As(err, &invalidRequest):
 		return newError(http.StatusBadRequest, "invalid_request", err.Error())
 	default:

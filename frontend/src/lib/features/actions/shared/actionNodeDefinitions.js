@@ -55,6 +55,7 @@ export const actionNodeDefinitions = {
   },
   adjust_labels: { icon: Tag, accent: 'purple', layout: 'step', labelKey: 'adjustLabels' },
   execute_script: { icon: Code, accent: 'teal', layout: 'step', labelKey: 'executeScript' },
+  run_coding_agent: { icon: Bot, accent: 'purple', layout: 'step', labelKey: 'runCodingAgent' },
 };
 
 const triggerLabelKeys = {

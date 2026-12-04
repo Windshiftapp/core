@@ -151,6 +151,11 @@ func (t *TriageRunner) runMulti(ctx context.Context, input RunInput, emit EventS
 	}
 
 	for _, p := range preps {
+		if p.jr.ReadOnly {
+			_ = emit("lifecycle", fmt.Sprintf(`{"phase":"review_only","repo":%q}`, p.jr.Slug))
+			result.Repos = append(result.Repos, RunnerRepoResult{RepoSlug: p.jr.Slug})
+			continue
+		}
 		head, skipped, perr := t.push(ctx, p.out, p.proxyURL, tokenFile)
 		switch {
 		case perr != nil:
@@ -202,6 +207,18 @@ func (t *TriageRunner) prepare(ctx context.Context, jr JobRepo, runID int, proxy
 	}
 	if jr.ContinueBranch != "" {
 		args = append(args, "--continue-branch", jr.ContinueBranch)
+	}
+	if jr.ReadOnly {
+		args = append(args, "--read-only")
+	}
+	if jr.ReviewHeadSHA != "" {
+		args = append(args, "--review-head", jr.ReviewHeadSHA)
+	}
+	if jr.ReviewBaseSHA != "" {
+		args = append(args, "--review-base", jr.ReviewBaseSHA)
+	}
+	if jr.ReviewFetchRef != "" {
+		args = append(args, "--review-fetch-ref", jr.ReviewFetchRef)
 	}
 	if destDir != "" {
 		args = append(args, "--dest-dir", destDir)

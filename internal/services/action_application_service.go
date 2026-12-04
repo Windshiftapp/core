@@ -55,6 +55,9 @@ type ActionTemplateSummary struct {
 	Category    string `json:"category,omitempty"`
 	TriggerType string `json:"trigger_type"`
 	NodeCount   int    `json:"node_count"`
+	// RequiresCodingAgentBinding tells the picker to require a ready Coding
+	// agent selection before applying this template.
+	RequiresCodingAgentBinding bool `json:"requires_coding_agent_binding,omitempty"`
 }
 
 type ActionApplicationService struct {
@@ -78,15 +81,25 @@ func (s *ActionApplicationService) ListTemplates() []ActionTemplateSummary {
 	registry := actiontemplates.Registry()
 	result := make([]ActionTemplateSummary, 0, len(registry))
 	for _, template := range registry {
+		triggerType := template.TriggerType
+		if triggerType == "" && len(template.Triggers) > 0 {
+			triggerType = template.Triggers[0].Type
+		}
 		result = append(result, ActionTemplateSummary{
 			Key: template.Key, Name: template.Name, Description: template.Description,
-			Category: template.Category, TriggerType: string(template.TriggerType), NodeCount: len(template.Nodes),
+			Category: template.Category, TriggerType: string(triggerType), NodeCount: len(template.Nodes),
+			RequiresCodingAgentBinding: template.RequiresCodingAgentBinding,
 		})
 	}
 	return result
 }
 
-func (s *ActionApplicationService) ApplyTemplate(ctx context.Context, userID, workspaceID int, actor AuditActor, key string) (*ApplyToWorkspaceResult, error) {
+func (s *ActionApplicationService) SetCodingAgentBindingResolver(resolver CodingAgentBindingResolver) {
+	s.definitions.SetCodingAgentBindingResolver(resolver)
+	s.templates.SetCodingAgentBindingResolver(resolver)
+}
+
+func (s *ActionApplicationService) ApplyTemplate(ctx context.Context, userID, workspaceID int, actor AuditActor, key string, bindingID int) (*ApplyToWorkspaceResult, error) {
 	if err := s.requireManage(userID, workspaceID); err != nil {
 		return nil, err
 	}
@@ -99,7 +112,7 @@ func (s *ActionApplicationService) ApplyTemplate(ctx context.Context, userID, wo
 		PrimaryActionType: logger.ActionAutomationCreate,
 		PrimaryDetails:    map[string]any{"template_key": key, "context": "from_template"},
 	}
-	result, err := s.templates.ApplyToWorkspace(ctx, key, workspaceID, userID, meta)
+	result, err := s.templates.ApplyToWorkspaceWithBinding(ctx, key, workspaceID, userID, bindingID, meta)
 	if err != nil {
 		return nil, err
 	}

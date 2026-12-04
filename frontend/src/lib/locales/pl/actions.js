@@ -6,7 +6,7 @@ export default {
     preview: {
       notSelected: 'Nie wybrano', notConfigured: 'Nie skonfigurowano', none: 'Brak', clearValue: 'Wyczyść wartość',
       loadingName: 'ładowanie nazwy', unavailableName: 'nazwa niedostępna', status: 'Status', customField: 'Pole niestandardowe',
-      user: 'Użytkownik', team: 'Zespół', capability: 'Funkcja', response: 'Odpowiedź', label: 'Etykieta', linkType: 'Typ powiązania',
+      user: 'Użytkownik', team: 'Zespół', capability: 'Funkcja', binding: 'Agent kodujący', reviewOnly: 'Przegląd tylko do odczytu; bez push, PR i scalania', response: 'Odpowiedź', label: 'Etykieta', linkType: 'Typ powiązania',
       trigger: 'Wyzwalacz', from: 'Z', to: 'Do', field: 'Pole', value: 'Wartość', target: 'Cel', content: 'Treść',
       recipients: 'Odbiorcy', message: 'Wiadomość', operator: 'Operator', relation: 'Relacja', direction: 'Kierunek', scope: 'Zakres',
       mappings: 'Mapowania', title: 'Tytuł', upsertKey: 'Klucz tworzenia lub aktualizacji', name: 'Nazwa', tools: 'Narzędzia', method: 'Metoda',
@@ -70,6 +70,8 @@ export default {
       fromTemplate: 'Z szablonu',
       empty: 'Brak dostępnych szablonów.',
       help: 'Zastosuj gotowy schemat automatyzacji w tej przestrzeni roboczej. Każde zastosowanie tworzy nową akcję, którą możesz później edytować.',
+      bindingHint: 'Wybierz gotowego agenta kodującego, który przegląda powiązane pull requesty.',
+      bindingRequired: 'Wybierz gotowego agenta kodującego, aby zastosować ten szablon.',
       apply: 'Zastosuj',
     },
 
@@ -122,6 +124,7 @@ export default {
       roundRobinAssign: 'Przypisanie rotacyjne',
       createMilestone: 'Utwórz kamień milowy',
       executeScript: 'Uruchom skrypt',
+      runCodingAgent: 'Uruchom agenta kodującego',
       notifyCustomer: 'Powiadom klienta',
       insertCannedResponse: 'Wstaw gotową odpowiedź',
       adjustLabels: 'Dostosuj etykiety',
@@ -199,6 +202,10 @@ export default {
       selectLabels: 'Wybierz etykiety...',
       noLabels: 'Brak etykiet w przestrzeni roboczej.',
       adjustLabelsHint: 'Brakujące etykiety są zgłaszane w dzienniku uruchomień, zamiast powodować błąd akcji.',
+      codingAgent: 'Agent kodujący',
+      selectCodingAgent: 'Wybierz gotowego agenta kodującego...',
+      noCodingAgents: 'W tym obszarze roboczym nie ma gotowego agenta kodującego.',
+      runCodingAgentHint: 'Uruchamia przegląd tylko do odczytu pull requesta, który wywołał akcję. Agent nie może wypychać zmian, otwierać innego pull requesta ani scalać.',
       includeLink: 'Dołącz link do elementu',
       // Konfiguracja aktualizacji zasobu
       sourceAssetField: 'Pole zasobu w elemencie',

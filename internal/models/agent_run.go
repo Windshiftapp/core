@@ -97,6 +97,51 @@ type RunTrigger struct {
 	// ContinueCommentID identifies the SCM comment, not the Windshift comment.
 	ContinueCommentID int64 `json:"continue_comment_id,omitempty"`
 	ContinueEventID   int64 `json:"continue_event_id,omitempty"`
+	// Review is set for review-only runs started by the run_coding_agent
+	// action node. It carries the immutable PR revision the run reviews and
+	// the dedup/audit scope the post-run comment is keyed by.
+	Review *ReviewRunSpec `json:"review,omitempty"`
+}
+
+// ReviewRunSpec identifies the pull request revision a review-only run covers.
+// ActionID and item/repository/PR/revision form the durable dedup key: one
+// advisory review per action and revision.
+type ReviewRunSpec struct {
+	ActionID              int    `json:"action_id"`
+	ExecutionLogID        int    `json:"execution_log_id,omitempty"`
+	ItemID                int    `json:"item_id"`
+	WorkspaceRepositoryID int    `json:"workspace_repository_id"`
+	RepoSlug              string `json:"repo_slug"`
+	PRNumber              int    `json:"pr_number"`
+	PRTitle               string `json:"pr_title,omitempty"`
+	PRURL                 string `json:"pr_url,omitempty"`
+	BaseBranch            string `json:"base_branch,omitempty"`
+	HeadBranch            string `json:"head_branch,omitempty"`
+	BaseSHA               string `json:"base_sha"`
+	HeadSHA               string `json:"head_sha"`
+}
+
+// AgentPRReview is the durable dispatch/dedup record for one review-only run.
+// A unique (action, item, repository, PR, head revision) key makes overlapping
+// triggers, duplicate deliveries, and retries converge on a single review.
+type AgentPRReview struct {
+	ID                    int       `json:"id"`
+	WorkspaceID           int       `json:"workspace_id"`
+	ActionID              int       `json:"action_id"`
+	ExecutionLogID        int       `json:"execution_log_id,omitempty"`
+	ItemID                int       `json:"item_id"`
+	WorkspaceRepositoryID int       `json:"workspace_repository_id"`
+	RepoSlug              string    `json:"repo_slug"`
+	PRNumber              int       `json:"pr_number"`
+	BaseSHA               string    `json:"base_sha"`
+	HeadSHA               string    `json:"head_sha"`
+	AgentRunID            *int      `json:"agent_run_id,omitempty"`
+	Status                string    `json:"status"`
+	CommentID             *int      `json:"comment_id,omitempty"`
+	LastError             string    `json:"last_error,omitempty"`
+	Attempts              int       `json:"attempts"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
 }
 
 func (t *RunTrigger) HasInstruction() bool {
@@ -105,6 +150,11 @@ func (t *RunTrigger) HasInstruction() bool {
 
 func (t *RunTrigger) IsContinuation() bool {
 	return t != nil && strings.TrimSpace(t.ContinueHeadBranch) != ""
+}
+
+// IsReview reports whether this trigger starts a review-only run.
+func (t *RunTrigger) IsReview() bool {
+	return t != nil && t.Review != nil
 }
 
 // AgentRunEvent records one execution or orchestration event.

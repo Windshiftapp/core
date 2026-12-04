@@ -220,6 +220,15 @@ func (as *ActionService) SetContainerService(cs *ContainerService) {
 	as.containerService = cs
 }
 
+// SetCodingAgentReviewDispatcher wires the review-only run node added by
+// WI-2596. A nil dispatcher leaves the node unregistered (setup validation
+// rejects saving one, but cached pre-existing actions fail at runtime).
+func (as *ActionService) SetCodingAgentReviewDispatcher(dispatcher ReviewDispatcher) {
+	if dispatcher != nil {
+		as.RegisterNodeExecutor(NewRunCodingAgentNodeExecutor(dispatcher))
+	}
+}
+
 // SetAssetNodeServices registers asset executors with the shared asset
 // mutation service and permission checker used by the asset API.
 func (as *ActionService) SetAssetNodeServices(assetService *AssetService, permissions AssetSetPermissionChecker) {

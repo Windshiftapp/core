@@ -3,17 +3,28 @@
   import ModalHeader from '../../dialogs/ModalHeader.svelte';
   import IconMessageChatbot from '@tabler/icons-svelte-runes/icons/message-chatbot';
   import { actionTemplates } from '../../api/actions.js';
+  import { agentBindings } from '../../api/agentBindings.js';
   import { t } from '../../stores/i18n.svelte.js';
   import Button from '../../components/Button.svelte';
+  import Select from '../../components/Select.svelte';
 
   /** @type {{ workspaceId: number, onclose?: () => void, onapplied?: (result: any) => void }} */
   let { workspaceId, onclose, onapplied } = $props();
 
-  /** @type {{ key: string, name: string, description?: string, category?: string, trigger_type: string, node_count: number }[]} */
+  /** @type {{ key: string, name: string, description?: string, category?: string, trigger_type: string, node_count: number, requires_coding_agent_binding?: boolean }[]} */
   let templates = $state([]);
+  let bindings = $state([]);
+  let selectedBindings = $state({});
   let loading = $state(true);
   let applyingKey = $state(/** @type {string | null} */ (null));
   let error = $state(/** @type {string | null} */ (null));
+
+  let readyCodingAgents = $derived(bindings.filter(
+    (binding) => binding.profile_type === 'coding' && binding.lifecycle === 'ready'
+  ));
+  let visibleTemplates = $derived(templates.filter(
+    (template) => !template.requires_coding_agent_binding || readyCodingAgents.length > 0
+  ));
 
   $effect(() => {
     void loadTemplates();
@@ -23,7 +34,22 @@
     loading = true;
     error = null;
     try {
-      templates = await actionTemplates.list();
+      const [templateList, bindingList] = await Promise.all([
+        actionTemplates.list(),
+        agentBindings.listForWorkspace(workspaceId).catch(() => []),
+      ]);
+      templates = templateList || [];
+      bindings = bindingList || [];
+      const ready = bindings.filter(
+        (binding) => binding.profile_type === 'coding' && binding.lifecycle === 'ready'
+      );
+      const defaults = {};
+      for (const template of templates) {
+        if (template.requires_coding_agent_binding) {
+          defaults[template.key] = ready[0]?.id ? String(ready[0].id) : '';
+        }
+      }
+      selectedBindings = defaults;
     } catch (e) {
       error = e?.message || 'Failed to load templates';
     } finally {
@@ -31,11 +57,32 @@
     }
   }
 
-  async function applyTemplate(key) {
-    applyingKey = key;
+  function bindingOptions() {
+    if (readyCodingAgents.length === 0) {
+      return [{ value: '', label: t('actions.config.noCodingAgents') }];
+    }
+    return [
+      { value: '', label: t('actions.config.selectCodingAgent') },
+      ...readyCodingAgents.map((binding) => ({
+        value: String(binding.id),
+        label: binding.name || binding.handle || `#${binding.id}`,
+      })),
+    ];
+  }
+
+  function canApply(template) {
+    return !template.requires_coding_agent_binding || Number(selectedBindings[template.key]) > 0;
+  }
+
+  async function applyTemplate(template) {
+    applyingKey = template.key;
     error = null;
     try {
-      const result = await actionTemplates.apply(workspaceId, key);
+      const result = await actionTemplates.apply(
+        workspaceId,
+        template.key,
+        template.requires_coding_agent_binding ? Number(selectedBindings[template.key]) : undefined
+      );
       onapplied?.(result);
       onclose?.();
     } catch (e) {
@@ -56,14 +103,14 @@
       <div class="state">{t('common.loading', 'Loading...')}</div>
     {:else if error}
       <div class="state error">{error}</div>
-    {:else if templates.length === 0}
+    {:else if visibleTemplates.length === 0}
       <div class="state">{t('actions.templates.empty', 'No templates available.')}</div>
     {:else}
       <p class="text-sm mb-4" style="color: var(--ds-text-subtle);">
         {t('actions.templates.help', 'Apply a blueprint to this workspace. Each apply creates a new action you can edit.')}
       </p>
       <div class="template-list">
-        {#each templates as tmpl (tmpl.key)}
+        {#each visibleTemplates as tmpl (tmpl.key)}
           <div class="template-card">
             <div class="template-meta">
               <h4 class="template-name">{tmpl.name}</h4>
@@ -74,14 +121,33 @@
             {#if tmpl.description}
               <p class="description">{tmpl.description}</p>
             {/if}
+            {#if tmpl.requires_coding_agent_binding}
+              <div class="binding">
+                <label for={`action-template-binding-${tmpl.key}`} class="binding-label">
+                  {t('actions.templates.bindingHint')}
+                </label>
+                <Select
+                  id={`action-template-binding-${tmpl.key}`}
+                  options={bindingOptions()}
+                  value={selectedBindings[tmpl.key] || ''}
+                  onchange={(value) => {
+                    selectedBindings = { ...selectedBindings, [tmpl.key]: value };
+                  }}
+                  size="small"
+                />
+                {#if !canApply(tmpl)}
+                  <p class="binding-error">{t('actions.templates.bindingRequired')}</p>
+                {/if}
+              </div>
+            {/if}
             <div class="footer">
               <span class="trigger">Trigger: <code>{tmpl.trigger_type}</code></span>
               <Button
                 variant="primary"
                 size="sm"
-                disabled={applyingKey !== null}
+                disabled={applyingKey !== null || !canApply(tmpl)}
                 dataTestid={`action-template-apply-${tmpl.key}`}
-                onclick={() => applyTemplate(tmpl.key)}
+                onclick={() => applyTemplate(tmpl)}
               >
                 {applyingKey === tmpl.key ? t('common.applying', 'Applying...') : t('actions.templates.apply', 'Apply')}
               </Button>
@@ -148,6 +214,20 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-size: 11px;
+  }
+  .binding {
+    margin: 8px 0 12px;
+  }
+  .binding-label {
+    display: block;
+    font-size: 12px;
+    color: var(--ds-text-subtle);
+    margin-bottom: 4px;
+  }
+  .binding-error {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--ds-text-danger);
   }
   .state {
     padding: 24px;

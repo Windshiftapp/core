@@ -24,6 +24,8 @@ export default {
       fromTemplate: 'A partir do modelo',
       empty: 'Nenhum modelo disponível.',
       help: 'Aplique um modelo de automação a este espaço de trabalho. Cada aplicação cria uma nova ação que você pode editar depois.',
+      bindingHint: 'Escolha o agente de código pronto que revisa as pull requests vinculadas.',
+      bindingRequired: 'Selecione um agente de código pronto para aplicar este modelo.',
       apply: 'Aplicar',
     },
 
@@ -63,6 +65,7 @@ export default {
       roundRobinAssign: 'Atribuir em rodízio',
       createMilestone: 'Criar marco',
       executeScript: 'Executar script',
+      runCodingAgent: 'Executar agente de código',
     },
 
     aiUpdated: 'Ação atualizada pela IA',

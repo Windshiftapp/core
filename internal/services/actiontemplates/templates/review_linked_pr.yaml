@@ -1,0 +1,33 @@
+key: review_linked_pr
+name: Review linked pull requests with a coding agent
+description: |
+  When a pull request is linked to a work item or its head revision changes,
+  queue a review-only coding-agent run for that exact revision. The agent
+  inspects the PR diff in a read-only checkout and posts an advisory review on
+  the work item identifying the PR, the reviewed commit, and concrete findings.
+  It cannot push, open another pull request, or merge.
+category: Coding agents
+requires_coding_agent_binding: true
+triggers:
+  - type: scm_pr_linked
+    config: {}
+  - type: scm_pr_head_updated
+    config: {}
+nodes:
+  - id: trigger
+    node_type: trigger
+    node_config: {}
+    position:
+      x: 0
+      y: 0
+  - id: review
+    node_type: run_coding_agent
+    node_config:
+      binding_id: 0
+    position:
+      x: 280
+      y: 0
+edges:
+  - source_node_id: trigger
+    target_node_id: review
+    edge_type: default

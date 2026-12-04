@@ -180,7 +180,8 @@ func findExistingEquivalentAction(repo *repository.ActionRepository, workspaceID
 }
 
 type capabilityResolverForEnv struct {
-	repo *repository.ActionRepository
+	repo     *repository.ActionRepository
+	bindings *repository.WorkspaceAgentBindingRepository
 }
 
 func (c capabilityResolverForEnv) HasCapability(workspaceID, capabilityID int) bool {
@@ -199,6 +200,17 @@ func (c capabilityResolverForEnv) HasCapabilityOfType(workspaceID, capabilityID 
 	}
 	scoped, err := c.repo.IsCapabilityScopedToWorkspace(capabilityID, workspaceID)
 	return err == nil && scoped
+}
+
+func (c capabilityResolverForEnv) HasReadyCodingAgent(workspaceID, bindingID int) bool {
+	if c.bindings == nil || workspaceID <= 0 || bindingID <= 0 {
+		return false
+	}
+	binding, err := c.bindings.Get(context.Background(), bindingID)
+	if err != nil || binding == nil || binding.WorkspaceID != workspaceID {
+		return false
+	}
+	return binding.ProfileType == models.AgentProfileCoding && binding.Lifecycle == models.AgentLifecycleReady
 }
 
 type describeActionCatalogArgs struct {
@@ -363,7 +375,7 @@ func init() {
 			if !ok {
 				return map[string]string{"error": "permission denied"}, nil
 			}
-			resolver := capabilityResolverForEnv{repo: repository.NewActionRepository(env.DB)}
+			resolver := capabilityResolverForEnv{repo: repository.NewActionRepository(env.DB), bindings: repository.NewWorkspaceAgentBindingRepository(env.DB)}
 			errs := actioncatalog.Validate(actioncatalog.Default(), args.Action.toDefinition(), args.WorkspaceID, resolver)
 			if errs == nil {
 				errs = actioncatalog.ValidationErrors{}
@@ -392,7 +404,7 @@ func init() {
 			}
 			def := args.Action.toDefinition()
 			repo := repository.NewActionRepository(env.DB)
-			resolver := capabilityResolverForEnv{repo: repo}
+			resolver := capabilityResolverForEnv{repo: repo, bindings: repository.NewWorkspaceAgentBindingRepository(env.DB)}
 			if errs := actioncatalog.Validate(actioncatalog.Default(), def, args.WorkspaceID, resolver); len(errs) > 0 {
 				return map[string]any{"error": errs[0].Message, "validation_errors": errs}, nil
 			}
@@ -526,7 +538,7 @@ func init() {
 			}
 
 			def := args.Action.toDefinition()
-			resolver := capabilityResolverForEnv{repo: repo}
+			resolver := capabilityResolverForEnv{repo: repo, bindings: repository.NewWorkspaceAgentBindingRepository(env.DB)}
 			if errs := actioncatalog.Validate(actioncatalog.Default(), def, args.WorkspaceID, resolver); len(errs) > 0 {
 				return map[string]any{"error": errs[0].Message, "validation_errors": errs}, nil
 			}
