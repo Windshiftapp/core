@@ -17,6 +17,7 @@
   import AlertBox from '../components/AlertBox.svelte';
   import Panel from '../components/Panel.svelte';
   import { getSecuritySettings } from '../api/admin.js';
+  import { invalidateExtensions } from '../stores/extensions.svelte.js';
   import { fetchAPI } from '../api/core.js';
   import { t } from '../stores/i18n.svelte.js';
   import { surfaceError } from '../stores/toasts.svelte.js';
@@ -178,6 +179,7 @@
       selectedFile = null;
       selectedManifest = null;
       selectedLicense = null;
+      invalidateExtensions();
       await loadPlugins();
 
       setTimeout(() => {
@@ -196,6 +198,7 @@
         method: 'PUT',
         body: JSON.stringify({ enabled: !plugin.enabled })
       });
+      invalidateExtensions();
       await loadPlugins();
     } catch (err) {
       surfaceError(err, { context: `togglePlugin:${plugin.name}` });
@@ -209,6 +212,7 @@
       });
 
       successMessage = t('settings.modules.pluginReloadedSuccess', { name: plugin.name });
+      invalidateExtensions();
       await loadPlugins();
       setTimeout(() => successMessage = '', 3000);
     } catch (err) {
@@ -232,6 +236,7 @@
       });
 
       successMessage = t('settings.modules.pluginDeletedSuccess', { name: plugin.name });
+      invalidateExtensions();
       await loadPlugins();
       setTimeout(() => successMessage = '', 3000);
     } catch (err) {
