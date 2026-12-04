@@ -20,13 +20,12 @@ export const setup = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  updateWizardState: (nextStep, repositoryIds = null, workspaceId = null) =>
+  updateWizardState: (nextStep, repositoryIds = null) =>
     fetchAPI('/admin/setup-wizard', {
       method: 'POST',
       body: JSON.stringify({
         next_step: nextStep,
         ...(repositoryIds ? { repository_ids: repositoryIds } : {}),
-        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       }),
     }),
 };

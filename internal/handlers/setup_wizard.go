@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -41,7 +42,6 @@ type setupWizardState struct {
 
 type setupWizardUpdate struct {
 	NextStep      string   `json:"next_step"`
-	WorkspaceID   int      `json:"workspace_id,omitempty"`
 	RepositoryIDs []string `json:"repository_ids"`
 }
 
@@ -64,13 +64,32 @@ type setupWorkspaceRequest struct {
 	Description string `json:"description"`
 }
 
+// errSetupWorkspaceClaimed tells a concurrent finish request that another
+// request already owns the setup workspace; the loser rolls back its own
+// creation and reports the winner's ID.
+var errSetupWorkspaceClaimed = errors.New("setup workspace already claimed")
+
+// writeSetupWorkspaceIDTx claims the wizard marker only while it is empty. A
+// concurrent creation that loses the claim sees zero affected rows and rolls
+// back its workspace instead of overwriting the winner.
 func writeSetupWorkspaceIDTx(ctx context.Context, tx database.Tx, workspaceID int) error {
-	_, err := tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO system_settings (key, value, value_type, description, category)
 		VALUES ('setup_workspace_id', ?, 'string', 'Workspace created by the setup assistant', 'setup')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+		WHERE system_settings.value IS NULL OR system_settings.value = ''
 	`, strconv.Itoa(workspaceID))
-	return err
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return errSetupWorkspaceClaimed
+	}
+	return nil
 }
 
 func (h *SetupHandler) setupWorkspaceID() (int, error) {
@@ -78,9 +97,15 @@ func (h *SetupHandler) setupWorkspaceID() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	id, err := strconv.Atoi(raw)
-	if err != nil || id <= 0 {
+	if raw == "" {
 		return 0, nil
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid setup workspace id %q: %w", raw, err)
+	}
+	if id <= 0 {
+		return 0, fmt.Errorf("invalid setup workspace id %q", raw)
 	}
 	return id, nil
 }
@@ -127,6 +152,14 @@ func (h *SetupHandler) CreateSetupWizardWorkspace(w http.ResponseWriter, r *http
 		AfterCreateTx: writeSetupWorkspaceIDTx,
 	})
 	if err != nil {
+		if errors.Is(err, errSetupWorkspaceClaimed) {
+			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 && h.setupWorkspaceExists(id) {
+				respondJSONOK(w, map[string]any{"id": id})
+				return
+			}
+			respondInternalError(w, r, err)
+			return
+		}
 		if errors.Is(err, repository.ErrDuplicateEntry) {
 			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 && h.setupWorkspaceExists(id) {
 				respondJSONOK(w, map[string]any{"id": id})
@@ -265,12 +298,6 @@ func (h *SetupHandler) UpdateSetupWizardState(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if err := h.writeSetting("setup_github_repo_ids", string(raw)); err != nil {
-			respondInternalError(w, r, err)
-			return
-		}
-	}
-	if req.WorkspaceID > 0 {
-		if err := h.writeSetting("setup_workspace_id", strconv.Itoa(req.WorkspaceID)); err != nil {
 			respondInternalError(w, r, err)
 			return
 		}

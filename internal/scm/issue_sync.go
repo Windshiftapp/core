@@ -1011,12 +1011,22 @@ func (s *IssueSyncService) backfillPendingIssueComments(ctx context.Context, pro
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("backfill interrupted: %w", err)
 		}
-		currentlyEligible, eligibilityErr := s.issueEligible(ctx, provider, config, owner, repo, row.number, eligible)
-		if eligibilityErr != nil {
-			backfillErrs = append(backfillErrs, fmt.Errorf("issue #%d: %w", row.number, eligibilityErr))
+		issue, issueErr := provider.GetIssue(ctx, owner, repo, row.number)
+		if errors.Is(issueErr, ErrNotFound) {
+			if clearErr := s.clearCommentBackfillPending(ctx, row.syncItemID); clearErr != nil {
+				backfillErrs = append(backfillErrs, fmt.Errorf("issue #%d: %w", row.number, clearErr))
+			}
 			continue
 		}
-		if !currentlyEligible {
+		if issueErr != nil {
+			backfillErrs = append(backfillErrs, fmt.Errorf("issue #%d: %w", row.number, issueErr))
+			continue
+		}
+		matches := !issue.IsPullRequest && issueMatchesFilter(config, issue)
+		if eligible != nil {
+			eligible[row.number] = matches
+		}
+		if !matches {
 			continue
 		}
 		unlock := s.lockIssue(config.ID, row.number)
