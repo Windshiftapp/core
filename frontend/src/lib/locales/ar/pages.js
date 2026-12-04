@@ -37,8 +37,6 @@ export default {
       "restoreError": "فشل في استعادة المراجعة."
     },
     "pageLoading": "تحميل الصفحة...",
-    "emptyPaneTitle": "صفحات المعرفة",
-    "emptyPaneDescription": "حدد صفحة من الشجرة، أو أنشئ واحدة للبدء.",
     "titlePlaceholder": "بدون عنوان",
     "editorPlaceholder": "ابدأ الكتابة...",
     "tocHeading": "في هذه الصفحة",

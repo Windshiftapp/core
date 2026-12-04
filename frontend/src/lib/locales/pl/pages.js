@@ -51,8 +51,12 @@ export default {
 
     // Panel strony
     pageLoading: 'Ładowanie strony…',
-    emptyPaneTitle: 'Strony wiedzy',
-    emptyPaneDescription: 'Wybierz stronę z drzewa lub utwórz nową, aby rozpocząć.',
+    overviewHeading: 'Ostatnio zaktualizowane',
+    overviewDescription: 'Wróć do stron, nad którymi pracujesz.',
+    overviewUpdated: 'Ostatnia aktualizacja {time}',
+    overviewError: 'Nie udało się załadować stron',
+    overviewEmptyTitle: 'Brak stron',
+    overviewEmptyDescription: 'Utwórz pierwszą stronę za pomocą przycisku + na pasku bocznym.',
     titlePlaceholder: 'Bez tytułu',
     editorPlaceholder: 'Zacznij pisać…',
     tocHeading: 'Na tej stronie',

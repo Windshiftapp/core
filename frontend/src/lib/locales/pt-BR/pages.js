@@ -37,8 +37,6 @@ export default {
       "restoreError": "Falha ao restaurar a revisão."
     },
     "pageLoading": "Carregando página…",
-    "emptyPaneTitle": "Páginas de conhecimento",
-    "emptyPaneDescription": "Selecione uma página na árvore ou crie uma para começar.",
     "titlePlaceholder": "Sem título",
     "editorPlaceholder": "Comece a escrever…",
     "tocHeading": "Nesta página",

@@ -46,8 +46,6 @@ export default {
 
     // Page pane
     pageLoading: 'Caricamento della pagina…',
-    emptyPaneTitle: 'Pagine della knowledge base',
-    emptyPaneDescription: 'Seleziona una pagina dall’albero oppure creane una per iniziare.',
     titlePlaceholder: 'Senza titolo',
     editorPlaceholder: 'Inizia a scrivere…',
     tocHeading: 'In questa pagina',

@@ -23,7 +23,7 @@
     canEditPage = false,
     menuItems = [],
     mode = $bindable('edit'),
-    canvasExpanded = $bindable(false),
+    canvasExpanded = $bindable(true),
     title = '',
     titleInputEl = $bindable(null),
     PageTitleIcon = null,
@@ -47,8 +47,30 @@
     }`;
 </script>
 
-<div class="flex flex-col items-stretch gap-4 px-(--page-gutter) pt-3">
-  <div class="-mr-(--page-gutter) ml-auto flex flex-wrap items-center justify-end gap-2">
+<div class="flex w-full items-center gap-3 px-(--page-gutter) pt-3">
+  <div class="flex min-w-0 flex-1 items-start gap-2.5">
+    {#if PageTitleIcon}
+      <PageTitleIcon
+        size={22}
+        class="mt-[0.35rem] shrink-0"
+        style="color: {pageTitleIconColor};"
+        aria-hidden="true"
+      />
+    {/if}
+    <textarea
+      id="page-title-input"
+      bind:this={titleInputEl}
+      class="block w-full min-w-0 flex-1 resize-none overflow-hidden bg-transparent p-0 text-[1.75rem] leading-[1.2] font-bold text-ds-text outline-none [overflow-wrap:anywhere]"
+      rows={1}
+      value={title}
+      oninput={onTitleInput}
+      onkeydown={onTitleKeydown}
+      placeholder={t('pages.titlePlaceholder')}
+      disabled={!canEditPage}
+      use:autoGrow={title}
+    ></textarea>
+  </div>
+  <div class="-mr-(--page-gutter) flex shrink-0 flex-wrap items-center justify-end gap-2">
     {#if statusLabel && mode === 'edit' && canEditPage}
       <span
         class="min-w-16 text-right text-xs {saveStatus === 'error'
@@ -133,30 +155,5 @@
         triggerTestid="page-toolbar-kebab"
       />
     {/if}
-  </div>
-  <div class="flex w-full min-w-0 items-start gap-2.5">
-    {#if PageTitleIcon}
-      <PageTitleIcon
-        size={22}
-        class="mt-[0.35rem] shrink-0"
-        style="color: {pageTitleIconColor};"
-        aria-hidden="true"
-      />
-    {/if}
-    <!-- The title wraps instead of scrolling inside a single-line field, so
-         long titles are never clipped in edit or read mode. autoGrow keeps
-         the textarea sized to its content. -->
-    <textarea
-      id="page-title-input"
-      bind:this={titleInputEl}
-      class="block w-full min-w-0 flex-1 resize-none overflow-hidden bg-transparent p-0 text-[1.75rem] leading-[1.2] font-bold text-ds-text outline-none [overflow-wrap:anywhere]"
-      rows={1}
-      value={title}
-      oninput={onTitleInput}
-      onkeydown={onTitleKeydown}
-      placeholder={t('pages.titlePlaceholder')}
-      disabled={!canEditPage}
-      use:autoGrow={title}
-    ></textarea>
   </div>
 </div>

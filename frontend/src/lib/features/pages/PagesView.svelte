@@ -5,12 +5,12 @@
   import PageEditor from './PageEditor.svelte';
   import PageToolbar from './PageToolbar.svelte';
   import PageLabelsRow from './PageLabelsRow.svelte';
+  import PagesOverview from './PagesOverview.svelte';
   import PageToc from './PageToc.svelte';
   import PagePermissionsDialog from './PagePermissionsDialog.svelte';
   import PageMoveDialog from './PageMoveDialog.svelte';
   import PagesHistoryDrawer from './PagesHistoryDrawer.svelte';
   import { workspaceIconMap } from '../../utils/icons.js';
-  import Book from '@tabler/icons-svelte-runes/icons/book';
   import { parseMarkdownHeadings, slugify } from './markdownToc.js';
   import { confirm } from '../../composables/useConfirm.js';
   import { t } from '../../stores/i18n.svelte.js';
@@ -89,7 +89,7 @@
   // table of contents on the right. Resets to 'edit' when the route
   // changes — writing-first default matches Confluence/Notion.
   let mode = $state('edit');
-  let canvasExpanded = $state(false);
+  let canvasExpanded = $state(true);
 
   let headings = $derived(parseMarkdownHeadings(draftContent));
 
@@ -598,11 +598,7 @@
   {/if}
 
   {#if !selectedPage && !loadingPage}
-    <div class="mx-auto flex max-w-[880px] flex-col items-start gap-2 px-12 py-8 text-ds-text-subtle">
-      <Book size={48} color="var(--ds-text-subtle)" />
-      <h1 class="mt-2 mb-1 text-xl text-ds-text">{t('pages.emptyPaneTitle')}</h1>
-      <p class="m-0">{t('pages.emptyPaneDescription')}</p>
-    </div>
+    <PagesOverview {workspaceId} />
   {:else if loadingPage}
     <p class="mx-auto max-w-[880px] p-4 px-12 text-[0.875rem] text-ds-text-subtle">
       {t('pages.pageLoading')}
@@ -623,9 +619,6 @@
           : t('pages.publiclyViewableBanner')}
       </div>
     {/if}
-    <!-- Keep the complete document inside the pane's scrollable canvas.
-         Above the 1281px viewport the frame centers at 75% pane width
-         unless the user widens the canvas. -->
     <div
       class="mx-auto flex w-full flex-col gap-4 [flex:1_0_auto] {canvasExpanded
         ? 'max-w-none'

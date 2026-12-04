@@ -51,8 +51,12 @@ export default {
 
     // Page pane
     pageLoading: 'Pagina laden…',
-    emptyPaneTitle: "Kennisbankpagina's",
-    emptyPaneDescription: 'Selecteer een pagina in de boomstructuur of maak er een aan om te beginnen.',
+    overviewHeading: 'Onlangs bijgewerkt',
+    overviewDescription: 'Ga terug naar de pagina’s waaraan u hebt gewerkt.',
+    overviewUpdated: 'Laatst bijgewerkt {time}',
+    overviewError: 'Pagina’s laden mislukt',
+    overviewEmptyTitle: 'Nog geen pagina’s',
+    overviewEmptyDescription: 'Maak uw eerste pagina met de +-knop in de zijbalk.',
     titlePlaceholder: 'Naamloos',
     editorPlaceholder: 'Begin met schrijven…',
     tocHeading: 'Op deze pagina',

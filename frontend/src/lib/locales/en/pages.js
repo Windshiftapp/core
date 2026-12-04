@@ -51,12 +51,17 @@ export default {
 
     // Page pane
     pageLoading: 'Loading page…',
-    emptyPaneTitle: 'Knowledge Pages',
-    emptyPaneDescription: 'Select a page from the tree, or create one to get started.',
     titlePlaceholder: 'Untitled',
     editorPlaceholder: 'Start writing…',
     tocHeading: 'On this page',
     tocAriaLabel: 'Table of contents',
+
+    overviewHeading: 'Recently updated',
+    overviewDescription: 'Jump back into the pages you have been working on.',
+    overviewUpdated: 'Last updated {time}',
+    overviewError: 'Failed to load pages',
+    overviewEmptyTitle: 'No pages yet',
+    overviewEmptyDescription: 'Create your first page with the + button in the sidebar.',
 
     // Action buttons on the open page
     save: 'Save',

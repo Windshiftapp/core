@@ -34,8 +34,6 @@ export default {
       "restoreError": "개정을 복원하지 못했습니다."
     },
     "pageLoading": "페이지 불러오는 중…",
-    "emptyPaneTitle": "지식 페이지",
-    "emptyPaneDescription": "트리에서 페이지를 선택하거나 새로 만들어 시작하세요.",
     "titlePlaceholder": "제목 없음",
     "editorPlaceholder": "작성 시작…",
     "tocHeading": "이 페이지의 내용",
