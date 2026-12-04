@@ -1671,6 +1671,7 @@ type githubPullRequest struct {
 	} `json:"head"`
 	Base struct {
 		Ref string `json:"ref"`
+		SHA string `json:"sha"`
 	} `json:"base"`
 	User      githubUser `json:"user"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -1698,6 +1699,7 @@ func (pr githubPullRequest) toPullRequest() PullRequest {
 		HeadRepo:   pr.Head.Repo.FullName,
 		HeadSHA:    pr.Head.SHA,
 		BaseBranch: pr.Base.Ref,
+		BaseSHA:    pr.Base.SHA,
 		IsMerged:   pr.Merged || pr.MergedAt != nil,
 		IsDraft:    pr.Draft,
 		Author:     pr.User.toUser(),

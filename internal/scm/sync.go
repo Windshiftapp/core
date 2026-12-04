@@ -787,16 +787,36 @@ func (s *SyncService) processPullRequest(ctx context.Context, provider Provider,
 
 		emitLinked := shouldEmitPRLinkEvent(pr, lastSyncedAt, now)
 		emitMerged := shouldEmitPRMergeEvent(pr, lastSyncedAt, now)
-		created, becameMerged, err := s.upsertPullRequestSCMLink(ctx, itemID, repoID,
-			strconv.Itoa(pr.Number), pr.URL, pr.Title, state, pr.Author.ID, pr.Author.Name, string(key.Source),
-			s.prLinkedEvent(workspaceID, itemID, repoID, owner, repo, pr),
-			s.prMergedEvent(workspaceID, itemID, repoID, owner, repo, pr), emitLinked, emitMerged)
+		emitHead := pr.State == "open" && !pr.IsDraft
+		created, becameMerged, headUpdated, err := s.upsertPullRequestSCMLink(ctx, prLinkObservation{
+			ItemID:           itemID,
+			RepoID:           repoID,
+			ExternalID:       strconv.Itoa(pr.Number),
+			ExternalURL:      pr.URL,
+			Title:            pr.Title,
+			State:            state,
+			AuthorExternalID: pr.Author.ID,
+			AuthorName:       pr.Author.Name,
+			DetectionSource:  string(key.Source),
+			HeadSHA:          pr.HeadSHA,
+			BaseSHA:          pr.BaseSHA,
+			IsDraft:          pr.IsDraft,
+			LinkedEvent:      s.prLinkedEvent(workspaceID, itemID, repoID, owner, repo, pr),
+			MergedEvent:      s.prMergedEvent(workspaceID, itemID, repoID, owner, repo, pr),
+			HeadEvent:        s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, pr),
+			EmitLinked:       emitLinked,
+			EmitMerged:       emitMerged,
+			EmitHead:         emitHead,
+		})
 		if err != nil {
 			observationErrs = append(observationErrs, fmt.Errorf("persist PR %d observation for item %d: %w", pr.Number, itemID, err))
 			continue
 		}
 		if created && emitLinked && s.durableActionEvents == nil {
 			linkedItems[itemID] = true
+		}
+		if headUpdated && s.durableActionEvents == nil {
+			s.emitPRHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, pr)
 		}
 		if becameMerged && !created {
 			liveMerge = true
@@ -1175,74 +1195,109 @@ func (s *SyncService) upsertItemSCMLink(ctx context.Context, itemID, repoID int,
 	return err
 }
 
+// prLinkObservation carries one pull-request link upsert. The link row stores
+// the PR's head/base revisions and draft state so a later sync can detect a new
+// head (including a force push) or a draft becoming ready.
+type prLinkObservation struct {
+	ItemID           int
+	RepoID           int
+	ExternalID       string
+	ExternalURL      string
+	Title            string
+	State            models.SCMLinkState
+	AuthorExternalID string
+	AuthorName       string
+	DetectionSource  string
+	HeadSHA          string
+	BaseSHA          string
+	IsDraft          bool
+	LinkedEvent      *models.ActionEvent
+	MergedEvent      *models.ActionEvent
+	HeadEvent        *models.ActionEvent
+	EmitLinked       bool
+	EmitMerged       bool
+	EmitHead         bool
+}
+
 func (s *SyncService) upsertPullRequestSCMLink(
 	ctx context.Context,
-	itemID, repoID int,
-	externalID, externalURL, title string,
-	state models.SCMLinkState,
-	authorExternalID, authorName, detectionSource string,
-	linkedEvent, mergedEvent *models.ActionEvent,
-	emitLinked, emitMerged bool,
-) (created, becameMerged bool, err error) {
+	obs prLinkObservation,
+) (created, becameMerged, headUpdated bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, false, fmt.Errorf("begin PR link observation: %w", err)
+		return false, false, false, fmt.Errorf("begin PR link observation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var existingID int
 	var previousState models.SCMLinkState
+	var previousHeadSHA sql.NullString
+	var previousDraft sql.NullBool
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, state FROM item_scm_links
+		SELECT id, state, head_sha, is_draft FROM item_scm_links
 		WHERE item_id = ? AND workspace_repository_id = ? AND link_type = ? AND external_id = ?
-	`, itemID, repoID, models.SCMLinkTypePullRequest, externalID).Scan(&existingID, &previousState)
+	`, obs.ItemID, obs.RepoID, models.SCMLinkTypePullRequest, obs.ExternalID).Scan(&existingID, &previousState, &previousHeadSHA, &previousDraft)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		created = true
-		becameMerged = state == models.SCMLinkStateMerged
+		becameMerged = obs.State == models.SCMLinkStateMerged
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO item_scm_links (
 				item_id, workspace_repository_id, link_type, external_id,
-				external_url, title, state, author_external_id, author_name, detection_source
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, itemID, repoID, models.SCMLinkTypePullRequest, externalID, externalURL, title, state, authorExternalID, authorName, detectionSource)
+				external_url, title, state, author_external_id, author_name, detection_source,
+				head_sha, base_sha, is_draft
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, obs.ItemID, obs.RepoID, models.SCMLinkTypePullRequest, obs.ExternalID, obs.ExternalURL, obs.Title, obs.State, obs.AuthorExternalID, obs.AuthorName, obs.DetectionSource, obs.HeadSHA, obs.BaseSHA, obs.IsDraft)
 		if err != nil {
-			return false, false, err
+			return false, false, false, err
 		}
-		if emitLinked && s.durableActionEvents != nil {
-			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, linkedEvent); err != nil {
-				return false, false, err
+		if obs.EmitLinked && s.durableActionEvents != nil {
+			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, obs.LinkedEvent); err != nil {
+				return false, false, false, err
 			}
 		}
-		if becameMerged && emitMerged && s.durableActionEvents != nil {
-			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, mergedEvent); err != nil {
-				return false, false, err
+		if becameMerged && obs.EmitMerged && s.durableActionEvents != nil {
+			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, obs.MergedEvent); err != nil {
+				return false, false, false, err
 			}
 		}
 	case err != nil:
-		return false, false, err
+		return false, false, false, err
 	default:
-		becameMerged = state == models.SCMLinkStateMerged && previousState != models.SCMLinkStateMerged
+		becameMerged = obs.State == models.SCMLinkStateMerged && previousState != models.SCMLinkStateMerged
+		// A stored head that changes is a new revision; an empty stored head
+		// (pre-migration row or first observation) is not a change. A draft
+		// becoming ready also qualifies so a PR first seen as a draft still
+		// gets its first review.
+		headChanged := previousHeadSHA.Valid && previousHeadSHA.String != "" && previousHeadSHA.String != obs.HeadSHA
+		becameReady := previousDraft.Valid && previousDraft.Bool && !obs.IsDraft
+		headUpdated = (headChanged || becameReady) && obs.EmitHead
 		_, err = tx.ExecContext(ctx, `
 			UPDATE item_scm_links SET
 				external_url = ?, title = ?, state = ?,
-				author_external_id = ?, author_name = ?, updated_at = CURRENT_TIMESTAMP
+				author_external_id = ?, author_name = ?,
+				head_sha = ?, base_sha = ?, is_draft = ?, updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?
-		`, externalURL, title, state, authorExternalID, authorName, existingID)
+		`, obs.ExternalURL, obs.Title, obs.State, obs.AuthorExternalID, obs.AuthorName, obs.HeadSHA, obs.BaseSHA, obs.IsDraft, existingID)
 		if err != nil {
-			return false, false, err
+			return false, false, false, err
 		}
 		if becameMerged && s.durableActionEvents != nil {
-			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, mergedEvent); err != nil {
-				return false, false, err
+			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, obs.MergedEvent); err != nil {
+				return false, false, false, err
+			}
+		}
+		if headUpdated && s.durableActionEvents != nil {
+			if err := s.durableActionEvents.EmitActionEventInTx(ctx, tx, obs.HeadEvent); err != nil {
+				return false, false, false, err
 			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, false, fmt.Errorf("commit PR link observation: %w", err)
+		return false, false, false, fmt.Errorf("commit PR link observation: %w", err)
 	}
-	services.PublishItemChange(itemID)
-	return created, becameMerged, nil
+	services.PublishItemChange(obs.ItemID)
+	return created, becameMerged, headUpdated, nil
 }
 
 // emitPRLinkedEvent dispatches an scm_pr_linked action event for one linked
@@ -1258,6 +1313,26 @@ func (s *SyncService) emitPRLinkedEvent(workspaceID, itemID, repoID int, owner, 
 func (s *SyncService) prLinkedEvent(workspaceID, itemID, repoID int, owner, repo string, pr PullRequest) *models.ActionEvent {
 	return &models.ActionEvent{
 		EventType:   models.ActionTriggerSCMPRLinked,
+		WorkspaceID: workspaceID,
+		ItemID:      itemID,
+		ActorUserID: 0, // sync loop has no authenticated actor; action must use actor_user_id override
+		NewValues:   s.prEventValues(pr, repoID, owner, repo),
+	}
+}
+
+// emitPRHeadUpdatedEvent dispatches an scm_pr_head_updated action event for one
+// linked item. Unlike scm_pr_linked this fires on a new head revision (or a
+// draft becoming ready), carrying the immutable base/head revisions.
+func (s *SyncService) emitPRHeadUpdatedEvent(workspaceID, itemID, repoID int, owner, repo string, pr PullRequest) {
+	if s.actionEvents == nil {
+		return
+	}
+	s.actionEvents.EmitActionEvent(s.prHeadUpdatedEvent(workspaceID, itemID, repoID, owner, repo, pr))
+}
+
+func (s *SyncService) prHeadUpdatedEvent(workspaceID, itemID, repoID int, owner, repo string, pr PullRequest) *models.ActionEvent {
+	return &models.ActionEvent{
+		EventType:   models.ActionTriggerSCMPRHeadUpdated,
 		WorkspaceID: workspaceID,
 		ItemID:      itemID,
 		ActorUserID: 0, // sync loop has no authenticated actor; action must use actor_user_id override
@@ -1296,6 +1371,9 @@ func (s *SyncService) prEventValues(pr PullRequest, repoID int, owner, repo stri
 		"pr.base_branch":               pr.BaseBranch,
 		"pr.state":                     pr.State,
 		"pr.is_merged":                 pr.IsMerged,
+		"pr.is_draft":                  pr.IsDraft,
+		"pr.head_sha":                  pr.HeadSHA,
+		"pr.base_sha":                  pr.BaseSHA,
 		"repo.workspace_repository_id": repoID,
 		"repo.owner":                   owner,
 		"repo.name":                    repo,

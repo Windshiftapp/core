@@ -1132,6 +1132,7 @@ func (pr giteaPullRequest) toPullRequest() PullRequest {
 		HeadRepo:   pr.Head.Repo.FullName,
 		HeadSHA:    pr.Head.SHA,
 		BaseBranch: pr.Base.Ref,
+		BaseSHA:    pr.Base.SHA,
 		IsMerged:   pr.Merged,
 		IsDraft:    false, // Gitea PRs don't have draft state in the same way
 		Author:     pr.User.toUser(),

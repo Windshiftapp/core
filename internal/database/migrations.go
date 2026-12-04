@@ -4217,6 +4217,70 @@ END $$;
 			VALUES ('setup_workspace_id', '', 'string', 'Workspace created by the setup assistant', 'setup')
 			ON CONFLICT(key) DO NOTHING;
 		`,
+	},
+	{
+		Version:       "20261219_action_triggers",
+		Name:          "Support multiple triggers per action with OR semantics",
+		CheckSQLite:   sqliteTableCheck("action_triggers"),
+		CheckPostgres: pgTableCheck("action_triggers"),
+		SQLite: `
+			CREATE TABLE IF NOT EXISTS action_triggers (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				action_id INTEGER NOT NULL,
+				position INTEGER NOT NULL DEFAULT 0,
+				trigger_type TEXT NOT NULL,
+				trigger_config TEXT,
+				created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				FOREIGN KEY (action_id) REFERENCES actions(id) ON DELETE CASCADE
+			);
+			CREATE INDEX IF NOT EXISTS idx_action_triggers_action_id ON action_triggers(action_id);
+			CREATE INDEX IF NOT EXISTS idx_action_triggers_trigger_type ON action_triggers(trigger_type);
+			INSERT INTO action_triggers (action_id, position, trigger_type, trigger_config)
+			SELECT a.id, 0, a.trigger_type, a.trigger_config FROM actions a
+			WHERE NOT EXISTS (SELECT 1 FROM action_triggers t WHERE t.action_id = a.id);
+		`,
+		Postgres: `
+			CREATE TABLE IF NOT EXISTS action_triggers (
+				id SERIAL PRIMARY KEY,
+				action_id INTEGER NOT NULL,
+				position INTEGER NOT NULL DEFAULT 0,
+				trigger_type TEXT NOT NULL,
+				trigger_config TEXT,
+				created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+				updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+				FOREIGN KEY (action_id) REFERENCES actions(id) ON DELETE CASCADE
+			);
+			CREATE INDEX IF NOT EXISTS idx_action_triggers_action_id ON action_triggers(action_id);
+			CREATE INDEX IF NOT EXISTS idx_action_triggers_trigger_type ON action_triggers(trigger_type);
+			INSERT INTO action_triggers (action_id, position, trigger_type, trigger_config)
+			SELECT a.id, 0, a.trigger_type, a.trigger_config FROM actions a
+			WHERE NOT EXISTS (SELECT 1 FROM action_triggers t WHERE t.action_id = a.id);
+		`,
+	},
+	{
+		Version:       "20261219_action_execution_trigger_position",
+		Name:          "Record which action trigger fired on each execution",
+		CheckSQLite:   sqliteColumnCheck("action_execution_logs", "trigger_position"),
+		CheckPostgres: pgColumnCheck("action_execution_logs", "trigger_position"),
+		SQLite:        "ALTER TABLE action_execution_logs ADD COLUMN trigger_position INTEGER",
+		Postgres:      "ALTER TABLE action_execution_logs ADD COLUMN IF NOT EXISTS trigger_position INTEGER",
+	},
+	{
+		Version:       "20261219_scm_link_head_sha",
+		Name:          "Track pull-request head/base revisions and draft state on SCM links",
+		CheckSQLite:   sqliteColumnCheck("item_scm_links", "head_sha"),
+		CheckPostgres: pgColumnCheck("item_scm_links", "head_sha"),
+		SQLite: `
+			ALTER TABLE item_scm_links ADD COLUMN head_sha TEXT;
+			ALTER TABLE item_scm_links ADD COLUMN base_sha TEXT;
+			ALTER TABLE item_scm_links ADD COLUMN is_draft BOOLEAN NOT NULL DEFAULT FALSE;
+		`,
+		Postgres: `
+			ALTER TABLE item_scm_links ADD COLUMN IF NOT EXISTS head_sha TEXT;
+			ALTER TABLE item_scm_links ADD COLUMN IF NOT EXISTS base_sha TEXT;
+			ALTER TABLE item_scm_links ADD COLUMN IF NOT EXISTS is_draft BOOLEAN NOT NULL DEFAULT FALSE;
+		`,
 	}}
 
 const jiraCSVPeopleSQL = `CREATE TABLE IF NOT EXISTS jira_csv_people (

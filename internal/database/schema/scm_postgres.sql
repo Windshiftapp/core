@@ -207,6 +207,9 @@ CREATE TABLE IF NOT EXISTS item_scm_links (
 	state TEXT,                                   -- PR state: 'open', 'closed', 'merged'
 	author_external_id TEXT,                      -- Author's external ID from SCM
 	author_name TEXT,                             -- Author display name
+	head_sha TEXT,                                -- PR head revision at last sync (detects new/force-pushed heads)
+	base_sha TEXT,                                -- PR base revision at last sync (immutable diff base)
+	is_draft BOOLEAN NOT NULL DEFAULT FALSE,      -- PR draft state at last sync (draft→ready gates first review)
 	detection_source TEXT,                        -- 'webhook', 'manual', 'branch_name', 'pr_title', 'pr_body', 'commit_message'
 	smart_commits_applied_at TIMESTAMPTZ,           -- When smart-commit actions for a merged PR body were last applied (prevents re-runs)
 	created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
