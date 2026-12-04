@@ -38,6 +38,7 @@ type SetupHandler struct {
 	ipExtractor      *utils.IPExtractor
 	settings         *repository.SystemSettingRepository
 	githubRepo       *repository.SCMGitHubAppRepository
+	workspaceRepo    *repository.WorkspaceRepository
 	workspaceCreator setupWorkspaceCreator
 }
 
@@ -49,6 +50,7 @@ func NewSetupHandler(db database.Database, sessionManager SessionCreator, authMi
 		ipExtractor:    ipExtractor,
 		settings:       repository.NewSystemSettingRepository(db),
 		githubRepo:     repository.NewSCMGitHubAppRepository(db),
+		workspaceRepo:  repository.NewWorkspaceRepository(db),
 	}
 }
 

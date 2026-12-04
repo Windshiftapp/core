@@ -81,12 +81,8 @@ func (h *SetupHandler) setupWorkspaceID() (int, error) {
 	return id, nil
 }
 
-func (h *SetupHandler) setupWorkspaceExists(id int) bool {
-	var exists bool
-	if err := h.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ?)", id).Scan(&exists); err != nil {
-		return false
-	}
-	return exists
+func (h *SetupHandler) setupWorkspaceExists(id int) (bool, error) {
+	return h.workspaceRepo.Exists(id)
 }
 
 // CreateSetupWizardWorkspace creates the setup assistant's workspace and
@@ -106,9 +102,16 @@ func (h *SetupHandler) CreateSetupWizardWorkspace(w http.ResponseWriter, r *http
 	if id, err := h.setupWorkspaceID(); err != nil {
 		respondInternalError(w, r, err)
 		return
-	} else if id > 0 && h.setupWorkspaceExists(id) {
-		respondJSONOK(w, map[string]any{"id": id})
-		return
+	} else if id > 0 {
+		exists, existsErr := h.setupWorkspaceExists(id)
+		if existsErr != nil {
+			respondInternalError(w, r, existsErr)
+			return
+		}
+		if exists {
+			respondJSONOK(w, map[string]any{"id": id})
+			return
+		}
 	}
 
 	req, ok := decodeJSON[setupWorkspaceRequest](w, r)
@@ -124,17 +127,31 @@ func (h *SetupHandler) CreateSetupWizardWorkspace(w http.ResponseWriter, r *http
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrSetupWorkspaceClaimed) {
-			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 && h.setupWorkspaceExists(id) {
-				respondJSONOK(w, map[string]any{"id": id})
-				return
+			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 {
+				exists, existsErr := h.setupWorkspaceExists(id)
+				if existsErr != nil {
+					respondInternalError(w, r, existsErr)
+					return
+				}
+				if exists {
+					respondJSONOK(w, map[string]any{"id": id})
+					return
+				}
 			}
 			respondInternalError(w, r, err)
 			return
 		}
 		if errors.Is(err, repository.ErrDuplicateEntry) {
-			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 && h.setupWorkspaceExists(id) {
-				respondJSONOK(w, map[string]any{"id": id})
-				return
+			if id, readErr := h.setupWorkspaceID(); readErr == nil && id > 0 {
+				exists, existsErr := h.setupWorkspaceExists(id)
+				if existsErr != nil {
+					respondInternalError(w, r, existsErr)
+					return
+				}
+				if exists {
+					respondJSONOK(w, map[string]any{"id": id})
+					return
+				}
 			}
 			respondConflict(w, r, "A workspace with this key already exists")
 			return
