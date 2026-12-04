@@ -74,7 +74,7 @@ func (s *ActionDefinitionService) Validate(workspaceID int, definition actioncat
 func (s *ActionDefinitionService) Create(action *models.Action, nodes []models.ActionNode, edges []models.ActionEdge, meta ActionWriteMeta) (*models.Action, actioncatalog.ValidationErrors, error) {
 	definition := actioncatalog.ActionDefinition{
 		Name: action.Name, Description: action.Description, TriggerType: action.TriggerType,
-		TriggerConfig: action.TriggerConfig, Nodes: nodes, Edges: edges,
+		TriggerConfig: action.TriggerConfig, Triggers: action.EffectiveTriggers(), Nodes: nodes, Edges: edges,
 	}
 	if validationErrors, err := s.Validate(action.WorkspaceID, definition); err != nil || len(validationErrors) > 0 {
 		return nil, validationErrors, err
@@ -120,9 +120,10 @@ func (s *ActionDefinitionService) Create(action *models.Action, nodes []models.A
 // authorization are resolved against the locked action row so a concurrent
 // actor change cannot be overwritten by a stale in-memory copy.
 func (s *ActionDefinitionService) Save(action *models.Action, nodes []models.ActionNode, edges []models.ActionEdge, replaceGraph, validate bool, actorPatch models.ActionActorUpdate, meta ActionWriteMeta) (*models.Action, actioncatalog.ValidationErrors, error) {
+	action.ReconcilePrimaryTrigger()
 	definition := actioncatalog.ActionDefinition{
 		Name: action.Name, Description: action.Description, TriggerType: action.TriggerType,
-		TriggerConfig: action.TriggerConfig, Nodes: nodes, Edges: edges,
+		TriggerConfig: action.TriggerConfig, Triggers: action.EffectiveTriggers(), Nodes: nodes, Edges: edges,
 	}
 	if validate {
 		if validationErrors, err := s.Validate(action.WorkspaceID, definition); err != nil || len(validationErrors) > 0 {

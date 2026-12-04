@@ -78,7 +78,7 @@ export default {
     // Trigger types
     trigger: {
       scmTagCreated: 'Tag SCM créé', scmReleaseBranchCreated: 'Branche de version SCM créée',
-      scmPrLinked: 'Pull request SCM liée', scmPrMerged: 'Pull request SCM fusionnée',
+      scmPrLinked: 'Pull request SCM liée', scmPrMerged: 'Pull request SCM fusionnée', scmPrHeadUpdated: 'Tête de pull request SCM mise à jour',
       assetCreated: 'Actif créé', assetUpdated: 'Actif mis à jour', assetStatusChanged: 'Statut de l’actif modifié',
       statusTransition: 'Changement de statut',
       statusLoop: 'Boucle de statut',

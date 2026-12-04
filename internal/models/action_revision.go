@@ -16,6 +16,7 @@ type ActionDefinitionSnapshot struct {
 	IsEnabled      bool              `json:"is_enabled"`
 	TriggerType    ActionTriggerType `json:"trigger_type"`
 	TriggerConfig  string            `json:"trigger_config,omitempty"`
+	Triggers       []ActionTrigger   `json:"triggers,omitempty"`
 	ActorUserID    *int              `json:"actor_user_id,omitempty"`
 	AllowedRoleIDs []int             `json:"allowed_role_ids"`
 	Nodes          []ActionNode      `json:"nodes"`
@@ -35,6 +36,7 @@ func NewActionDefinitionSnapshot(action *Action, nodes []ActionNode, edges []Act
 		IsEnabled:      action.IsEnabled,
 		TriggerType:    action.TriggerType,
 		TriggerConfig:  action.TriggerConfig,
+		Triggers:       cloneActionTriggers(action.EffectiveTriggers()),
 		ActorUserID:    action.ActorUserID,
 		AllowedRoleIDs: allowedRoles,
 		Nodes:          make([]ActionNode, 0, len(nodes)),
@@ -54,6 +56,17 @@ func NewActionDefinitionSnapshot(action *Action, nodes []ActionNode, edges []Act
 		})
 	}
 	return snapshot
+}
+
+// cloneActionTriggers copies the ordered trigger list, dropping volatile
+// identity fields so a resave that changes nothing produces an identical
+// snapshot.
+func cloneActionTriggers(triggers []ActionTrigger) []ActionTrigger {
+	cloned := make([]ActionTrigger, 0, len(triggers))
+	for _, trigger := range triggers {
+		cloned = append(cloned, ActionTrigger{Position: trigger.Position, TriggerType: trigger.TriggerType, TriggerConfig: trigger.TriggerConfig})
+	}
+	return cloned
 }
 
 // ActionDefinitionRevision is one immutable, attributable snapshot of an
@@ -106,7 +119,7 @@ const (
 // ActionDefinitionFieldNames is the ordered list of executable fields a diff
 // reports. Order is stable so callers and tests can rely on it.
 var ActionDefinitionFieldNames = []string{
-	"name", "description", "is_enabled", "trigger_type", "trigger_config",
+	"name", "description", "is_enabled", "trigger_type", "trigger_config", "triggers",
 	"actor_user_id", "allowed_role_ids", "nodes", "edges",
 }
 
@@ -145,6 +158,8 @@ func actionSnapshotFieldEqual(a, b ActionDefinitionSnapshot, field string) bool 
 		return a.TriggerType == b.TriggerType
 	case "trigger_config":
 		return a.TriggerConfig == b.TriggerConfig
+	case "triggers":
+		return encode(a.Triggers) == encode(b.Triggers)
 	case "actor_user_id":
 		return encode(a.ActorUserID) == encode(b.ActorUserID)
 	case "allowed_role_ids":

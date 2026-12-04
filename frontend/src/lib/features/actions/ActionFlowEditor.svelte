@@ -306,7 +306,9 @@
     // enforces action.set_actor when the value actually changes vs the stored
     // action, so passing through unchanged is a no-op.
     apiData.actor_user_id = actorUserId;
-    apiData.allowed_role_ids = apiData.trigger_type === 'manual' ? allowedRoleIds : [];
+    apiData.allowed_role_ids = (apiData.triggers || []).some((trigger) => trigger.trigger_type === 'manual')
+      ? allowedRoleIds
+      : [];
     await onSave(apiData);
   }
 
@@ -571,20 +573,175 @@
   {/snippet}
 
   {#snippet triggerConfig(selectedNode, store)}
-    <div>
-      <label for="config-trigger-type" class="block text-xs font-medium mb-1">{t('actions.config.triggerType')}</label>
-      <Select
-        id="config-trigger-type"
-        options={triggerTypes}
-        value={selectedNode.data?.triggerType || action?.trigger_type || 'status_transition'}
-        onchange={(v) => {
-          store.updateNodeData(selectedNode.id, { triggerType: v });
-          store.updateTriggerType(v);
-        }}
-        size="small"
-      />
+    <div class="space-y-4">
+      {#each store.triggers as trigger, index (index)}
+        <div class="rounded p-3 space-y-3 trigger-block">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium">{t('actions.config.triggerType')} {index + 1}</span>
+            {#if store.triggers.length > 1}
+              <button
+                type="button"
+                class="text-xs trigger-remove"
+                data-testid="trigger-remove-{index}"
+                onclick={() => store.removeTrigger(index)}
+              >Remove</button>
+            {/if}
+          </div>
+          <Select
+            id="config-trigger-type-{index}"
+            options={triggerTypes}
+            value={trigger.trigger_type}
+            onchange={(v) => store.setTriggerType(index, v)}
+            size="small"
+          />
+          {#if trigger.trigger_type === 'status_transition'}
+            <div>
+              <label for="config-from-status-{index}" class="block text-xs font-medium mb-1">{t('actions.config.fromStatus')}</label>
+              <Select
+                id="config-from-status-{index}"
+                options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
+                value={trigger.config?.from_status_id || ''}
+                onchange={(v) => store.updateTriggerConfig(index, { from_status_id: v ? parseInt(v) : null })}
+                size="small"
+              />
+            </div>
+            <div>
+              <label for="config-to-status-{index}" class="block text-xs font-medium mb-1">{t('actions.config.toStatus')}</label>
+              <Select
+                id="config-to-status-{index}"
+                options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
+                value={trigger.config?.to_status_id || ''}
+                disabled={trigger.config?.to_status_category_completed === true}
+                onchange={(v) => store.updateTriggerConfig(index, { to_status_id: v ? parseInt(v) : null })}
+                size="small"
+              />
+            </div>
+            <div>
+              <Checkbox
+                checked={trigger.config?.to_status_category_completed === true}
+                onchange={(checked) => store.updateTriggerConfig(index, {
+                  to_status_category_completed: checked || undefined,
+                  ...(checked ? { to_status_id: undefined } : {}),
+                })}
+                label="Any completed status"
+                hint="Fire when moving into any status in a completed category"
+                dataTestid="trigger-completed-toggle"
+                size="small"
+              />
+            </div>
+          {/if}
+          {#if trigger.trigger_type === 'status_loop'}
+            <div>
+              <label for="config-loop-status-{index}" class="block text-xs font-medium mb-1">{t('actions.config.loopStatus')}</label>
+              <Select
+                id="config-loop-status-{index}"
+                options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
+                value={trigger.config?.to_status_id || ''}
+                onchange={(v) => store.updateTriggerConfig(index, { to_status_id: v ? parseInt(v) : null })}
+                size="small"
+              />
+            </div>
+            <div>
+              <label for="config-loop-item-type-{index}" class="block text-xs font-medium mb-1">Item type</label>
+              <Select
+                id="config-loop-item-type-{index}"
+                options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: objectDisplayName(it, 'item_type') }))]}
+                value={trigger.config?.item_type_id || ''}
+                onchange={(v) => store.updateTriggerConfig(index, { item_type_id: v ? parseInt(v) : null })}
+                size="small"
+              />
+            </div>
+          {/if}
+          {#if trigger.trigger_type === 'item_updated'}
+            <div>
+              <div class="block text-xs font-medium mb-1">{t('actions.config.triggerField')}</div>
+              <FieldSelector
+                customFieldItems={lookup('customFields').items}
+                placeholder={t('actions.config.anyField')}
+                context="action-trigger"
+                selectedField={getFieldSelectorValue(trigger.config)}
+                onSelect={(field) => {
+                  store.updateTriggerConfig(index, { field_name: backendFieldName(field, 'updateTrigger') });
+                }}
+                onClear={() => store.updateTriggerConfig(index, { field_name: '' })}
+              />
+            </div>
+          {/if}
+          {#if ['item_created', 'item_updated'].includes(trigger.trigger_type)}
+            <div>
+              <label for="config-item-type-{index}" class="block text-xs font-medium mb-1">Item type</label>
+              <Select
+                id="config-item-type-{index}"
+                options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: objectDisplayName(it, 'item_type') }))]}
+                value={trigger.config?.item_type_id || ''}
+                onchange={(v) => store.updateTriggerConfig(index, { item_type_id: v ? parseInt(v) : null })}
+                size="small"
+              />
+            </div>
+          {/if}
+          {#if trigger.trigger_type === 'item_linked'}
+            <div>
+              <label for="config-trigger-link-type-{index}" class="block text-xs font-medium mb-1">Link type</label>
+              <Select
+                id="config-trigger-link-type-{index}"
+                options={[{ value: '', label: 'Any link type' }, ...linkTypes.map(lt => ({ value: lt.id, label: lt.name }))]}
+                value={trigger.config?.link_type_id || ''}
+                onchange={(v) => store.updateTriggerConfig(index, { link_type_id: v ? parseInt(v) : null })}
+                size="small"
+              />
+            </div>
+          {/if}
+          {#if trigger.trigger_type === 'comment_created'}
+            <div>
+              <label for="config-comment-author-{index}" class="block text-xs font-medium mb-1">{t('actions.config.commentAuthor')}</label>
+              <Select
+                id="config-comment-author-{index}"
+                options={[
+                  { value: '', label: t('actions.config.commentAnyAuthor') },
+                  { value: 'customer', label: t('actions.config.commentCustomer') },
+                  { value: 'agent', label: t('actions.config.commentAgent') },
+                ]}
+                value={trigger.config?.from_customer === true ? 'customer' : trigger.config?.from_customer === false ? 'agent' : ''}
+                onchange={(v) => store.updateTriggerConfig(index, { from_customer: v === '' ? null : v === 'customer' })}
+                size="small"
+              />
+            </div>
+            <p class="text-xs mt-1 sidebar-hints">{t('actions.config.commentPrivacyHint')}</p>
+          {/if}
+          {#if trigger.trigger_type === 'item_inactive'}
+            <div>
+              <label for="config-inactive-hours-{index}" class="block text-xs font-medium mb-1">{t('actions.config.inactiveHours')}</label>
+              <Input
+                id="config-inactive-hours-{index}"
+                dataTestid="trigger-inactive-hours"
+                type="number"
+                min="1"
+                value={trigger.config?.inactive_hours || ''}
+                oninput={(e) => store.updateTriggerConfig(index, { inactive_hours: e.currentTarget.value ? parseInt(e.currentTarget.value) : 0 })}
+                placeholder={t('actions.config.inactiveHoursPlaceholder')}
+              />
+              <p class="text-xs mt-1 sidebar-hints">{t('actions.config.inactiveHoursHint')}</p>
+            </div>
+          {/if}
+          <div class="pt-2 border-t cascade-option">
+            <Checkbox
+              checked={trigger.config?.respond_to_cascades || false}
+              onchange={(checked) => store.updateTriggerConfig(index, { respond_to_cascades: checked })}
+              label={t('actions.trigger.respondToCascades')}
+              hint={t('actions.trigger.respondToCascadesHint')}
+              size="small"
+            />
+          </div>
+        </div>
+      {/each}
+      <button
+        type="button"
+        class="text-xs trigger-add"
+        data-testid="trigger-add"
+        onclick={() => store.addTrigger()}
+      >+ Add trigger</button>
     </div>
-    {#if (selectedNode.data?.triggerType || action?.trigger_type) === 'manual'}
+    {#if store.triggers.some((trigger) => trigger.trigger_type === 'manual')}
       <div
         id="manual-action-role-selector"
         class="pt-4 border-t cascade-option"
@@ -615,144 +772,6 @@
         </p>
       </div>
     {/if}
-    {#if (selectedNode.data?.triggerType || action?.trigger_type) === 'status_transition'}
-      <div>
-        <label for="config-from-status" class="block text-xs font-medium mb-1">{t('actions.config.fromStatus')}</label>
-        <Select
-          id="config-from-status"
-          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
-          value={selectedNode.data?.config?.from_status_id || ''}
-          onchange={(v) => store.updateNodeConfig(selectedNode.id, { from_status_id: v ? parseInt(v) : null })}
-          size="small"
-        />
-      </div>
-      <div>
-        <label for="config-to-status" class="block text-xs font-medium mb-1">{t('actions.config.toStatus')}</label>
-        <Select
-          id="config-to-status"
-          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
-          value={selectedNode.data?.config?.to_status_id || ''}
-          disabled={selectedNode.data?.config?.to_status_category_completed === true}
-          onchange={(v) => store.updateNodeConfig(selectedNode.id, { to_status_id: v ? parseInt(v) : null })}
-          size="small"
-        />
-      </div>
-      <div>
-        <Checkbox
-          checked={selectedNode.data?.config?.to_status_category_completed === true}
-          onchange={(checked) => store.updateNodeConfig(selectedNode.id, {
-            to_status_category_completed: checked || undefined,
-            ...(checked ? { to_status_id: undefined } : {}),
-          })}
-          label="Any completed status"
-          hint="Fire when moving into any status in a completed category"
-          dataTestid="trigger-completed-toggle"
-          size="small"
-        />
-      </div>
-    {/if}
-    {#if (selectedNode.data?.triggerType || action?.trigger_type) === 'status_loop'}
-      <div>
-        <label for="config-loop-status" class="block text-xs font-medium mb-1">{t('actions.config.loopStatus')}</label>
-        <Select
-          id="config-loop-status"
-          options={[{ value: '', label: t('actions.config.anyStatus') }, ...statuses.map(s => ({ value: s.id, label: objectDisplayName(s, 'status') }))]}
-          value={selectedNode.data?.config?.to_status_id || ''}
-          onchange={(v) => store.updateNodeConfig(selectedNode.id, { to_status_id: v ? parseInt(v) : null })}
-          size="small"
-        />
-      </div>
-      <div>
-        <label for="config-loop-item-type" class="block text-xs font-medium mb-1">Item type</label>
-        <Select
-          id="config-loop-item-type"
-          options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: objectDisplayName(it, 'item_type') }))]}
-          value={selectedNode.data?.config?.item_type_id || ''}
-          onchange={(v) => store.updateNodeConfig(selectedNode.id, { item_type_id: v ? parseInt(v) : null })}
-          size="small"
-        />
-      </div>
-    {/if}
-    {#if (selectedNode.data?.triggerType || action?.trigger_type) === 'item_updated'}
-      <div>
-        <div class="block text-xs font-medium mb-1">{t('actions.config.triggerField')}</div>
-        <FieldSelector
-          customFieldItems={lookup('customFields').items}
-          placeholder={t('actions.config.anyField')}
-          context="action-trigger"
-          selectedField={getFieldSelectorValue(selectedNode.data?.config)}
-          onSelect={(field) => {
-            store.updateNodeConfig(selectedNode.id, { field_name: backendFieldName(field, 'updateTrigger') });
-          }}
-          onClear={() => store.updateNodeConfig(selectedNode.id, { field_name: '' })}
-        />
-      </div>
-    {/if}
-    {#if ['item_created', 'item_updated'].includes(selectedNode.data?.triggerType || action?.trigger_type)}
-      <div>
-        <label for="config-item-type" class="block text-xs font-medium mb-1">Item type</label>
-        <Select
-          id="config-item-type"
-          options={[{ value: '', label: 'Any item type' }, ...itemTypes.map(it => ({ value: it.id, label: objectDisplayName(it, 'item_type') }))]}
-          value={selectedNode.data?.config?.item_type_id || ''}
-          onchange={(v) => store.updateNodeConfig(selectedNode.id, { item_type_id: v ? parseInt(v) : null })}
-          size="small"
-        />
-      </div>
-    {/if}
-    {#if (selectedNode.data?.triggerType || action?.trigger_type) === 'item_linked'}
-      <div>
-        <label for="config-trigger-link-type" class="block text-xs font-medium mb-1">Link type</label>
-        <Select
-          id="config-trigger-link-type"
-          options={[{ value: '', label: 'Any link type' }, ...linkTypes.map(lt => ({ value: lt.id, label: lt.name }))]}
-          value={selectedNode.data?.config?.link_type_id || ''}
-          onchange={(v) => store.updateNodeConfig(selectedNode.id, { link_type_id: v ? parseInt(v) : null })}
-          size="small"
-        />
-      </div>
-    {/if}
-    {#if (selectedNode.data?.triggerType || action?.trigger_type) === 'comment_created'}
-      <div>
-        <label for="config-comment-author" class="block text-xs font-medium mb-1">{t('actions.config.commentAuthor')}</label>
-        <Select
-          id="config-comment-author"
-          options={[
-            { value: '', label: t('actions.config.commentAnyAuthor') },
-            { value: 'customer', label: t('actions.config.commentCustomer') },
-            { value: 'agent', label: t('actions.config.commentAgent') },
-          ]}
-          value={selectedNode.data?.config?.from_customer === true ? 'customer' : selectedNode.data?.config?.from_customer === false ? 'agent' : ''}
-          onchange={(v) => store.updateNodeConfig(selectedNode.id, { from_customer: v === '' ? null : v === 'customer' })}
-          size="small"
-        />
-      </div>
-      <p class="text-xs mt-1 sidebar-hints">{t('actions.config.commentPrivacyHint')}</p>
-    {/if}
-    {#if (selectedNode.data?.triggerType || action?.trigger_type) === 'item_inactive'}
-      <div>
-        <label for="config-inactive-hours" class="block text-xs font-medium mb-1">{t('actions.config.inactiveHours')}</label>
-        <Input
-          id="config-inactive-hours"
-          dataTestid="trigger-inactive-hours"
-          type="number"
-          min="1"
-          value={selectedNode.data?.config?.inactive_hours || ''}
-          oninput={(e) => store.updateNodeConfig(selectedNode.id, { inactive_hours: e.currentTarget.value ? parseInt(e.currentTarget.value) : 0 })}
-          placeholder={t('actions.config.inactiveHoursPlaceholder')}
-        />
-        <p class="text-xs mt-1 sidebar-hints">{t('actions.config.inactiveHoursHint')}</p>
-      </div>
-    {/if}
-    <div class="pt-4 border-t cascade-option">
-      <Checkbox
-        checked={selectedNode.data?.config?.respond_to_cascades || false}
-        onchange={(checked) => store.updateNodeConfig(selectedNode.id, { respond_to_cascades: checked })}
-        label={t('actions.trigger.respondToCascades')}
-        hint={t('actions.trigger.respondToCascadesHint')}
-        size="small"
-      />
-    </div>
   {/snippet}
 
   {#snippet nodeConfig(selectedNode, store, _handleDeleteNode)}
@@ -1481,6 +1500,25 @@
 
   .cascade-option {
     border-color: var(--ds-border);
+  }
+
+  .trigger-block {
+    border: 1px solid var(--ds-border);
+    background-color: var(--ds-background-neutral);
+  }
+
+  .trigger-add {
+    color: var(--ds-text-link, var(--ds-text));
+    cursor: pointer;
+  }
+
+  .trigger-remove {
+    color: var(--ds-text-subtle);
+    cursor: pointer;
+  }
+
+  .trigger-remove:hover {
+    color: var(--ds-text-danger, #dc2626);
   }
 
   .chip {

@@ -61,7 +61,7 @@ export default {
     },
     trigger: {
       scmTagCreated: '已创建 SCM 标签', scmReleaseBranchCreated: '已创建 SCM 发布分支',
-      scmPrLinked: '已关联 SCM 拉取请求', scmPrMerged: '已合并 SCM 拉取请求',
+      scmPrLinked: '已关联 SCM 拉取请求', scmPrMerged: '已合并 SCM 拉取请求', scmPrHeadUpdated: 'SCM 拉取请求 Head 已更新',
       assetCreated: '已创建资产', assetUpdated: '已更新资产', assetStatusChanged: '资产状态已变更',
       statusTransition: '状态转换',
       statusLoop: '状态循环',

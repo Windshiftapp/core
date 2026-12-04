@@ -72,6 +72,7 @@ const triggerLabelKeys = {
   scm_release_branch_created: 'scmReleaseBranchCreated',
   scm_pr_linked: 'scmPrLinked',
   scm_pr_merged: 'scmPrMerged',
+  scm_pr_head_updated: 'scmPrHeadUpdated',
   asset_created: 'assetCreated',
   asset_updated: 'assetUpdated',
   asset_status_changed: 'assetStatusChanged',

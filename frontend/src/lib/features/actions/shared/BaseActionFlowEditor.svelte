@@ -126,6 +126,9 @@
       name: currentAction.name ?? '',
       triggerType: currentAction.trigger_type ?? '',
       triggerConfig: currentAction.trigger_config ?? '',
+      triggers: (currentAction.triggers || [])
+        .map((t) => `${t.trigger_type}:${stableKeyPart(t.trigger_config)}`)
+        .join('|'),
       updatedAt: currentAction.updated_at ?? currentAction.updatedAt ?? '',
       nodeSignature,
       edgeSignature,

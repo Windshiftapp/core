@@ -151,7 +151,7 @@ func (s *ActionApplicationService) ListManualActions(userID, workspaceID int) ([
 	}
 	result := make([]*models.Action, 0, len(actions))
 	for _, action := range actions {
-		if !action.IsEnabled || action.TriggerType != models.ActionTriggerManual {
+		if !action.IsEnabled || !action.HasManualTrigger() {
 			continue
 		}
 		allowed, err := s.canExecute(userID, workspaceID, action)
@@ -181,7 +181,7 @@ func (s *ActionApplicationService) Validate(userID, workspaceID int, input model
 			return nil, err
 		}
 	}
-	if _, err := s.validateRoles(input.TriggerType, input.AllowedRoleIDs); err != nil {
+	if _, err := s.validateRoles(requestedTriggers(input.TriggerType, input.TriggerConfig, input.Triggers), input.AllowedRoleIDs); err != nil {
 		return nil, err
 	}
 	input.Name = sanitize.PlainTextField.Sanitize(input.Name)
@@ -206,7 +206,7 @@ func (s *ActionApplicationService) Create(userID, workspaceID int, actor AuditAc
 			return nil, err
 		}
 	}
-	roles, err := s.validateRoles(input.TriggerType, input.AllowedRoleIDs)
+	roles, err := s.validateRoles(requestedTriggers(input.TriggerType, input.TriggerConfig, input.Triggers), input.AllowedRoleIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -218,9 +218,10 @@ func (s *ActionApplicationService) Create(userID, workspaceID int, actor AuditAc
 	}
 	action := &models.Action{
 		WorkspaceID: workspaceID, Name: input.Name, Description: input.Description, IsEnabled: isEnabled,
-		TriggerType: input.TriggerType, TriggerConfig: input.TriggerConfig, CreatedBy: &userID,
+		Triggers: requestedTriggers(input.TriggerType, input.TriggerConfig, input.Triggers), CreatedBy: &userID,
 		ActorUserID: input.ActorUserID, AllowedRoleIDs: roles,
 	}
+	action.SetPrimaryTrigger()
 	meta := ActionWriteMeta{
 		Actor:             actor,
 		Source:            models.ActionRevisionSourceCreate,
@@ -266,21 +267,27 @@ func (s *ActionApplicationService) Update(userID, workspaceID, actionID int, act
 		*input.Description = sanitize.RichText.Sanitize(*input.Description)
 		action.Description = *input.Description
 	}
-	if input.TriggerType != nil {
-		action.TriggerType = *input.TriggerType
-	}
-	if input.TriggerConfig != nil {
-		action.TriggerConfig = *input.TriggerConfig
+	if input.TriggerType != nil || input.TriggerConfig != nil || input.Triggers != nil {
+		action.Triggers = updatedActionTriggers(action, input)
+		if len(action.Triggers) == 0 {
+			// An explicit empty list clears the action's triggers; leaving the
+			// old primary columns in place would silently keep it. Clear them
+			// so validation reports the missing trigger.
+			action.TriggerType = ""
+			action.TriggerConfig = ""
+		} else {
+			action.SetPrimaryTrigger()
+		}
 	}
 	if input.IsEnabled != nil {
 		action.IsEnabled = *input.IsEnabled
 	}
 	if input.AllowedRoleIDs != nil {
 		action.AllowedRoleIDs = input.AllowedRoleIDs
-	} else if action.TriggerType != models.ActionTriggerManual {
+	} else if !action.HasManualTrigger() {
 		action.AllowedRoleIDs = []int{}
 	}
-	action.AllowedRoleIDs, err = s.validateRoles(action.TriggerType, action.AllowedRoleIDs)
+	action.AllowedRoleIDs, err = s.validateRoles(action.EffectiveTriggers(), action.AllowedRoleIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +295,7 @@ func (s *ActionApplicationService) Update(userID, workspaceID, actionID int, act
 	if input.Nodes != nil {
 		nodes, edges = input.Nodes, input.Edges
 	}
-	definitionTouched := input.Name != nil || input.TriggerType != nil || input.TriggerConfig != nil || input.Nodes != nil || (input.IsEnabled != nil && *input.IsEnabled)
+	definitionTouched := input.Name != nil || input.TriggerType != nil || input.TriggerConfig != nil || input.Triggers != nil || input.Nodes != nil || (input.IsEnabled != nil && *input.IsEnabled)
 	meta := ActionWriteMeta{
 		Actor:             actor,
 		Source:            models.ActionRevisionSourceUpdate,
@@ -345,6 +352,9 @@ func privilegedEditFields(input models.UpdateActionRequest) []string {
 	}
 	if input.TriggerConfig != nil {
 		fields = append(fields, "trigger_config")
+	}
+	if input.Triggers != nil {
+		fields = append(fields, "triggers")
 	}
 	if input.Nodes != nil {
 		fields = append(fields, "nodes")
@@ -429,7 +439,7 @@ func (s *ActionApplicationService) Execute(userID, workspaceID, actionID, itemID
 		return "", ErrActionNotVisible
 	}
 	permission := models.PermissionItemEdit
-	if action.TriggerType == models.ActionTriggerManual && len(action.AllowedRoleIDs) > 0 {
+	if action.HasManualTrigger() && len(action.AllowedRoleIDs) > 0 {
 		permission = models.PermissionItemView
 	}
 	if err := s.requireWorkspace(userID, workspaceID, permission); err != nil {
@@ -479,8 +489,15 @@ func (s *ActionApplicationService) requireSetActor(userID int) error {
 	return nil
 }
 
-func (s *ActionApplicationService) validateRoles(trigger models.ActionTriggerType, roleIDs []int) ([]int, error) {
-	if trigger != models.ActionTriggerManual {
+func (s *ActionApplicationService) validateRoles(triggers []models.ActionTrigger, roleIDs []int) ([]int, error) {
+	manual := false
+	for _, trigger := range triggers {
+		if trigger.TriggerType == models.ActionTriggerManual {
+			manual = true
+			break
+		}
+	}
+	if !manual {
 		if len(roleIDs) > 0 {
 			return nil, &InvalidRequestError{Message: "allowed_role_ids can only be set on manual actions"}
 		}
@@ -513,7 +530,7 @@ func (s *ActionApplicationService) canExecute(userID, workspaceID int, action *m
 	if err != nil || manage {
 		return manage, err
 	}
-	if action.TriggerType != models.ActionTriggerManual {
+	if !action.HasManualTrigger() {
 		return false, nil
 	}
 	permission := models.PermissionItemEdit
@@ -532,4 +549,51 @@ func sameIntPointer(a, b *int) bool {
 		return a == nil && b == nil
 	}
 	return *a == *b
+}
+
+// requestedTriggers resolves the trigger list from a create/validate request,
+// falling back to the legacy single trigger when the ordered list is absent.
+func requestedTriggers(triggerType models.ActionTriggerType, triggerConfig string, triggers []models.ActionTrigger) []models.ActionTrigger {
+	if len(triggers) > 0 {
+		return normalizeActionTriggers(triggers)
+	}
+	if triggerType == "" {
+		return nil
+	}
+	return []models.ActionTrigger{{Position: 0, TriggerType: triggerType, TriggerConfig: triggerConfig}}
+}
+
+// normalizeActionTriggers re-stamps positions from slice order so storage and
+// display agree on the trigger order. It keeps empty trigger types so
+// validation rejects them instead of silently dropping a trigger.
+func normalizeActionTriggers(triggers []models.ActionTrigger) []models.ActionTrigger {
+	normalized := make([]models.ActionTrigger, 0, len(triggers))
+	for _, trigger := range triggers {
+		normalized = append(normalized, models.ActionTrigger{
+			Position:      len(normalized),
+			TriggerType:   trigger.TriggerType,
+			TriggerConfig: trigger.TriggerConfig,
+		})
+	}
+	return normalized
+}
+
+// updatedActionTriggers resolves the trigger list an update should persist: a
+// provided list replaces every trigger; legacy trigger_type/trigger_config
+// patches edit the primary trigger only; otherwise the existing list stands.
+func updatedActionTriggers(action *models.Action, input models.UpdateActionRequest) []models.ActionTrigger {
+	if input.Triggers != nil {
+		return normalizeActionTriggers(*input.Triggers)
+	}
+	triggers := action.EffectiveTriggers()
+	if len(triggers) == 0 {
+		triggers = []models.ActionTrigger{{Position: 0}}
+	}
+	if input.TriggerType != nil {
+		triggers[0].TriggerType = *input.TriggerType
+	}
+	if input.TriggerConfig != nil {
+		triggers[0].TriggerConfig = *input.TriggerConfig
+	}
+	return normalizeActionTriggers(triggers)
 }

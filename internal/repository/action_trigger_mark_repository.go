@@ -22,41 +22,42 @@ func NewActionTriggerMarkRepository(db database.Database) *ActionTriggerMarkRepo
 	return &ActionTriggerMarkRepository{db: db}
 }
 
-// MarkFor returns the stored last-activity timestamp for an (action, item)
-// pair, or ErrNotFound when the pair has no mark.
-func (r *ActionTriggerMarkRepository) MarkFor(actionID, itemID int) (time.Time, error) {
+// MarkFor returns the stored last-activity timestamp for an (action, item,
+// trigger) tuple, or ErrNotFound when the tuple has no mark.
+func (r *ActionTriggerMarkRepository) MarkFor(actionID, itemID int, triggerKey string) (time.Time, error) {
 	var lastActivity time.Time
 	err := r.db.QueryRow(
-		"SELECT last_activity_at FROM action_trigger_marks WHERE action_id = ? AND item_id = ?",
-		actionID, itemID,
+		"SELECT last_activity_at FROM action_trigger_marks WHERE action_id = ? AND item_id = ? AND trigger_key = ?",
+		actionID, itemID, triggerKey,
 	).Scan(&lastActivity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, ErrNotFound
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("load action trigger mark (action %d, item %d): %w", actionID, itemID, err)
+		return time.Time{}, fmt.Errorf("load action trigger mark (action %d, item %d, trigger %q): %w", actionID, itemID, triggerKey, err)
 	}
 	return lastActivity, nil
 }
 
-// Upsert records that actionID fired for itemID while the item's last
-// activity was at lastActivityAt. It reports whether this call wrote the mark:
-// a concurrent sweep that already recorded the same activity leaves the row
-// untouched and returns false, so only one replica emits.
-func (r *ActionTriggerMarkRepository) Upsert(actionID, itemID int, lastActivityAt time.Time) (bool, error) {
+// Upsert records that actionID's trigger identified by triggerKey fired for
+// itemID while the item's last activity was at lastActivityAt. It reports
+// whether this call wrote the mark: a concurrent sweep that already recorded
+// the same activity leaves the row untouched and returns false, so only one
+// replica emits.
+func (r *ActionTriggerMarkRepository) Upsert(actionID, itemID int, triggerKey string, lastActivityAt time.Time) (bool, error) {
 	now := time.Now()
 	result, err := r.db.ExecWrite(`
-		INSERT INTO action_trigger_marks (action_id, item_id, last_activity_at, marked_at)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(action_id, item_id) DO UPDATE SET last_activity_at = excluded.last_activity_at, marked_at = excluded.marked_at
+		INSERT INTO action_trigger_marks (action_id, item_id, trigger_key, last_activity_at, marked_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(action_id, item_id, trigger_key) DO UPDATE SET last_activity_at = excluded.last_activity_at, marked_at = excluded.marked_at
 		WHERE action_trigger_marks.last_activity_at < excluded.last_activity_at
-	`, actionID, itemID, lastActivityAt, now)
+	`, actionID, itemID, triggerKey, lastActivityAt, now)
 	if err != nil {
-		return false, fmt.Errorf("upsert action trigger mark (action %d, item %d): %w", actionID, itemID, err)
+		return false, fmt.Errorf("upsert action trigger mark (action %d, item %d, trigger %q): %w", actionID, itemID, triggerKey, err)
 	}
 	written, err := result.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("read action trigger mark result (action %d, item %d): %w", actionID, itemID, err)
+		return false, fmt.Errorf("read action trigger mark result (action %d, item %d, trigger %q): %w", actionID, itemID, triggerKey, err)
 	}
 	return written > 0, nil
 }

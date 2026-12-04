@@ -50,7 +50,7 @@ export default {
       scmTagCreated: 'SCM-tag aangemaakt',
       scmReleaseBranchCreated: 'SCM-releasebranch aangemaakt',
       scmPrLinked: 'SCM-pullrequest gekoppeld',
-      scmPrMerged: 'SCM-pullrequest samengevoegd',
+      scmPrMerged: 'SCM-pullrequest samengevoegd', scmPrHeadUpdated: 'SCM-pullrequest-head bijgewerkt',
       assetCreated: 'Asset aangemaakt',
       assetUpdated: 'Asset bijgewerkt',
       assetStatusChanged: 'Assetstatus gewijzigd',

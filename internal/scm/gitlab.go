@@ -696,15 +696,19 @@ func (b gitLabBranch) toBranch() Branch {
 }
 
 type gitLabMergeRequest struct {
-	ID             int64      `json:"id"`
-	IID            int        `json:"iid"`
-	Title          string     `json:"title"`
-	Description    string     `json:"description"`
-	State          string     `json:"state"`
-	WebURL         string     `json:"web_url"`
-	SourceBranch   string     `json:"source_branch"`
-	TargetBranch   string     `json:"target_branch"`
-	SHA            string     `json:"sha"`
+	ID           int64  `json:"id"`
+	IID          int    `json:"iid"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	State        string `json:"state"`
+	WebURL       string `json:"web_url"`
+	SourceBranch string `json:"source_branch"`
+	TargetBranch string `json:"target_branch"`
+	SHA          string `json:"sha"`
+	DiffRefs     struct {
+		BaseSHA string `json:"base_sha"`
+		HeadSHA string `json:"head_sha"`
+	} `json:"diff_refs"`
 	Draft          bool       `json:"draft"`
 	WorkInProgress bool       `json:"work_in_progress"`
 	Author         gitLabUser `json:"author"`
@@ -723,7 +727,7 @@ func (mr gitLabMergeRequest) toPullRequest(repo string) PullRequest {
 	if merged {
 		state = "merged"
 	}
-	return PullRequest{ID: int(mr.ID), Number: mr.IID, Title: mr.Title, Body: mr.Description, State: state, URL: mr.WebURL, HeadBranch: mr.SourceBranch, HeadRepo: repo, HeadSHA: mr.SHA, BaseBranch: mr.TargetBranch, IsMerged: merged, IsDraft: mr.Draft || mr.WorkInProgress, Author: mr.Author.toUser(), CreatedAt: mr.CreatedAt, UpdatedAt: mr.UpdatedAt, MergedAt: mr.MergedAt, ClosedAt: mr.ClosedAt}
+	return PullRequest{ID: int(mr.ID), Number: mr.IID, Title: mr.Title, Body: mr.Description, State: state, URL: mr.WebURL, HeadBranch: mr.SourceBranch, HeadRepo: repo, HeadSHA: mr.SHA, BaseBranch: mr.TargetBranch, BaseSHA: mr.DiffRefs.BaseSHA, IsMerged: merged, IsDraft: mr.Draft || mr.WorkInProgress, Author: mr.Author.toUser(), CreatedAt: mr.CreatedAt, UpdatedAt: mr.UpdatedAt, MergedAt: mr.MergedAt, ClosedAt: mr.ClosedAt}
 }
 
 type gitLabTag struct {

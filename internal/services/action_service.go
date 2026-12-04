@@ -502,25 +502,53 @@ func statusCascadeEvent(workspaceID, itemID, actorUserID, oldStatusID, newStatus
 	}
 }
 
-// matchesTrigger checks if an action's trigger matches the event
+// matchesTrigger reports whether any of an action's triggers matches the
+// event. An action fires when at least one trigger matches (OR semantics).
 func (as *ActionService) matchesTrigger(action *models.Action, event *models.ActionEvent) bool {
-	if action.TriggerType != event.EventType {
-		return false
+	return as.matchTrigger(action, event) != nil
+}
+
+// matchTrigger returns the first trigger of the action that matches the event,
+// or nil when none match. The returned trigger is a copy, so callers may keep
+// it after the action is reloaded or its trigger list replaced.
+func (as *ActionService) matchTrigger(action *models.Action, event *models.ActionEvent) *models.ActionTrigger {
+	if action == nil || event == nil {
+		return nil
 	}
 
 	// Targeted events carry the action they were emitted for (the inactivity
 	// sweeper evaluates each action's threshold separately) and match only
-	// that action.
+	// that action, regardless of which trigger is evaluated.
 	if target := utils.InterfaceToIntPtr(event.NewValues["action_id"]); target != nil && *target != action.ID {
-		return false
+		return nil
 	}
+	// A targeted event may also name the trigger position (per-trigger
+	// inactivity thresholds), so only that trigger is considered.
+	targetPosition := utils.InterfaceToIntPtr(event.NewValues["trigger_position"])
 
+	for _, trigger := range action.EffectiveTriggers() {
+		if trigger.TriggerType != event.EventType {
+			continue
+		}
+		if targetPosition != nil && *targetPosition != trigger.Position {
+			continue
+		}
+		if as.triggerConfigMatches(trigger, event) {
+			matched := trigger
+			return &matched
+		}
+	}
+	return nil
+}
+
+// triggerConfigMatches evaluates one trigger's filters against the event.
+func (as *ActionService) triggerConfigMatches(trigger models.ActionTrigger, event *models.ActionEvent) bool {
 	var config models.ActionTriggerConfig
-	if action.TriggerConfig != "" {
-		if err := json.Unmarshal([]byte(action.TriggerConfig), &config); err != nil {
+	if trigger.TriggerConfig != "" {
+		if err := json.Unmarshal([]byte(trigger.TriggerConfig), &config); err != nil {
 			slog.Warn("failed to parse trigger config",
 				slog.String("component", "actions"),
-				slog.Int("action_id", action.ID),
+				slog.String("trigger_type", string(trigger.TriggerType)),
 				slog.Any("error", err),
 			)
 			return false
@@ -528,15 +556,14 @@ func (as *ActionService) matchesTrigger(action *models.Action, event *models.Act
 	}
 
 	if event.TriggeredByAction && !config.RespondToCascades {
-		slog.Debug("skipping action - does not respond to cascades",
+		slog.Debug("skipping trigger - does not respond to cascades",
 			slog.String("component", "actions"),
-			slog.Int("action_id", action.ID),
-			slog.String("action_name", action.Name),
+			slog.String("trigger_type", string(trigger.TriggerType)),
 		)
 		return false
 	}
 
-	if action.TriggerConfig == "" {
+	if trigger.TriggerConfig == "" {
 		return true
 	}
 
@@ -559,7 +586,7 @@ func (as *ActionService) matchesTrigger(action *models.Action, event *models.Act
 		return matchesItemLinkTrigger(config.LinkTypeID, event.NewValues)
 
 	case models.ActionTriggerSCMTagCreated, models.ActionTriggerSCMReleaseBranchCreated,
-		models.ActionTriggerSCMPRLinked, models.ActionTriggerSCMPRMerged:
+		models.ActionTriggerSCMPRLinked, models.ActionTriggerSCMPRMerged, models.ActionTriggerSCMPRHeadUpdated:
 		return matchesSCMActionTrigger(config, event.NewValues)
 	}
 
@@ -712,10 +739,18 @@ func (as *ActionService) executeActionForEvent(executionCtx context.Context, act
 		value := event.ItemID
 		itemID = &value
 	}
+	// Record which of the action's triggers fired so history can distinguish
+	// overlapping triggers. A manual or direct execution has no match.
+	var triggerPosition *int
+	if matchedTrigger := as.matchTrigger(action, event); matchedTrigger != nil {
+		position := matchedTrigger.Position
+		triggerPosition = &position
+	}
 	log := &models.ActionExecutionLog{
 		ActionID:             action.ID,
 		ItemID:               itemID,
 		TriggerEvent:         string(event.EventType),
+		TriggerPosition:      triggerPosition,
 		Status:               models.ActionStatusRunning,
 		TriggerUserID:        triggerUserID,
 		EffectiveActorUserID: effectiveActorUserID,
@@ -763,7 +798,7 @@ func (as *ActionService) executeActionForEvent(executionCtx context.Context, act
 		log.ID = logID
 	}
 
-	if isSCMActionTrigger(action.TriggerType) && effectiveActorID <= 0 {
+	if isSCMActionTrigger(event.EventType) && effectiveActorID <= 0 {
 		log.Status = models.ActionStatusFailed
 		log.ErrorMessage = "SCM trigger requires an actor_user_id override because the sync loop has no authenticated user"
 		completedAt := time.Now()
@@ -969,6 +1004,7 @@ func (as *ActionService) bindExecutionRevision(action *models.Action, log *model
 	execution.IsEnabled = snapshot.IsEnabled
 	execution.TriggerType = snapshot.TriggerType
 	execution.TriggerConfig = snapshot.TriggerConfig
+	execution.Triggers = snapshot.Triggers
 	execution.ActorUserID = snapshot.ActorUserID
 	execution.AllowedRoleIDs = snapshot.AllowedRoleIDs
 	execution.Nodes = snapshot.Nodes

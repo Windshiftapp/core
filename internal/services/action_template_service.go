@@ -32,6 +32,32 @@ func NewActionTemplateService(db database.Database, repo *repository.ActionRepos
 	}
 }
 
+// templateActionTriggers resolves a template's ordered trigger list, falling
+// back to the legacy single trigger. Configs are marshaled to JSON and
+// positions stamped from slice order.
+func templateActionTriggers(tmpl actiontemplates.Template) ([]models.ActionTrigger, error) {
+	var triggers []models.ActionTrigger
+	if len(tmpl.Triggers) > 0 {
+		for _, trigger := range tmpl.Triggers {
+			configJSON, err := json.Marshal(trigger.Config)
+			if err != nil {
+				return nil, fmt.Errorf("marshal template trigger %q: %w", trigger.Type, err)
+			}
+			triggers = append(triggers, models.ActionTrigger{TriggerType: trigger.Type, TriggerConfig: string(configJSON)})
+		}
+	} else {
+		configJSON, err := json.Marshal(tmpl.TriggerConfig)
+		if err != nil {
+			return nil, fmt.Errorf("marshal trigger_config: %w", err)
+		}
+		triggers = append(triggers, models.ActionTrigger{TriggerType: tmpl.TriggerType, TriggerConfig: string(configJSON)})
+	}
+	for i := range triggers {
+		triggers[i].Position = i
+	}
+	return triggers, nil
+}
+
 // ApplyToWorkspaceResult describes the action created from a template.
 type ApplyToWorkspaceResult struct {
 	ActionID    int    `json:"action_id"`
@@ -62,10 +88,11 @@ func (s *ActionTemplateService) ApplyToWorkspace(
 		return nil, fmt.Errorf("template not found: %q", templateKey)
 	}
 
-	triggerConfigJSON, err := json.Marshal(tmpl.TriggerConfig)
+	triggers, err := templateActionTriggers(tmpl)
 	if err != nil {
-		return nil, fmt.Errorf("marshal trigger_config: %w", err)
+		return nil, err
 	}
+	primaryTrigger := triggers[0]
 
 	creator := &creatorUserID
 	if creatorUserID <= 0 {
@@ -119,10 +146,13 @@ func (s *ActionTemplateService) ApplyToWorkspace(
 				workspace_id, name, description, is_enabled, trigger_type,
 				trigger_config, created_by, template_key, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-		`, workspaceID, tmpl.Name, tmpl.Description, true, tmpl.TriggerType,
-			string(triggerConfigJSON), creator, tmpl.Key, now, now,
+		`, workspaceID, tmpl.Name, tmpl.Description, true, primaryTrigger.TriggerType,
+			primaryTrigger.TriggerConfig, creator, tmpl.Key, now, now,
 		).Scan(&actionID); err != nil {
 			return fmt.Errorf("create action: %w", err)
+		}
+		if err := s.repo.SaveTriggersTx(tx, actionID, triggers); err != nil {
+			return fmt.Errorf("create action triggers: %w", err)
 		}
 
 		// Track YAML ID → DB ID so edges can be rewritten inside the same
@@ -159,8 +189,8 @@ func (s *ActionTemplateService) ApplyToWorkspace(
 		// same transaction as the template instantiation.
 		action := &models.Action{
 			ID: actionID, WorkspaceID: workspaceID, Name: tmpl.Name, Description: tmpl.Description,
-			IsEnabled: true, TriggerType: tmpl.TriggerType, TriggerConfig: string(triggerConfigJSON),
-			CreatedBy: creator,
+			IsEnabled: true, TriggerType: primaryTrigger.TriggerType, TriggerConfig: primaryTrigger.TriggerConfig,
+			Triggers: triggers, CreatedBy: creator,
 		}
 		materializedNodes, err := s.repo.GetNodesByActionIDTx(tx, actionID)
 		if err != nil {

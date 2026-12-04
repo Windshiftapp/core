@@ -156,16 +156,19 @@ type PullRequest struct {
 	HeadBranch string `json:"head_branch"`
 	// HeadRepo is the full owner/repo containing HeadBranch. It differs from
 	// the base repository for fork PRs and must be known before granting push.
-	HeadRepo   string     `json:"head_repo,omitempty"`
-	HeadSHA    string     `json:"head_sha"`
-	BaseBranch string     `json:"base_branch"`
-	IsMerged   bool       `json:"is_merged"`
-	IsDraft    bool       `json:"is_draft"`
-	Author     User       `json:"author"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
-	MergedAt   *time.Time `json:"merged_at,omitempty"`
-	ClosedAt   *time.Time `json:"closed_at,omitempty"`
+	HeadRepo   string `json:"head_repo,omitempty"`
+	HeadSHA    string `json:"head_sha"`
+	BaseBranch string `json:"base_branch"`
+	// BaseSHA is the base branch revision the provider reported at sync time.
+	// Together with HeadSHA it identifies the exact diff a review covers.
+	BaseSHA   string     `json:"base_sha,omitempty"`
+	IsMerged  bool       `json:"is_merged"`
+	IsDraft   bool       `json:"is_draft"`
+	Author    User       `json:"author"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	MergedAt  *time.Time `json:"merged_at,omitempty"`
+	ClosedAt  *time.Time `json:"closed_at,omitempty"`
 }
 
 // Commit represents a commit from an SCM provider

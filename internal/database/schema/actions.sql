@@ -25,6 +25,23 @@ CREATE INDEX IF NOT EXISTS idx_actions_is_enabled ON actions(is_enabled);
 CREATE INDEX IF NOT EXISTS idx_actions_trigger_type ON actions(trigger_type);
 CREATE INDEX IF NOT EXISTS idx_actions_created_by ON actions(created_by);
 
+-- Action triggers: an action fires when any one of its triggers matches the
+-- incoming event ("when any of", OR semantics). The legacy actions.trigger_type
+-- / trigger_config columns mirror position 0 for backward compatibility.
+CREATE TABLE IF NOT EXISTS action_triggers (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	action_id INTEGER NOT NULL,
+	position INTEGER NOT NULL DEFAULT 0,  -- editor/display order; 0 is the primary trigger
+	trigger_type TEXT NOT NULL,
+	trigger_config TEXT,                   -- JSON with trigger-specific conditions
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	FOREIGN KEY (action_id) REFERENCES actions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_action_triggers_action_id ON action_triggers(action_id);
+CREATE INDEX IF NOT EXISTS idx_action_triggers_trigger_type ON action_triggers(trigger_type);
+
 -- Immutable, attributable snapshots of an action's executable definition.
 -- Rows are retained after the action is deleted (no ON DELETE CASCADE) so an
 -- execution log can always be traced back to the definition that ran. The
@@ -107,6 +124,7 @@ CREATE TABLE IF NOT EXISTS action_execution_logs (
 	action_id INTEGER NOT NULL,
 	item_id INTEGER,
 	trigger_event TEXT NOT NULL,
+	trigger_position INTEGER,          -- position of the action trigger that fired
 	status TEXT NOT NULL,          -- running, completed, failed, skipped
 	trigger_user_id INTEGER,            -- user whose event triggered the action
 	effective_actor_user_id INTEGER,    -- user whose perms governed execution (= actor override or trigger user)
@@ -199,3 +217,5 @@ CREATE TABLE IF NOT EXISTS action_credential_workspaces (
 CREATE INDEX IF NOT EXISTS idx_action_credential_workspaces_workspace ON action_credential_workspaces(workspace_id);
 
 -- migration: 0032_action_capabilities_applies_to_all_workspaces
+-- migration: 20261219_action_triggers
+-- migration: 20261219_action_execution_trigger_position

@@ -119,6 +119,7 @@ var defaultSystemSettings = []defaultSystemSetting{
 	{"setup_wizard_completed", "true", "boolean", "Whether the post-setup assistant has finished", "setup"},
 	{"setup_wizard_step", "source_control", "string", "Current post-setup assistant step", "setup"},
 	{"setup_github_provider_id", "", "string", "SCM provider created by the setup assistant", "setup"},
+	{"setup_workspace_id", "", "string", "Workspace created by the setup assistant", "setup"},
 	{"site_title", "Windshift", "string", "Instance site title", "branding"},
 	{"currency", "USD", "string", "Instance currency (ISO 4217)", "branding"},
 	{"calendar_feed_enabled", "true", "boolean", "Allow users to generate ICS calendar feed URLs", "security"},

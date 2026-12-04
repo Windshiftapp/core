@@ -48,7 +48,7 @@ export default {
       scmTagCreated: 'Создан тег SCM',
       scmReleaseBranchCreated: 'Создана релизная ветка SCM',
       scmPrLinked: 'Связан запрос на слияние SCM',
-      scmPrMerged: 'Выполнено слияние запроса SCM',
+      scmPrMerged: 'Выполнено слияние запроса SCM', scmPrHeadUpdated: 'Обновлён head запроса SCM',
       assetCreated: 'Ресурс создан',
       assetUpdated: 'Ресурс обновлён',
       assetStatusChanged: 'Статус ресурса изменён',

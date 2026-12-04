@@ -60,9 +60,18 @@
       'item_updated': t('actions.trigger.itemUpdated'),
       'item_linked': t('actions.trigger.itemLinked'),
       'scm_tag_created': 'SCM: Tag created',
-      'scm_release_branch_created': 'SCM: Release branch created'
+      'scm_release_branch_created': 'SCM: Release branch created',
+      'scm_pr_linked': 'SCM: Pull request linked',
+      'scm_pr_merged': 'SCM: Pull request merged',
+      'scm_pr_head_updated': 'SCM: Pull request head updated'
     };
     return labels[triggerType] || triggerType;
+  }
+
+  function getTriggerSummary(action) {
+    const count = action.triggers?.length || 1;
+    const primary = getTriggerTypeLabel(action.trigger_type);
+    return count > 1 ? `${primary} +${count - 1}` : primary;
   }
 
   function handleCreate() {
@@ -180,7 +189,7 @@
                   <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
                   </svg>
-                  {getTriggerTypeLabel(action.trigger_type)}
+                  {getTriggerSummary(action)}
                 </span>
                 {#if action.creator_name}
                   <span class="flex items-center gap-1">

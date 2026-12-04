@@ -21,6 +21,10 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
   let edges = $state([]);
   let selectedNodeId = $state(null);
   let triggerType = $state(defaultTrigger);
+  // Ordered trigger list (OR semantics). Each entry is { trigger_type, config }.
+  // The first entry mirrors the legacy trigger_type/trigger_config pair and the
+  // graph trigger node's config.
+  let triggers = $state([]);
   let saving = $state(false);
   let direction = $state('horizontal');
 
@@ -146,6 +150,12 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
     set triggerType(value) {
       triggerType = value;
     },
+    get triggers() {
+      return triggers;
+    },
+    set triggers(value) {
+      triggers = value;
+    },
     get saving() {
       return saving;
     },
@@ -177,10 +187,24 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
         nodes = [];
         edges = [];
         triggerType = defaultTrigger;
+        triggers = [{ trigger_type: defaultTrigger, config: {} }];
         return;
       }
 
-      triggerType = action.trigger_type || defaultTrigger;
+      const loadedTriggers =
+        Array.isArray(action.triggers) && action.triggers.length > 0
+          ? action.triggers.map((trigger) => ({
+              trigger_type: trigger.trigger_type || defaultTrigger,
+              config: parseConfig(trigger.trigger_config),
+            }))
+          : [
+              {
+                trigger_type: action.trigger_type || defaultTrigger,
+                config: parseConfig(action.trigger_config),
+              },
+            ];
+      triggers = loadedTriggers;
+      triggerType = loadedTriggers[0]?.trigger_type || defaultTrigger;
 
       if (action.nodes && action.nodes.length > 0) {
         nodes = action.nodes.map((node) => {
@@ -236,6 +260,7 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
     },
 
     updateNodeConfig(nodeId, configUpdates) {
+      const target = nodes.find((node) => node.id === nodeId);
       nodes = nodes.map((node) => {
         if (node.id !== nodeId) return node;
         return {
@@ -246,9 +271,18 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
           },
         };
       });
+      // The trigger node and the primary trigger share one config: editors that
+      // write filters to the graph node (asset flows) must not diverge from the
+      // ordered list the serializer reads.
+      if (target?.type === 'trigger' && triggers.length > 0) {
+        triggers = triggers.map((trigger, index) =>
+          index === 0 ? { ...trigger, config: { ...trigger.config, ...configUpdates } } : trigger
+        );
+      }
     },
 
     updateNodeData(nodeId, dataUpdates) {
+      const target = nodes.find((node) => node.id === nodeId);
       nodes = nodes.map((node) => {
         if (node.id !== nodeId) return node;
         return {
@@ -259,13 +293,75 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
           },
         };
       });
+      // Keep the primary trigger in step with a trigger-node type change made
+      // through the generic node path (asset flows).
+      if (
+        target?.type === 'trigger' &&
+        dataUpdates.triggerType !== undefined &&
+        triggers.length > 0
+      ) {
+        triggerType = dataUpdates.triggerType;
+        triggers = triggers.map((trigger, index) =>
+          index === 0 ? { ...trigger, trigger_type: dataUpdates.triggerType } : trigger
+        );
+      }
     },
 
     updateTriggerType(type) {
       triggerType = type;
+      triggers = triggers.map((trigger, index) =>
+        index === 0 ? { ...trigger, trigger_type: type } : trigger
+      );
       const trigger = store.triggerNode;
       if (trigger) {
         store.updateNodeData(trigger.id, { triggerType: type });
+      }
+    },
+
+    addTrigger(type = defaultTrigger) {
+      triggers = [...triggers, { trigger_type: type, config: {} }];
+    },
+
+    removeTrigger(index) {
+      if (triggers.length <= 1) return;
+      const next = triggers.filter((_, i) => i !== index);
+      triggers = next;
+      triggerType = next[0]?.trigger_type || defaultTrigger;
+      const trigger = store.triggerNode;
+      if (trigger) {
+        store.updateNodeData(trigger.id, { triggerType: triggerType });
+      }
+    },
+
+    setTriggerType(index, type) {
+      triggers = triggers.map((trigger, i) =>
+        i === index ? { ...trigger, trigger_type: type } : trigger
+      );
+      if (index === 0) {
+        triggerType = type;
+        const trigger = store.triggerNode;
+        if (trigger) {
+          store.updateNodeData(trigger.id, { triggerType: type });
+        }
+      }
+    },
+
+    updateTriggerConfig(index, configUpdates) {
+      triggers = triggers.map((trigger, i) =>
+        i === index ? { ...trigger, config: { ...trigger.config, ...configUpdates } } : trigger
+      );
+      if (index === 0) {
+        const trigger = store.triggerNode;
+        if (trigger) {
+          nodes = nodes.map((node) =>
+            node.id === trigger.id
+              ? {
+                  ...node,
+                  data: { ...node.data, config: { ...node.data?.config, ...configUpdates } },
+                }
+              : node
+          );
+        }
       }
     },
 
@@ -371,10 +467,13 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
     },
 
     toApiFormat(baseAction = _action) {
-      const trigger = store.triggerNode;
-      const triggerConfig = trigger?.data?.config
-        ? JSON.stringify(normalizeNodeConfig('trigger', trigger.data.config))
-        : baseAction?.trigger_config;
+      const primary = triggers[0] || { trigger_type: triggerType || defaultTrigger, config: {} };
+      const triggerConfig = JSON.stringify(normalizeNodeConfig('trigger', primary.config || {}));
+      const apiTriggers = triggers.map((trigger, index) => ({
+        position: index,
+        trigger_type: trigger.trigger_type,
+        trigger_config: JSON.stringify(normalizeNodeConfig('trigger', trigger.config || {})),
+      }));
 
       const nodeIdMap = {};
       const usedNodeIds = new Set(
@@ -417,8 +516,9 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
 
       return {
         ...baseAction,
-        trigger_type: triggerType,
+        trigger_type: primary.trigger_type,
         trigger_config: triggerConfig,
+        triggers: apiTriggers,
         nodes: actionNodes,
         edges: actionEdges,
       };
@@ -429,6 +529,7 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
       edges = [];
       selectedNodeId = null;
       triggerType = defaultTrigger;
+      triggers = [];
       saving = false;
       direction = 'horizontal';
       _action = null;

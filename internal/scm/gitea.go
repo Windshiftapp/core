@@ -1098,6 +1098,7 @@ type giteaPullRequest struct {
 	State     string        `json:"state"` // open, closed
 	HTMLURL   string        `json:"html_url"`
 	Merged    bool          `json:"merged"`
+	Draft     bool          `json:"draft"`
 	Head      giteaPRBranch `json:"head"`
 	Base      giteaPRBranch `json:"base"`
 	User      giteaUser     `json:"user"`
@@ -1132,8 +1133,9 @@ func (pr giteaPullRequest) toPullRequest() PullRequest {
 		HeadRepo:   pr.Head.Repo.FullName,
 		HeadSHA:    pr.Head.SHA,
 		BaseBranch: pr.Base.Ref,
+		BaseSHA:    pr.Base.SHA,
 		IsMerged:   pr.Merged,
-		IsDraft:    false, // Gitea PRs don't have draft state in the same way
+		IsDraft:    pr.Draft,
 		Author:     pr.User.toUser(),
 		CreatedAt:  pr.CreatedAt,
 		UpdatedAt:  pr.UpdatedAt,

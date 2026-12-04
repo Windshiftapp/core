@@ -388,7 +388,7 @@ func isItemActionTrigger(trigger models.ActionTriggerType) bool {
 func isSCMActionTrigger(trigger models.ActionTriggerType) bool {
 	switch trigger {
 	case models.ActionTriggerSCMTagCreated, models.ActionTriggerSCMReleaseBranchCreated,
-		models.ActionTriggerSCMPRLinked, models.ActionTriggerSCMPRMerged:
+		models.ActionTriggerSCMPRLinked, models.ActionTriggerSCMPRMerged, models.ActionTriggerSCMPRHeadUpdated:
 		return true
 	default:
 		return false
@@ -396,10 +396,12 @@ func isSCMActionTrigger(trigger models.ActionTriggerType) bool {
 }
 
 func stableSCMEventKey(event *models.ActionEvent) string {
-	identity := fmt.Sprintf("%s\x00%d\x00%d\x00%v\x00%v\x00%v\x00%v\x00%v",
+	identity := fmt.Sprintf("%s\x00%d\x00%d\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v",
 		event.EventType, event.WorkspaceID, event.ItemID,
 		event.NewValues["repo.workspace_repository_id"], event.NewValues["ref.type"],
 		event.NewValues["ref.name"], event.NewValues["ref.sha"], event.NewValues["pr.number"],
+		event.NewValues["pr.head_sha"], event.NewValues["pr.base_sha"],
+		event.NewValues["pr.previous_head_sha"], event.NewValues["pr.observation_seq"],
 	)
 	sum := sha256.Sum256([]byte(identity))
 	return "scm-action-" + hex.EncodeToString(sum[:])

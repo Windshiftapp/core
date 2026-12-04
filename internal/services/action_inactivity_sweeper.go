@@ -115,26 +115,49 @@ func (s *ActionInactivitySweeper) sweep(now time.Time) int {
 	return emitted
 }
 
-// sweepAction evaluates one item_inactive action. Items qualify when they
-// are open, not merged away, past the configured inactivity threshold, and
-// either unmarked or active again since the last firing.
+// sweepAction evaluates one action's item_inactive triggers. Each trigger has
+// its own threshold, and the emitted event carries the trigger position so the
+// runtime matches exactly that trigger.
 func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Time) int {
-	var config models.ActionTriggerConfig
-	if action.TriggerConfig != "" {
-		if err := json.Unmarshal([]byte(action.TriggerConfig), &config); err != nil {
-			slog.Warn("inactivity sweep skipping action with unparsable config",
-				slog.String("component", "actions"), slog.Int("action_id", action.ID), slog.Any("error", err))
-			return 0
+	emitted := 0
+	for _, trigger := range action.EffectiveTriggers() {
+		if trigger.TriggerType != models.ActionTriggerItemInactive {
+			continue
 		}
+		var config models.ActionTriggerConfig
+		if trigger.TriggerConfig != "" {
+			if err := json.Unmarshal([]byte(trigger.TriggerConfig), &config); err != nil {
+				slog.Warn("inactivity sweep skipping trigger with unparsable config",
+					slog.String("component", "actions"), slog.Int("action_id", action.ID),
+					slog.Int("trigger_position", trigger.Position), slog.Any("error", err))
+				continue
+			}
+		}
+		if config.InactiveHours <= 0 {
+			continue
+		}
+		emitted += s.sweepInactiveTrigger(action, trigger.Position, inactivityTriggerKey(trigger), config, now)
 	}
-	if config.InactiveHours <= 0 {
-		return 0
-	}
+	return emitted
+}
+
+// inactivityTriggerKey identifies an item_inactive trigger by a canonical form
+// of its stored config, so reordering or removing sibling triggers does not
+// move its firing mark, and re-serializing the same config on save does not
+// re-arm it. A genuine config change (24h to 48h) starts a fresh mark.
+func inactivityTriggerKey(trigger models.ActionTrigger) string {
+	return models.ActionTriggerKey(trigger.TriggerType, trigger.TriggerConfig)
+}
+
+// sweepInactiveTrigger evaluates one item_inactive trigger. Items qualify when
+// they are open, not merged away, past the trigger's inactivity threshold, and
+// either unmarked or active again since the last firing.
+func (s *ActionInactivitySweeper) sweepInactiveTrigger(action *models.Action, position int, triggerKey string, config models.ActionTriggerConfig, now time.Time) int {
 	// Staleness compares normalized UTC strings so mixed storage formats
 	// (driver-bound timestamps vs CURRENT_TIMESTAMP defaults) stay ordered.
 	cutoff := normalizeSweepTimestamp(now.Add(-time.Duration(config.InactiveHours) * time.Hour))
 
-	items, err := s.staleOpenItems(action.ID, action.WorkspaceID, config.ItemTypeID, cutoff, s.config.BatchSize)
+	items, err := s.staleOpenItems(action.ID, triggerKey, action.WorkspaceID, config.ItemTypeID, cutoff, s.config.BatchSize)
 	if err != nil {
 		slog.Warn("inactivity sweep query failed",
 			slog.String("component", "actions"), slog.Int("action_id", action.ID), slog.Any("error", err))
@@ -149,7 +172,7 @@ func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Ti
 				slog.String("component", "actions"), slog.Int("item_id", item.ID), slog.String("value", item.LastActivity))
 			continue
 		}
-		if wrote, err := s.marks.Upsert(action.ID, item.ID, lastActivity); err != nil {
+		if wrote, err := s.marks.Upsert(action.ID, item.ID, triggerKey, lastActivity); err != nil {
 			slog.Warn("inactivity sweep could not record mark",
 				slog.String("component", "actions"), slog.Int("action_id", action.ID),
 				slog.Int("item_id", item.ID), slog.Any("error", err))
@@ -163,7 +186,11 @@ func (s *ActionInactivitySweeper) sweepAction(action *models.Action, now time.Ti
 			WorkspaceID: action.WorkspaceID,
 			ItemID:      item.ID,
 			ItemTypeID:  item.ItemTypeID,
-			NewValues:   map[string]any{"action_id": action.ID, "inactive_hours": config.InactiveHours},
+			NewValues: map[string]any{
+				"action_id":        action.ID,
+				"trigger_position": position,
+				"inactive_hours":   config.InactiveHours,
+			},
 		})
 		emitted++
 	}
@@ -186,10 +213,10 @@ type staleOpenItem struct {
 
 // staleOpenItems returns open, unmerged items in the workspace whose last
 // activity (the later of items.updated_at and the newest comment) precedes
-// the normalized cutoff string. Items already marked as fired for actionID are
-// excluded before the limit, so a run of marked rows cannot starve later
-// eligible items out of the batch.
-func (s *ActionInactivitySweeper) staleOpenItems(actionID, workspaceID int, itemTypeID *int, cutoff string, limit int) ([]staleOpenItem, error) {
+// the normalized cutoff string. Items already marked as fired for this action
+// and trigger position are excluded before the limit, so a run of marked rows
+// cannot starve later eligible items out of the batch.
+func (s *ActionInactivitySweeper) staleOpenItems(actionID int, triggerKey string, workspaceID int, itemTypeID *int, cutoff string, limit int) ([]staleOpenItem, error) {
 	// Normalize each timestamp before taking the later one. SQLite can store the
 	// edit and comment timestamps in different text shapes (a driver-bound value
 	// with a "T" versus a CURRENT_TIMESTAMP default with a space), and comparing
@@ -218,14 +245,14 @@ func (s *ActionInactivitySweeper) staleOpenItems(actionID, workspaceID int, item
 		FROM items i
 		JOIN statuses st ON i.status_id = st.id
 		JOIN status_categories sc ON st.category_id = sc.id
-		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id
+		LEFT JOIN action_trigger_marks m ON m.action_id = ? AND m.item_id = i.id AND m.trigger_key = ?
 		WHERE i.workspace_id = ?
 		  AND sc.is_completed = false
 		  AND i.merged_into_item_id IS NULL
 		  AND %s <= ?
 		  AND (m.last_activity_at IS NULL OR %s > %s)
 	`, lastActivityExpr, lastActivityExpr, lastActivityExpr, markExpr)
-	args := []any{actionID, workspaceID, cutoff}
+	args := []any{actionID, triggerKey, workspaceID, cutoff}
 	if itemTypeID != nil {
 		query += " AND i.item_type_id = ?"
 		args = append(args, *itemTypeID)

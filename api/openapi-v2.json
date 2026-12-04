@@ -20344,6 +20344,40 @@
                       "description": "The trigger type value.",
                       "type": "string"
                     },
+                    "triggers": {
+                      "description": "The triggers value.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "action_id": {
+                            "description": "The action id value.",
+                            "type": "integer"
+                          },
+                          "id": {
+                            "description": "The id value.",
+                            "type": "integer"
+                          },
+                          "position": {
+                            "description": "The position value.",
+                            "type": "integer"
+                          },
+                          "trigger_config": {
+                            "description": "The trigger config value.",
+                            "type": "string"
+                          },
+                          "trigger_type": {
+                            "description": "The trigger type value.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "position",
+                          "trigger_type"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "updated_at": {
                       "description": "The updated at value.",
                       "format": "date-time",
@@ -35041,6 +35075,11 @@
                   "description": "The trigger event value.",
                   "type": "string"
                 },
+                "trigger_position": {
+                  "description": "The trigger position value.",
+                  "nullable": true,
+                  "type": "integer"
+                },
                 "trigger_user_id": {
                   "description": "The trigger user id value.",
                   "nullable": true,
@@ -35247,6 +35286,40 @@
               "trigger_type": {
                 "description": "The trigger type value.",
                 "type": "string"
+              },
+              "triggers": {
+                "description": "The triggers value.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action_id": {
+                      "description": "The action id value.",
+                      "type": "integer"
+                    },
+                    "id": {
+                      "description": "The id value.",
+                      "type": "integer"
+                    },
+                    "position": {
+                      "description": "The position value.",
+                      "type": "integer"
+                    },
+                    "trigger_config": {
+                      "description": "The trigger config value.",
+                      "type": "string"
+                    },
+                    "trigger_type": {
+                      "description": "The trigger type value.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "position",
+                    "trigger_type"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "updated_at": {
                 "description": "The updated at value.",
@@ -35544,6 +35617,40 @@
                   "trigger_type": {
                     "description": "The trigger type value.",
                     "type": "string"
+                  },
+                  "triggers": {
+                    "description": "The triggers value.",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "action_id": {
+                          "description": "The action id value.",
+                          "type": "integer"
+                        },
+                        "id": {
+                          "description": "The id value.",
+                          "type": "integer"
+                        },
+                        "position": {
+                          "description": "The position value.",
+                          "type": "integer"
+                        },
+                        "trigger_config": {
+                          "description": "The trigger config value.",
+                          "type": "string"
+                        },
+                        "trigger_type": {
+                          "description": "The trigger type value.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "position",
+                        "trigger_type"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -35754,6 +35861,40 @@
                 "trigger_type": {
                   "description": "The trigger type value.",
                   "type": "string"
+                },
+                "triggers": {
+                  "description": "The triggers value.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action_id": {
+                        "description": "The action id value.",
+                        "type": "integer"
+                      },
+                      "id": {
+                        "description": "The id value.",
+                        "type": "integer"
+                      },
+                      "position": {
+                        "description": "The position value.",
+                        "type": "integer"
+                      },
+                      "trigger_config": {
+                        "description": "The trigger config value.",
+                        "type": "string"
+                      },
+                      "trigger_type": {
+                        "description": "The trigger type value.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "position",
+                      "trigger_type"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "updated_at": {
                   "description": "The updated at value.",
@@ -51874,6 +52015,40 @@
                       "description": "The trigger type value.",
                       "type": "string"
                     },
+                    "triggers": {
+                      "description": "The triggers value.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "action_id": {
+                            "description": "The action id value.",
+                            "type": "integer"
+                          },
+                          "id": {
+                            "description": "The id value.",
+                            "type": "integer"
+                          },
+                          "position": {
+                            "description": "The position value.",
+                            "type": "integer"
+                          },
+                          "trigger_config": {
+                            "description": "The trigger config value.",
+                            "type": "string"
+                          },
+                          "trigger_type": {
+                            "description": "The trigger type value.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "position",
+                          "trigger_type"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "updated_at": {
                       "description": "The updated at value.",
                       "format": "date-time",
@@ -63346,6 +63521,41 @@
             "description": "The trigger type value.",
             "nullable": true,
             "type": "string"
+          },
+          "triggers": {
+            "description": "The triggers value.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action_id": {
+                  "description": "The action id value.",
+                  "type": "integer"
+                },
+                "id": {
+                  "description": "The id value.",
+                  "type": "integer"
+                },
+                "position": {
+                  "description": "The position value.",
+                  "type": "integer"
+                },
+                "trigger_config": {
+                  "description": "The trigger config value.",
+                  "type": "string"
+                },
+                "trigger_type": {
+                  "description": "The trigger type value.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "position",
+                "trigger_type"
+              ],
+              "type": "object"
+            },
+            "nullable": true,
+            "type": "array"
           }
         },
         "type": "object"
@@ -63520,6 +63730,40 @@
               "trigger_type": {
                 "description": "The trigger type value.",
                 "type": "string"
+              },
+              "triggers": {
+                "description": "The triggers value.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action_id": {
+                      "description": "The action id value.",
+                      "type": "integer"
+                    },
+                    "id": {
+                      "description": "The id value.",
+                      "type": "integer"
+                    },
+                    "position": {
+                      "description": "The position value.",
+                      "type": "integer"
+                    },
+                    "trigger_config": {
+                      "description": "The trigger config value.",
+                      "type": "string"
+                    },
+                    "trigger_type": {
+                      "description": "The trigger type value.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "position",
+                    "trigger_type"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "updated_at": {
                 "description": "The updated at value.",
@@ -95144,6 +95388,40 @@
           "trigger_type": {
             "description": "The trigger type value.",
             "type": "string"
+          },
+          "triggers": {
+            "description": "The triggers value.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action_id": {
+                  "description": "The action id value.",
+                  "type": "integer"
+                },
+                "id": {
+                  "description": "The id value.",
+                  "type": "integer"
+                },
+                "position": {
+                  "description": "The position value.",
+                  "type": "integer"
+                },
+                "trigger_config": {
+                  "description": "The trigger config value.",
+                  "type": "string"
+                },
+                "trigger_type": {
+                  "description": "The trigger type value.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "position",
+                "trigger_type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -95323,6 +95601,40 @@
                 "description": "The trigger type value.",
                 "type": "string"
               },
+              "triggers": {
+                "description": "The triggers value.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action_id": {
+                      "description": "The action id value.",
+                      "type": "integer"
+                    },
+                    "id": {
+                      "description": "The id value.",
+                      "type": "integer"
+                    },
+                    "position": {
+                      "description": "The position value.",
+                      "type": "integer"
+                    },
+                    "trigger_config": {
+                      "description": "The trigger config value.",
+                      "type": "string"
+                    },
+                    "trigger_type": {
+                      "description": "The trigger type value.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "position",
+                    "trigger_type"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "updated_at": {
                 "description": "The updated at value.",
                 "format": "date-time",
@@ -95491,6 +95803,40 @@
           "trigger_type": {
             "description": "The trigger type value.",
             "type": "string"
+          },
+          "triggers": {
+            "description": "The triggers value.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action_id": {
+                  "description": "The action id value.",
+                  "type": "integer"
+                },
+                "id": {
+                  "description": "The id value.",
+                  "type": "integer"
+                },
+                "position": {
+                  "description": "The position value.",
+                  "type": "integer"
+                },
+                "trigger_config": {
+                  "description": "The trigger config value.",
+                  "type": "string"
+                },
+                "trigger_type": {
+                  "description": "The trigger type value.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "position",
+                "trigger_type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
