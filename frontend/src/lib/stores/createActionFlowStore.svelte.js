@@ -260,6 +260,7 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
     },
 
     updateNodeConfig(nodeId, configUpdates) {
+      const target = nodes.find((node) => node.id === nodeId);
       nodes = nodes.map((node) => {
         if (node.id !== nodeId) return node;
         return {
@@ -270,9 +271,18 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
           },
         };
       });
+      // The trigger node and the primary trigger share one config: editors that
+      // write filters to the graph node (asset flows) must not diverge from the
+      // ordered list the serializer reads.
+      if (target?.type === 'trigger' && triggers.length > 0) {
+        triggers = triggers.map((trigger, index) =>
+          index === 0 ? { ...trigger, config: { ...trigger.config, ...configUpdates } } : trigger
+        );
+      }
     },
 
     updateNodeData(nodeId, dataUpdates) {
+      const target = nodes.find((node) => node.id === nodeId);
       nodes = nodes.map((node) => {
         if (node.id !== nodeId) return node;
         return {
@@ -283,6 +293,18 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
           },
         };
       });
+      // Keep the primary trigger in step with a trigger-node type change made
+      // through the generic node path (asset flows).
+      if (
+        target?.type === 'trigger' &&
+        dataUpdates.triggerType !== undefined &&
+        triggers.length > 0
+      ) {
+        triggerType = dataUpdates.triggerType;
+        triggers = triggers.map((trigger, index) =>
+          index === 0 ? { ...trigger, trigger_type: dataUpdates.triggerType } : trigger
+        );
+      }
     },
 
     updateTriggerType(type) {
@@ -328,6 +350,19 @@ export function createActionFlowStore({ defaultTrigger, nodeConfigDefaults }) {
       triggers = triggers.map((trigger, i) =>
         i === index ? { ...trigger, config: { ...trigger.config, ...configUpdates } } : trigger
       );
+      if (index === 0) {
+        const trigger = store.triggerNode;
+        if (trigger) {
+          nodes = nodes.map((node) =>
+            node.id === trigger.id
+              ? {
+                  ...node,
+                  data: { ...node.data, config: { ...node.data?.config, ...configUpdates } },
+                }
+              : node
+          );
+        }
+      }
     },
 
     updateNodePosition(nodeId, position) {

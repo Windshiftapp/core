@@ -306,7 +306,9 @@
     // enforces action.set_actor when the value actually changes vs the stored
     // action, so passing through unchanged is a no-op.
     apiData.actor_user_id = actorUserId;
-    apiData.allowed_role_ids = apiData.trigger_type === 'manual' ? allowedRoleIds : [];
+    apiData.allowed_role_ids = (apiData.triggers || []).some((trigger) => trigger.trigger_type === 'manual')
+      ? allowedRoleIds
+      : [];
     await onSave(apiData);
   }
 

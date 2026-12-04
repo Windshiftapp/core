@@ -76,6 +76,7 @@
           ...metadata,
           trigger_type: source.trigger_type,
           trigger_config: source.trigger_config,
+          triggers: source.triggers || [],
           is_enabled: false,
           actor_user_id: source.actor_user_id || undefined,
           allowed_role_ids: source.allowed_role_ids || [],
