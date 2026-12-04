@@ -80,7 +80,7 @@ export default {
 
     trigger: {
       scmTagCreated: 'SCM-Tag erstellt', scmReleaseBranchCreated: 'SCM-Release-Branch erstellt',
-      scmPrLinked: 'SCM-Pull-Request verknüpft', scmPrMerged: 'SCM-Pull-Request zusammengeführt',
+      scmPrLinked: 'SCM-Pull-Request verknüpft', scmPrMerged: 'SCM-Pull-Request zusammengeführt', scmPrHeadUpdated: 'SCM-Pull-Request-Head aktualisiert',
       assetCreated: 'Asset erstellt', assetUpdated: 'Asset aktualisiert', assetStatusChanged: 'Asset-Status geändert',
       statusTransition: 'Statusänderung',
       statusLoop: 'Status-Schleife',

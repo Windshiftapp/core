@@ -343,7 +343,7 @@
   {:else}
     <!-- Available Providers Section -->
     {#if availableProviders.length > 0}
-      <div class="rounded-lg border p-4" style="border-color: var(--ds-border); background-color: var(--ds-surface);">
+      <div class="rounded-lg border border-ds-border bg-ds-surface p-4">
         <h4 class="text-sm font-medium mb-3" style="color: var(--ds-text);">{t('scmSettings.availableProviders')}</h4>
         <div class="flex flex-wrap gap-2">
           {#each availableProviders as provider (provider.id)}

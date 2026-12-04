@@ -42,6 +42,7 @@ export default {
       "scmReleaseBranchCreated": "شاخه انتشار SCM ایجاد شد",
       "scmPrLinked": "درخواست ادغام SCM پیوند داده شد",
       "scmPrMerged": "درخواست ادغام SCM ادغام شد",
+      "scmPrHeadUpdated": "سر درخواست ادغام SCM بهروزرسانی شد",
       "assetCreated": "دارایی ایجاد شد",
       "assetUpdated": "دارایی به‌روز شد",
       "assetStatusChanged": "وضعیت دارایی تغییر کرد",

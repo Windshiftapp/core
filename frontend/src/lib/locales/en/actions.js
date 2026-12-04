@@ -51,6 +51,7 @@ export default {
       scmReleaseBranchCreated: 'SCM release branch created',
       scmPrLinked: 'SCM pull request linked',
       scmPrMerged: 'SCM pull request merged',
+      scmPrHeadUpdated: 'SCM pull request head updated',
       assetCreated: 'Asset created',
       assetUpdated: 'Asset updated',
       assetStatusChanged: 'Asset status changed',

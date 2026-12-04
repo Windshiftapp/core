@@ -76,7 +76,7 @@ export default {
     // Typy wyzwalaczy
     trigger: {
       scmTagCreated: 'Utworzono tag SCM', scmReleaseBranchCreated: 'Utworzono gałąź wydania SCM',
-      scmPrLinked: 'Powiązano pull request SCM', scmPrMerged: 'Scalono pull request SCM',
+      scmPrLinked: 'Powiązano pull request SCM', scmPrMerged: 'Scalono pull request SCM', scmPrHeadUpdated: 'Zaktualizowano nagłówek pull requesta SCM',
       assetCreated: 'Utworzono zasób', assetUpdated: 'Zaktualizowano zasób', assetStatusChanged: 'Zmieniono status zasobu',
       statusTransition: 'Zmiana statusu',
       statusLoop: 'Pętla statusu',
