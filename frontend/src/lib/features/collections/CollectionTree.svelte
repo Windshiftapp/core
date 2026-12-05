@@ -420,7 +420,7 @@
       data-testid={`tree-expand-${item.id}`}
       class="w-6 h-6 flex-shrink-0 flex items-center justify-center rounded transition-colors cursor-pointer expand-btn"
       onclick={(e) => { e.stopPropagation(); toggleExpanded(item.id); }}
-      aria-label={isExpanded(item.id) ? 'Collapse' : 'Expand'}
+      aria-label={isExpanded(item.id) ? t('common.collapse') : t('common.expand')}
     >
       {#if isExpanded(item.id)}
         <ChevronDown class="w-4 h-4" style={styles.glassTextStyle} />

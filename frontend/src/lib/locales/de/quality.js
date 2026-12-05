@@ -398,7 +398,6 @@ export default {
     "noItemsInBacklog": "Keine Vorgänge im Backlog",
     "noItemsInBacklogDesc": "Alle Vorgänge sind entweder abgeschlossen oder es existieren noch keine Vorgänge.",
     "showingItemsFromBacklog": "{count} Vorgänge aus dem Backlog anzeigen",
-    "childItems": "{count} untergeordnete(r) Vorgang/Vorgänge",
     "childWorkItems": "Untergeordnete Vorgänge ({count})",
     "noChildItems": "Noch keine untergeordneten Vorgänge",
     "noChildItemsLowest": "Keine untergeordneten Vorgänge (niedrigste Hierarchieebene)",
@@ -496,7 +495,7 @@ export default {
     },
     "deliveryTime": {
       "analyzed": "Abgeschlossene Vorgänge",
-      "missingHistory_one": "1 aktuell abgeschlossener Vorgang wurde wegen fehlender Abschlusshistorie ausgeschlossen.",
+      "missingHistory_one": "{count} aktuell abgeschlossener Vorgang wurde wegen fehlender Abschlusshistorie ausgeschlossen.",
       "missingHistory_other": "{count} aktuell abgeschlossene Vorgänge wurden wegen fehlender Abschlusshistorie ausgeschlossen.",
       "missingHistory": "{count} Derzeit abgeschlossene Vorgänge wurden ausgeschlossen, da ihr Abschlussverlauf fehlt."
     },

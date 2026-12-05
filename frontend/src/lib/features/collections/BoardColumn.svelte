@@ -75,9 +75,9 @@
     <div class="flex items-center justify-between">
       <span class="text-sm" style={subtleTextStyle}>
         {#if hiddenItemCount > 0}
-          {visibleItemCount} of {itemCount} {t('items.item')}
+          {t('collections.columnItemsVisible', { visible: visibleItemCount, count: itemCount })}
         {:else}
-          {itemCount} {t('items.item')}
+          {t('collections.columnItems', { count: itemCount })}
         {/if}
       </span>
       {#if column.wip_limit}

@@ -106,7 +106,7 @@ export default {
       slowest: '最长交付时间',
       completedDate: '首次完成',
       duration: '交付时间',
-      missingHistory_one: '由于缺少完成历史，已排除 1 个当前已完成项目。',
+      missingHistory_one: '由于缺少完成历史，已排除 {count} 个当前已完成项目。',
       missingHistory_other: '由于缺少完成历史，已排除 {count} 个当前已完成项目。',
       definition: '从工作项创建到首次转换到已完成状态的时间。之后重新打开不会更改此值。',
     },

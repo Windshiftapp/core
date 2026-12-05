@@ -110,7 +110,7 @@ export default {
       completedDate: 'Erstmals abgeschlossen',
       duration: 'Lieferzeit',
       missingHistory_one:
-        '1 aktuell abgeschlossener Vorgang wurde wegen fehlender Abschlusshistorie ausgeschlossen.',
+        '{count} aktuell abgeschlossener Vorgang wurde wegen fehlender Abschlusshistorie ausgeschlossen.',
       missingHistory_other:
         '{count} aktuell abgeschlossene Vorgänge wurden wegen fehlender Abschlusshistorie ausgeschlossen.',
       definition:

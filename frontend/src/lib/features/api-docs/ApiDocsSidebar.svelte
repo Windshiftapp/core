@@ -1,4 +1,5 @@
 <script>
+  import { t } from '../../stores/i18n.svelte.js';
   import MethodBadge from './MethodBadge.svelte';
   import Input from '../../components/Input.svelte';
   import NativeSelect from '../../components/NativeSelect.svelte';
@@ -99,7 +100,7 @@
   as="aside"
   class="sidebar"
   data-testid="api-docs-sidebar"
-  aria-label="API reference"
+  aria-label={t('footer.apiReference')}
   header={sidebarHeader}
   scrollTestid="api-docs-navigation-scroll"
 >

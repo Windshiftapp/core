@@ -525,7 +525,7 @@
           <button
             type="button"
             class="mobile-workspace-nav-backdrop"
-            aria-label="Close workspace navigation"
+            aria-label={t('aria.closeWorkspaceNavigation')}
             data-testid="mobile-workspace-nav-backdrop"
             onclick={() => mobileWorkspaceNavOpen = false}
           ></button>

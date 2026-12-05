@@ -1,4 +1,5 @@
 <script>
+  import { t } from '../../stores/i18n.svelte.js';
   import { createApiToken } from '../../api/users.js';
   import Input from '../../components/Input.svelte';
   import IconX from '@tabler/icons-svelte-runes/icons/x';
@@ -61,7 +62,7 @@
       <button
         class="p-1 rounded hover:bg-white/10 cursor-pointer"
         onclick={() => onCancel?.()}
-        aria-label="Close"
+        aria-label={t('aria.close')}
       >
         <IconX class="w-4 h-4" style="color: #565f89;" />
       </button>

@@ -299,7 +299,7 @@
     <!-- Header: run count + manual re-run -->
     <div class="flex items-center justify-between gap-2">
       <span class="text-xs" style="color: var(--ds-text-subtle);">
-        {runs.length} {runs.length === 1 ? t('items.agentRunSingular') : t('items.agentRunPlural')}
+        {t('items.agentRunCount', { count: runs.length })}
       </span>
       <div class="flex items-center gap-2">
         {#if canCancel && activeRun}

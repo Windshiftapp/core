@@ -696,8 +696,6 @@ export default {
     "agentLogEmpty": "Ningún agente se ejecuta todavía para este artículo",
     "agentLogTriggeredBy": "activado por",
     "agentLogWaiting": "Esperando resultado…",
-    "agentRunSingular": "ejecución",
-    "agentRunPlural": "ejecuciones",
     "agentRerunLabel": "Volver a ejecutar el agente",
     "agentRerunStarting": "Iniciando…",
     "agentRerunBusy": "Ejecución en curso",

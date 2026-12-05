@@ -1,4 +1,5 @@
 <script>
+  import { t } from '../stores/i18n.svelte.js';
   let {
     checked = $bindable(false),
     disabled = false,
@@ -58,7 +59,7 @@
     data-testid={dataTestid}
     role="switch"
     aria-checked={checked}
-    aria-label={ariaLabel || 'Toggle'}
+    aria-label={ariaLabel || t('aria.toggle')}
     {disabled}
     class="relative inline-flex items-center shrink-0 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--ctx-border-focused,var(--ds-border-focused))]
            disabled:opacity-50 disabled:cursor-not-allowed {currentSize.button} {className}"

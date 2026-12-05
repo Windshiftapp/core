@@ -111,7 +111,7 @@ export default {
       duration: 'Delivery time',
       missingHistory: '{count} currently completed items were excluded because their completion history is missing.',
       missingHistory_one:
-        '1 currently completed item was excluded because its completion history is missing.',
+        '{count} currently completed item was excluded because its completion history is missing.',
       missingHistory_other:
         '{count} currently completed items were excluded because their completion history is missing.',
       definition:

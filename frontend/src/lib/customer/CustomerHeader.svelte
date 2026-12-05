@@ -1,4 +1,5 @@
 <script>
+  import { t } from '../stores/i18n.svelte.js';
   import { onMount } from 'svelte';
   import Sun from '@lucide/svelte/icons/sun';
   import Moon from '@lucide/svelte/icons/moon';
@@ -16,7 +17,7 @@
     <div class="min-w-0"><h1 class="truncate text-lg font-semibold">{title}</h1>{#if description}<p class="text-sm text-ds-text-subtle">{description}</p>{/if}</div>
   </div>
   {#if navigation.length > 1}
-    <nav class="order-last flex w-full gap-2 overflow-x-auto sm:order-none sm:w-auto" aria-label="Portal sections" data-testid="customer-module-navigation">
+    <nav class="order-last flex w-full gap-2 overflow-x-auto sm:order-none sm:w-auto" aria-label={t('aria.portalSections')} data-testid="customer-module-navigation">
       {#each navigation as item (item.id)}<Link href={item.href} active={item.active} data-testid={`customer-module-${item.id}`} class="shrink-0 rounded px-3 py-2 text-sm">{item.label}</Link>{/each}
     </nav>
   {/if}

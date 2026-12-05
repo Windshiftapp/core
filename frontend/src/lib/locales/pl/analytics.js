@@ -113,7 +113,7 @@ export default {
       duration: 'Czas realizacji',
       missingHistory: '{count} obecnie ukończonych elementów zostało wykluczonych, ponieważ brakuje ich historii ukończenia.',
       missingHistory_one:
-        '1 obecnie ukończony element został wykluczony, ponieważ brakuje jego historii ukończenia.',
+        '{count} obecnie ukończony element został wykluczony, ponieważ brakuje jego historii ukończenia.',
       missingHistory_few:
         '{count} obecnie ukończone elementy zostały wykluczone, ponieważ brakuje ich historii ukończenia.',
       missingHistory_many:

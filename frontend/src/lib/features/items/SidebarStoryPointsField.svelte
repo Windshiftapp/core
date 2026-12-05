@@ -89,7 +89,6 @@
       {t('items.storyPointsChildRollup', {
         points: rollup.points,
         count: rollup.contributors,
-        plural: rollup.contributors === 1 ? '' : 's',
       })}
     </p>
   {/if}

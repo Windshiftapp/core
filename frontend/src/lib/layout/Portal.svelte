@@ -555,7 +555,7 @@
         <!-- Stable portal navigation -->
         <PortalHeader />
         {#if experience?.boards?.length}
-          <nav class="flex gap-2 overflow-x-auto px-6 py-2" aria-label="Portal boards" data-testid="portal-board-navigation">
+          <nav class="flex gap-2 overflow-x-auto px-6 py-2" aria-label={t('aria.portalBoards')} data-testid="portal-board-navigation">
             {#each experience.boards as board (board.id)}<Link href={`/portal/${experience.slug}/boards/${board.id}`} active={linkedPlacementId === board.id} data-testid={`portal-board-link-${board.id}`}>{board.label}</Link>{/each}
           </nav>
         {/if}

@@ -361,7 +361,7 @@
                   type="button"
                   class="chip-remove"
                   onclick={() => removeRecipient(store, selectedNode.id, selectedNode.data?.config, id)}
-                  aria-label="Remove recipient"
+                  aria-label={t('aria.removeRecipient')}
                 >
                   <X class="w-3 h-3" />
                 </button>

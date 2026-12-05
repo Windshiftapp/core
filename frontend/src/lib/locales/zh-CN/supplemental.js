@@ -686,8 +686,6 @@ export default {
     "agentLogEmpty": "尚未为此项目运行代理",
     "agentLogTriggeredBy": "触发者：",
     "agentLogWaiting": "等待输出...",
-    "agentRunSingular": "运行",
-    "agentRunPlural": "运行",
     "agentRerunLabel": "重新运行代理",
     "agentRerunStarting": "正在开始...",
     "agentRerunBusy": "正在运行",

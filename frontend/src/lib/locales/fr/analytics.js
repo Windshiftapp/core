@@ -111,7 +111,7 @@ export default {
       duration: 'Délai de livraison',
       missingHistory: '{count} éléments actuellement terminés ont été exclus car leur historique de finalisation est manquant.',
       missingHistory_one:
-        '1 élément actuellement terminé a été exclu car son historique de finalisation est manquant.',
+        '{count} élément actuellement terminé a été exclu car son historique de finalisation est manquant.',
       missingHistory_other:
         '{count} éléments actuellement terminés ont été exclus car leur historique de finalisation est manquant.',
       definition:

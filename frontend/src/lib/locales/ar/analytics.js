@@ -109,7 +109,7 @@ export default {
       slowest: 'أطول أوقات التسليم',
       completedDate: 'أول إكمال',
       duration: 'وقت التسليم',
-      missingHistory_one: 'تم استبعاد عنصر مكتمل حاليًا لعدم توفر سجل الإكمال.',
+      missingHistory_one: 'تم استبعاد {count} عنصر مكتمل حاليًا لعدم توفر سجل الإكمال.',
       missingHistory_other:
         'تم استبعاد {count} من العناصر المكتملة حاليًا لعدم توفر سجل الإكمال.',
       definition:

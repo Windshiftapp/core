@@ -247,8 +247,8 @@
             }}
             class="h-9 w-9 inline-flex items-center justify-center rounded-md transition-colors"
             style="color: {shellTextSubtle};"
-            title="Portal settings"
-            aria-label="Portal settings"
+            title={t('aria.portalSettings')}
+            aria-label={t('aria.portalSettings')}
             data-testid="portal-settings-button"
           >
             <Settings class="w-[18px] h-[18px]" />
@@ -259,7 +259,7 @@
               type="button"
               class="fixed inset-0 z-[-1] cursor-default"
               onclick={() => (portalStore.showMainMenu = false)}
-              aria-label="Close portal settings"
+              aria-label={t('aria.closePortalSettings')}
             ></button>
             <div
               class="absolute top-11 right-0 w-56 rounded-lg border p-1.5 shadow-lg"
@@ -372,7 +372,7 @@
             type="button"
             class="fixed inset-0 z-[-1] cursor-default"
             onclick={() => (portalStore.showProfileMenu = false)}
-            aria-label="Close account menu"
+            aria-label={t('aria.closeAccountMenu')}
           ></button>
           <div
             class="portal-account-menu fixed left-4 right-4 top-[4.5rem] sm:absolute sm:left-auto sm:right-0 sm:top-11 sm:w-72 rounded-lg border p-1.5 shadow-lg"

@@ -91,7 +91,7 @@ export default {
     },
     "deliveryTime": {
       "analyzed": "已完成工作项",
-      "missingHistory_one": "由于缺少完成历史，已排除 1 个当前已完成工作项。",
+      "missingHistory_one": "由于缺少完成历史，已排除 {count} 个当前已完成项目。",
       "missingHistory_other": "由于缺少完成历史，已排除 {count} 个当前已完成工作项。",
       "definition": "从工作项创建到首次转换到已完成状态的时间。之后重新打开不会更改此值。",
       "missingHistory": "{count} 当前完成的工作项已被排除，因为缺少完成历史记录。"
