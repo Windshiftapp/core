@@ -32,6 +32,8 @@ export default {
       fromTemplate: 'Із шаблону',
       empty: 'Немає доступних шаблонів.',
       help: 'Застосуйте заготовку до цього робочого простору. Кожне застосування створює нову дію, яку можна редагувати.',
+      bindingHint: 'Виберіть готового агента кодування, який переглядає пов’язані pull request.',
+      bindingRequired: 'Виберіть готового агента кодування, щоб застосувати цей шаблон.',
       apply: 'Застосувати',
     },
 
@@ -91,6 +93,7 @@ export default {
       insertCannedResponse: 'Вставити готову відповідь',
       adjustLabels: 'Змінити мітки',
       executeScript: 'Запустити скрипт',
+      runCodingAgent: 'Запустити агента кодування',
       createItem: 'Створити робочий елемент',
     },
 
@@ -99,7 +102,7 @@ export default {
       none: 'Немає', clearValue: 'Очищення значення',
       loadingName: 'завантаження назви', unavailableName: 'назва недоступна',
       status: 'Статус', customField: 'Користувацьке поле', user: 'Користувач', team: 'Команда',
-      capability: 'Можливість', response: 'Відповідь', label: 'Мітка', linkType: 'Тип зв’язку',
+      capability: 'Можливість', binding: 'Агент кодування', reviewOnly: 'Перевірка лише для читання; без push, PR або злиття', response: 'Відповідь', label: 'Мітка', linkType: 'Тип зв’язку',
       trigger: 'Тригер', from: 'Звідки', to: 'Куди', field: 'Поле', value: 'Значення',
       target: 'Ціль', content: 'Вміст', recipients: 'Одержувачі', message: 'Повідомлення',
       operator: 'Оператор', relation: 'Відношення', direction: 'Напрямок', scope: 'Область',
@@ -227,6 +230,10 @@ export default {
       selectLabels: 'Виберіть мітки...',
       noLabels: 'У робочому просторі ще немає міток.',
       adjustLabelsHint: 'Відсутні мітки фіксуються в журналі запуску, а дія не завершується помилкою.',
+      codingAgent: 'Агент кодування',
+      selectCodingAgent: 'Виберіть готового агента кодування...',
+      noCodingAgents: 'У цьому робочому просторі немає готового агента кодування.',
+      runCodingAgentHint: 'Запускає перевірку pull request лише для читання, який викликав дію. Агент не може виконувати push, відкривати інший pull request або зливати зміни.',
       includeLink: 'Додати посилання на елемент',
       // Update Asset config
       sourceAssetField: 'Поле активу в елементі',
