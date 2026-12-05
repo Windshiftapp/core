@@ -240,9 +240,12 @@ func (s *RunService) buildClaimEnv(ctx context.Context, job queuedJob, state *cl
 		return env, nil
 	}
 
-	refByRepo := make(map[string]string, len(state.checkouts))
-	for i, checkout := range state.checkouts {
-		refByRepo[state.repos[i].RepoSlug] = checkout.Branch
+	var refByRepo map[string]string
+	if !job.req.Trigger.IsReview() {
+		refByRepo = make(map[string]string, len(state.checkouts))
+		for i, checkout := range state.checkouts {
+			refByRepo[state.repos[i].RepoSlug] = checkout.Branch
+		}
 	}
 	token, err := s.mintTokenAndGrants(ctx, job.runID, *job.req.Token, job.req.Grants, refByRepo)
 	if err != nil {
@@ -278,14 +281,16 @@ func (s *RunService) finishClaim(ctx context.Context, job queuedJob, state *clai
 // old inline execute used.
 func (s *RunService) failClaim(job queuedJob, cancel context.CancelFunc, msg string, hook bool) {
 	s.finalize(job.runID, models.AgentRunStatusFailed, msg)
-	if hook {
+	if hook || job.req.Trigger.IsReview() {
 		s.invokePostRunHook(PostRunInfo{
 			RunID:             job.runID,
 			WorkspaceID:       job.req.WorkspaceID,
 			ItemID:            job.req.ItemID,
 			BindingID:         job.req.BindingID,
 			Status:            models.AgentRunStatusFailed,
+			Error:             msg,
 			TriggeredByUserID: job.req.TriggeredByUserID,
+			Trigger:           job.req.Trigger,
 		})
 	}
 	cancel()
@@ -334,7 +339,7 @@ func (s *RunService) Report(ctx context.Context, runID int, result RunnerResult)
 	)
 	if st != nil {
 		req = st.req
-		if !noChanges {
+		if !noChanges && !st.req.Trigger.IsReview() {
 			branch = st.branch
 			baseCommit = st.baseCommit
 		}
@@ -378,7 +383,7 @@ func (s *RunService) Report(ctx context.Context, runID int, result RunnerResult)
 
 // pushClaimRepos delivers local checkout branches before the run is finalized.
 func (s *RunService) pushClaimRepos(ctx context.Context, runID int, st *claimState, status string, result *RunnerResult) (repos []PostRunRepo, finalStatus string) {
-	if status != models.AgentRunStatusSucceeded || st == nil || st.ephemeral || len(st.checkouts) == 0 || s.preparer == nil {
+	if status != models.AgentRunStatusSucceeded || st == nil || st.ephemeral || st.req.Trigger.IsReview() || len(st.checkouts) == 0 || s.preparer == nil {
 		return nil, status
 	}
 	repos = make([]PostRunRepo, 0, len(st.checkouts))

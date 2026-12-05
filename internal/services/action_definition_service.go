@@ -14,6 +14,13 @@ import (
 
 var ErrActionDefinitionInvalid = errors.New("action definition is invalid")
 
+// CodingAgentBindingResolver validates and resolves workspace Coding agent
+// profiles for actions that dispatch agent runs (WI-2596). BindingService
+// implements it; tests can inject a narrow fake.
+type CodingAgentBindingResolver interface {
+	HasReadyCodingAgent(workspaceID, bindingID int) bool
+}
+
 // ActionDefinitionService owns validation and graph persistence for action
 // definitions shared by HTTP transports. Every successful mutation persists an
 // immutable revision and its audit rows in the same transaction as the action
@@ -24,6 +31,7 @@ type ActionDefinitionService struct {
 	revisions *repository.ActionRevisionRepository
 	runtime   *ActionService
 	asset     *AssetService
+	bindings  CodingAgentBindingResolver
 }
 
 func NewActionDefinitionService(db database.Database, repo *repository.ActionRepository, runtime *ActionService) *ActionDefinitionService {
@@ -37,6 +45,16 @@ func NewActionDefinitionService(db database.Database, repo *repository.ActionRep
 
 func (s *ActionDefinitionService) SetAssetService(asset *AssetService) {
 	s.asset = asset
+}
+
+// SetCodingAgentBindingResolver wires setup-time run_coding_agent validation.
+func (s *ActionDefinitionService) SetCodingAgentBindingResolver(resolver CodingAgentBindingResolver) {
+	s.bindings = resolver
+}
+
+// HasReadyCodingAgent satisfies actioncatalog.CodingAgentBindingResolver.
+func (s *ActionDefinitionService) HasReadyCodingAgent(workspaceID, bindingID int) bool {
+	return s.bindings != nil && s.bindings.HasReadyCodingAgent(workspaceID, bindingID)
 }
 
 func (s *ActionDefinitionService) HasCapability(workspaceID, capabilityID int) bool {

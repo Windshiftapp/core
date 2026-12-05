@@ -24,6 +24,8 @@ export default {
       fromTemplate: 'Desde plantilla',
       empty: 'No hay plantillas disponibles.',
       help: 'Aplica una plantilla de automatización integrada a este espacio de trabajo. Cada aplicación crea una nueva acción que puedes editar después.',
+      bindingHint: 'Elige el agente de código listo que revisa las pull requests vinculadas.',
+      bindingRequired: 'Selecciona un agente de código listo para aplicar esta plantilla.',
       apply: 'Aplicar',
     },
 
@@ -63,6 +65,7 @@ export default {
       roundRobinAssign: 'Asignar por turno rotativo',
       createMilestone: 'Crear hito',
       executeScript: 'Ejecutar script',
+      runCodingAgent: 'Ejecutar agente de código',
     },
 
     aiUpdated: 'Acción actualizada por IA',

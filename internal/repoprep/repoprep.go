@@ -26,6 +26,14 @@ type RepoSpec struct {
 	Token       string
 	// ContinueBranch names the existing PR head for a continuation.
 	ContinueBranch string
+	// ReviewHeadSHA / ReviewBaseSHA pin a review-only checkout to the exact
+	// PR revisions the action observed. ReviewFetchRefs are best-effort refs
+	// (head branch, provider PR refs) fetched first so a fork PR or a provider
+	// that rejects a direct SHA want still resolves from local history. Review
+	// mode never creates a pushable run branch.
+	ReviewHeadSHA   string
+	ReviewBaseSHA   string
+	ReviewFetchRefs []string
 	// DestDir overrides the checkout path, not the cache path.
 	DestDir string
 }
@@ -135,6 +143,10 @@ func (p *Preparer) Prepare(ctx context.Context, spec RepoSpec, runID int) (*Prep
 	if spec.RemoteURL == "" {
 		return nil, errors.New("repoprep: RemoteURL is required")
 	}
+	review := spec.ReviewHeadSHA != ""
+	if review && spec.ContinueBranch != "" {
+		return nil, errors.New("repoprep: a review checkout cannot continue a push branch")
+	}
 	continuation := spec.ContinueBranch != ""
 	baseRef := spec.BaseRef
 	if baseRef == "" {
@@ -147,6 +159,14 @@ func (p *Preparer) Prepare(ctx context.Context, spec RepoSpec, runID int) (*Prep
 		}
 		fetchRef = spec.ContinueBranch
 	}
+	if review {
+		if err := validateCommitSHA(spec.ReviewHeadSHA); err != nil {
+			return nil, fmt.Errorf("repoprep: review head: %w", err)
+		}
+		if err := validateCommitSHA(spec.ReviewBaseSHA); err != nil {
+			return nil, fmt.Errorf("repoprep: review base: %w", err)
+		}
+	}
 
 	repoKey := fmt.Sprintf("%d:%s", spec.WorkspaceID, spec.RepoSlug)
 	repoLock := p.lockFor(repoKey)
@@ -158,12 +178,34 @@ func (p *Preparer) Prepare(ctx context.Context, spec RepoSpec, runID int) (*Prep
 	if err := p.ensureBare(ctx, cacheDir, spec.RemoteURL, spec.Token); err != nil {
 		return nil, fmt.Errorf("ensure bare cache: %w", err)
 	}
-	if err := p.fetchRef(ctx, cacheDir, fetchRef, spec.Token); err != nil {
+	if review {
+		// Try each advertised ref best-effort; a fork PR's branch is not in the
+		// target repository, and some providers reject a direct SHA want.
+		for _, ref := range spec.ReviewFetchRefs {
+			if err := validateBranch(ref); err != nil {
+				p.logger.Printf("repoprep: skip invalid review fetch ref %q: %v", ref, err)
+				continue
+			}
+			if err := p.fetchRef(ctx, cacheDir, ref, spec.Token); err != nil {
+				p.logger.Printf("repoprep: review fetch ref %s unavailable: %v", ref, err)
+			}
+		}
+		if err := p.fetchCommit(ctx, cacheDir, spec.ReviewBaseSHA, spec.Token); err != nil {
+			return nil, fmt.Errorf("fetch reviewed base %s: %w", spec.ReviewBaseSHA, err)
+		}
+		if err := p.fetchCommit(ctx, cacheDir, spec.ReviewHeadSHA, spec.Token); err != nil {
+			return nil, fmt.Errorf("fetch reviewed head %s: %w", spec.ReviewHeadSHA, err)
+		}
+	} else if err := p.fetchRef(ctx, cacheDir, fetchRef, spec.Token); err != nil {
 		return nil, fmt.Errorf("fetch %s: %w", fetchRef, err)
 	}
-	baseCommit, err := p.revParse(ctx, cacheDir, fetchRef)
+	baseCommitRef := fetchRef
+	if review {
+		baseCommitRef = spec.ReviewHeadSHA
+	}
+	baseCommit, err := p.revParse(ctx, cacheDir, baseCommitRef)
 	if err != nil {
-		return nil, fmt.Errorf("rev-parse %s: %w", fetchRef, err)
+		return nil, fmt.Errorf("rev-parse %s: %w", baseCommitRef, err)
 	}
 
 	dest := filepath.Join(repoRoot, "runs", fmt.Sprintf("%d", runID))
@@ -173,6 +215,9 @@ func (p *Preparer) Prepare(ctx context.Context, spec RepoSpec, runID int) (*Prep
 	branch := fmt.Sprintf("agent-runs/run-%d", runID)
 	if continuation {
 		branch = spec.ContinueBranch
+	}
+	if review {
+		branch = fmt.Sprintf("agent-review/run-%d", runID)
 	}
 
 	if err := os.RemoveAll(dest); err != nil {
@@ -397,6 +442,38 @@ func (p *Preparer) ensureBare(ctx context.Context, cacheDir, remoteURL, token st
 func (p *Preparer) fetchRef(ctx context.Context, cacheDir, ref, token string) error {
 	spec := fmt.Sprintf("+%s:%s", ref, ref)
 	return p.runGitWithToken(ctx, cacheDir, token, "fetch", "--prune", "origin", spec)
+}
+
+// fetchCommit makes one exact commit object available without moving any ref,
+// so a review can check out the revision the action observed even after the
+// PR branch has advanced.
+func (p *Preparer) fetchCommit(ctx context.Context, cacheDir, sha, token string) error {
+	if err := validateCommitSHA(sha); err != nil {
+		return err
+	}
+	if p.hasCommit(ctx, cacheDir, sha) {
+		return nil
+	}
+	return p.runGitWithToken(ctx, cacheDir, token, "fetch", "--no-tags", "origin", sha)
+}
+
+func (p *Preparer) hasCommit(ctx context.Context, dir, sha string) bool {
+	_, err := p.runGitOutput(ctx, dir, "cat-file", "-e", sha+"^{commit}")
+	return err == nil
+}
+
+func validateCommitSHA(sha string) error {
+	if len(sha) != 40 && len(sha) != 64 {
+		return fmt.Errorf("commit must be a full 40- or 64-character object id, got %q", sha)
+	}
+	for i := 0; i < len(sha); i++ {
+		switch c := sha[i]; {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		default:
+			return fmt.Errorf("commit must be hexadecimal, got %q", sha)
+		}
+	}
+	return nil
 }
 
 func (p *Preparer) revParse(ctx context.Context, dir, ref string) (string, error) {

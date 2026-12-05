@@ -129,6 +129,9 @@ func (s *AgentRunReadService) Cancel(ctx context.Context, userID, runID int, for
 		}
 		if transitioned {
 			_ = s.runs.AppendEvent(ctx, runID, "lifecycle", `{"phase":"canceled","reason":"canceled while queued"}`)
+			if s.runtime != nil {
+				s.runtime.CompleteReviewCancellation(ctx, runID, "canceled while queued")
+			}
 			return AgentRunCancelResult{Canceled: true}, nil
 		}
 		run, err = s.runs.Get(ctx, runID)
@@ -148,6 +151,9 @@ func (s *AgentRunReadService) Cancel(ctx context.Context, userID, runID int, for
 			}
 			if forced {
 				_ = s.runs.AppendEvent(ctx, runID, "lifecycle", `{"phase":"canceled","reason":"force-canceled by admin"}`)
+				if s.runtime != nil {
+					s.runtime.CompleteReviewCancellation(ctx, runID, "force-canceled by admin")
+				}
 			}
 		}
 		return AgentRunCancelResult{Canceled: true, Remote: true, Forced: forced}, nil
@@ -164,6 +170,9 @@ func (s *AgentRunReadService) Cancel(ctx context.Context, userID, runID int, for
 		}
 		if forced {
 			_ = s.runs.AppendEvent(ctx, runID, "lifecycle", `{"phase":"canceled","reason":"force-canceled by admin"}`)
+			if s.runtime != nil {
+				s.runtime.CompleteReviewCancellation(ctx, runID, "force-canceled by admin")
+			}
 		}
 	}
 	return AgentRunCancelResult{Canceled: canceled || forced, AlreadyDone: !canceled && !forced, Forced: forced}, nil

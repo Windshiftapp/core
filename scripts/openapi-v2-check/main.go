@@ -205,8 +205,9 @@ func validateTransportContract(route v2.Route, operation operation, schemas map[
 			fail("route %s %s declares a request body not present in route metadata", route.Method, route.Path)
 		}
 	} else {
-		if operation.RequestBody == nil || !operation.RequestBody.Required {
-			fail("route %s %s must declare its required request body", route.Method, route.Path)
+		wantRequired := !route.RequestBodyOptional
+		if operation.RequestBody == nil || operation.RequestBody.Required != wantRequired {
+			fail("route %s %s must declare its request body with required=%t", route.Method, route.Path, wantRequired)
 		}
 		media, ok := operation.RequestBody.Content[route.RequestMediaType]
 		if !ok || len(media.Schema) == 0 {

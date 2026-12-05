@@ -906,6 +906,10 @@ const (
 	// short-lived bearer token scoped to that executor; it never chooses its
 	// own identity or credentials.
 	ActionNodeExecuteScript ActionNodeType = "execute_script"
+	// ActionNodeRunCodingAgent queues a review-only coding-agent run against
+	// the triggering item (WI-2596). The node binds a ready Coding profile and
+	// passes the triggering PR's immutable base/head revisions to the runner.
+	ActionNodeRunCodingAgent ActionNodeType = "run_coding_agent"
 )
 
 // IsIterator reports whether this node type fans out — i.e. the engine must
@@ -1412,6 +1416,12 @@ type NotifyCustomerNodeConfig struct {
 type AdjustLabelsNodeConfig struct {
 	AddLabelIDs    []int `json:"add_label_ids,omitempty"`
 	RemoveLabelIDs []int `json:"remove_label_ids,omitempty"`
+}
+
+// RunCodingAgentNodeConfig configures a run_coding_agent node. BindingID must
+// reference a ready Coding agent profile in the action's workspace.
+type RunCodingAgentNodeConfig struct {
+	BindingID int `json:"binding_id"`
 }
 
 // ExecuteScriptNodeConfig configures an execute_script node (WI-2174). Source

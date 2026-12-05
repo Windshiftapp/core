@@ -324,6 +324,7 @@ func (s *RunService) CancelForBinding(ctx context.Context, bindingID int) error 
 			}
 			if canceled {
 				_ = s.repo.AppendEvent(ctx, runID, "lifecycle", `{"phase":"canceled","reason":"agent profile archived"}`)
+				s.CompleteReviewCancellation(ctx, runID, "canceled because the agent profile was archived")
 			}
 			continue
 		}
@@ -711,6 +712,36 @@ func applyLLMProxyEnv(env map[string]string, grants *models.RunGrants, runID int
 	env["LLM_API_KEY"] = token
 }
 
+// CompleteReviewCancellation publishes the incomplete-coverage advisory for a
+// review run canceled before its worker could report. Report()/FinalizeRemote()
+// already invoke the hook for ordinary cancellations; this covers queued runs
+// that never had a worker and force-canceled remote runs whose late report is
+// ignored by the terminal CAS.
+func (s *RunService) CompleteReviewCancellation(ctx context.Context, runID int, reason string) {
+	run, err := s.repo.Get(ctx, runID)
+	if err != nil || run == nil || !run.Trigger.IsReview() {
+		return
+	}
+	bindingID := 0
+	if run.BindingID != nil {
+		bindingID = *run.BindingID
+	}
+	triggeredBy := 0
+	if run.TriggeredByUserID != nil {
+		triggeredBy = *run.TriggeredByUserID
+	}
+	s.invokePostRunHook(PostRunInfo{
+		RunID:             runID,
+		WorkspaceID:       run.WorkspaceID,
+		ItemID:            run.ItemID,
+		BindingID:         bindingID,
+		Status:            models.AgentRunStatusCanceled,
+		Error:             RedactString(reason),
+		TriggeredByUserID: triggeredBy,
+		Trigger:           run.Trigger,
+	})
+}
+
 // FailRemoteClaim marks a just-claimed remote run failed when claim enrichment
 // could not complete (e.g. PrepareRemoteClaim errored after ClaimQueuedForRunner already
 // moved the run to running). Without this the run would sit in `running` with no
@@ -720,6 +751,7 @@ func applyLLMProxyEnv(env map[string]string, grants *models.RunGrants, runID int
 // emitted. No post-run hook fires — no work was produced.
 func (s *RunService) FailRemoteClaim(ctx context.Context, runID int, reason string) {
 	red := RedactString(reason)
+	run, loadErr := s.repo.Get(ctx, runID)
 	transitioned, err := s.repo.FinalizeRunning(ctx, runID, models.AgentRunStatusFailed, red, s.now())
 	if err != nil {
 		s.logger.Printf("run service: fail remote claim run=%d: %v", runID, err)
@@ -728,6 +760,26 @@ func (s *RunService) FailRemoteClaim(ctx context.Context, runID int, reason stri
 	if transitioned {
 		if err := s.repo.AppendEvent(ctx, runID, "lifecycle", fmt.Sprintf(`{"phase":"failed","reason":%q}`, red)); err != nil {
 			s.logger.Printf("run service: append claim-fail event run=%d: %v", runID, err)
+		}
+		if loadErr == nil && run != nil && run.Trigger.IsReview() {
+			bindingID := 0
+			if run.BindingID != nil {
+				bindingID = *run.BindingID
+			}
+			triggeredBy := 0
+			if run.TriggeredByUserID != nil {
+				triggeredBy = *run.TriggeredByUserID
+			}
+			s.invokePostRunHook(PostRunInfo{
+				RunID:             runID,
+				WorkspaceID:       run.WorkspaceID,
+				ItemID:            run.ItemID,
+				BindingID:         bindingID,
+				Status:            models.AgentRunStatusFailed,
+				Error:             red,
+				TriggeredByUserID: triggeredBy,
+				Trigger:           run.Trigger,
+			})
 		}
 	}
 }
@@ -773,9 +825,10 @@ func (s *RunService) PrepareRemoteClaim(ctx context.Context, run *models.AgentRu
 		// Per-repo push refs the remote runner will create (WI-449): the fresh
 		// per-run branch for each repo, or the continuation head branch for the
 		// one repo that continues a PR. Each git grant may push only its ref.
+		// Review runs receive no push ref at all.
 		runBranch := fmt.Sprintf("agent-runs/run-%d", run.ID)
 		var refByRepo map[string]string
-		if !run.IsEphemeral {
+		if !run.IsEphemeral && !run.Trigger.IsReview() {
 			refByRepo = remoteRefByRepo(inputs.Grants, inputs, runBranch)
 		}
 		token, err := s.mintTokenAndGrants(ctx, run.ID, tokenSpec, inputs.Grants, refByRepo)
@@ -899,7 +952,9 @@ func (s *RunService) LatestRunForItem(ctx context.Context, itemID int) (*models.
 	if len(runs) == 0 {
 		return nil, nil
 	}
-	return runs[0], nil
+	// List projections omit trigger_json; re-run needs the full trigger to
+	// preserve (or reject) a review run and its instruction.
+	return s.repo.Get(ctx, runs[0].ID)
 }
 
 func (s *RunService) PRContinuationOwner(ctx context.Context, workspaceID int, repoSlug string, prNumber int) (*repository.AgentPROwnership, error) {

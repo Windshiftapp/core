@@ -101,7 +101,7 @@ func generate(data []byte) ([]byte, error) {
 			name := exportedName(operationID) + "Payload"
 			schemas[name] = schemaFor(route.RequestType, make(map[reflect.Type]bool))
 			operation["requestBody"] = map[string]any{
-				"required": true,
+				"required": !route.RequestBodyOptional,
 				"content": map[string]any{
 					route.RequestMediaType: map[string]any{"schema": ref(name)},
 				},

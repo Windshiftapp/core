@@ -119,6 +119,10 @@ var (
 	// agent binding (manual/test run, or the binding was deleted), so its
 	// configuration can't be reconstructed.
 	ErrRerunNoBinding = errors.New("binding service: the last run has no active agent binding to re-run")
+	// ErrRerunReviewUnsupported — review runs are revision-scoped; replaying the
+	// last review would turn a read-only run into a branch-editing run or
+	// duplicate an advisory for the same revision.
+	ErrRerunReviewUnsupported = errors.New("binding service: review-only runs cannot be re-run; wait for a new pull request revision")
 )
 
 // SCMCredentialResolver resolves run credentials. The user variant uses a
@@ -263,6 +267,7 @@ type BindingService struct {
 	pools                    RunnerPoolLister
 	skills                   *repository.WorkspaceAgentSkillRepository
 	continuations            ItemPRContinuationResolver
+	reviews                  *repository.AgentPRReviewRepository
 	apiURL                   string
 	logger                   *log.Logger
 }
@@ -355,6 +360,7 @@ func NewBindingService(opts BindingServiceOptions) (*BindingService, error) {
 		pools:                    opts.Pools,
 		skills:                   opts.Skills,
 		continuations:            opts.Continuations,
+		reviews:                  repository.NewAgentPRReviewRepository(opts.DB),
 		apiURL:                   opts.APIURL,
 		logger:                   logger,
 	}, nil
@@ -1026,7 +1032,8 @@ func (s *BindingService) MaybeStartRunForAssignee(ctx context.Context, workspace
 		}
 		return nil
 	}
-	return s.startRunForBinding(ctx, binding, workspaceID, itemID, triggeredByUserID, &models.RunTrigger{Kind: "assignee"})
+	_, err = s.startRunForBinding(ctx, binding, workspaceID, itemID, triggeredByUserID, &models.RunTrigger{Kind: "assignee"})
+	return err
 }
 
 // MaybeStartRunsForMentions starts bound agents mentioned on a new comment.
@@ -1077,7 +1084,7 @@ func (s *BindingService) MaybeStartRunsForMentions(ctx context.Context, workspac
 		// competing one. Resolution failures degrade to a fresh run — a missing
 		// continuation is never worse than today's behavior.
 		s.applyContinuation(ctx, trigger, binding, itemID, commentAuthorID)
-		if err := s.startRunForBinding(ctx, binding, workspaceID, itemID, commentAuthorID, trigger); err != nil {
+		if _, err := s.startRunForBinding(ctx, binding, workspaceID, itemID, commentAuthorID, trigger); err != nil {
 			errs = append(errs, fmt.Errorf("start run for mentioned binding %d: %w", binding.ID, err))
 		}
 	}
@@ -1117,6 +1124,58 @@ func (s *BindingService) promptSuffixForBinding(binding *models.WorkspaceAgentBi
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// promptSuffixForRun composes the binding persona and skills, optional vision
+// guidance, and the run-specific instruction. Review runs replace the normal
+// mention/continuation instruction with the read-only review contract.
+func (s *BindingService) promptSuffixForRun(ctx context.Context, binding *models.WorkspaceAgentBinding, skills []models.SkillGrant, trigger *models.RunTrigger, visionSuffix string) string {
+	suffix := s.promptSuffixForBinding(binding, skills) + visionSuffix
+	if trigger.IsReview() {
+		return suffix + s.reviewRunPrompt(ctx, binding, trigger.Review)
+	}
+	return suffix + renderInstruction(trigger)
+}
+
+// reviewRunScopes narrows a review run's token to the read-only surface. An
+// explicitly scoped binding keeps only its own read-only scopes; an unscoped
+// binding gets the private-test read-only preset rather than its write-capable
+// default.
+func reviewRunScopes(bindingScopes []string) ([]string, bool) {
+	private := make(map[string]bool, len(auth.DefaultCodingAgentPrivateTestScopes))
+	for _, scope := range auth.DefaultCodingAgentPrivateTestScopes {
+		private[scope] = true
+	}
+	if len(bindingScopes) == 0 {
+		return append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...), true
+	}
+	out := make([]string, 0, len(bindingScopes))
+	seen := make(map[string]bool, len(bindingScopes))
+	for _, scope := range bindingScopes {
+		if private[scope] && !seen[scope] {
+			out = append(out, scope)
+			seen[scope] = true
+		}
+	}
+	return out, len(out) > 0
+}
+
+// reviewFetchRefs tries the PR head branch and provider PR refs before the
+// exact SHA, so a fork PR whose branch is absent from the target repository
+// still resolves through refs/pull/<n>/head or refs/merge-requests/<n>/head.
+func reviewFetchRefs(headBranch string, prNumber int) []string {
+	refs := make([]string, 0, 3)
+	seen := map[string]bool{}
+	add := func(ref string) {
+		if ref != "" && !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	}
+	add(headBranch)
+	add(fmt.Sprintf("refs/pull/%d/head", prNumber))
+	add(fmt.Sprintf("refs/merge-requests/%d/head", prNumber))
+	return refs
 }
 
 // renderInstruction quotes the triggering directive and directs terse requests to item context.
@@ -1193,35 +1252,38 @@ func (s *BindingService) applyContinuation(ctx context.Context, trigger *models.
 // Enforces the binding's MaxRunsPerDay budget, routes to the remote pool or
 // the local in-process path, and resolves SCM credentials as the triggering
 // user (WI-275).
-func (s *BindingService) startRunForBinding(ctx context.Context, binding *models.WorkspaceAgentBinding, workspaceID, itemID, triggeredByUserID int, trigger *models.RunTrigger) error {
+func (s *BindingService) startRunForBinding(ctx context.Context, binding *models.WorkspaceAgentBinding, workspaceID, itemID, triggeredByUserID int, trigger *models.RunTrigger) (int, error) {
 	if binding == nil || binding.Lifecycle != models.AgentLifecycleReady {
-		return ErrBindingUnavailable
+		return 0, ErrBindingUnavailable
 	}
 	if binding.ProfileType == models.AgentProfileStandard {
 		if s.standardRuns == nil {
-			return ErrStandardAgentRuntimeUnavailable
+			return 0, ErrStandardAgentRuntimeUnavailable
 		}
-		return s.standardRuns.StartItemRun(ctx, binding, workspaceID, itemID, triggeredByUserID, trigger)
+		if err := s.standardRuns.StartItemRun(ctx, binding, workspaceID, itemID, triggeredByUserID, trigger); err != nil {
+			return 0, err
+		}
+		return 0, nil
 	}
 	if s.db != nil {
 		var isAgent bool
 		err := s.db.QueryRowContext(ctx,
 			`SELECT COALESCE(is_agent, false) FROM users WHERE id = ?`, triggeredByUserID).Scan(&isAgent)
 		if err != nil {
-			return fmt.Errorf("load trigger identity: %w", err)
+			return 0, fmt.Errorf("load trigger identity: %w", err)
 		}
 		if isAgent {
-			return ErrAgentChainUnsupported
+			return 0, ErrAgentChainUnsupported
 		}
 	}
 	if s.runs == nil {
 		s.logger.Printf("binding service: matched binding=%d for item=%d but no RunService is configured (dropping)", binding.ID, itemID)
-		return nil
+		return 0, nil
 	}
 	// Recheck pool availability on every dispatch so binding changes take effect immediately.
 	if binding.TargetPoolID != nil {
 		if err := s.validateTargetPool(workspaceID, *binding.TargetPoolID); err != nil {
-			return err
+			return 0, err
 		}
 	}
 
@@ -1233,16 +1295,16 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 		since := time.Now().UTC().Add(-24 * time.Hour)
 		count, err := s.runs.CountRunsForBindingSince(ctx, binding.ID, since)
 		if err != nil {
-			return fmt.Errorf("count recent runs: %w", err)
+			return 0, fmt.Errorf("count recent runs: %w", err)
 		}
 		if count >= binding.MaxRunsPerDay {
 			s.logger.Printf("binding service: budget exceeded for binding=%d (max=%d, recent=%d) — dropping item=%d", binding.ID, binding.MaxRunsPerDay, count, itemID)
-			return ErrBindingBudgetExceeded
+			return 0, ErrBindingBudgetExceeded
 		}
 	}
 	skills, err := s.snapshotBindingSkills(ctx, binding)
 	if err != nil {
-		return fmt.Errorf("snapshot binding skills: %w", err)
+		return 0, fmt.Errorf("snapshot binding skills: %w", err)
 	}
 
 	// Remote pool binding: persist a queued run for the pool and stop. The
@@ -1290,7 +1352,7 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 					if _, rerr := s.runs.RecordFailedStart(ctx, remoteReq, startFailureReason("SCM connection", err)); rerr != nil {
 						s.logger.Printf("binding service: record failed remote run for item=%d binding=%d: %v", itemID, binding.ID, rerr)
 					}
-					return err
+					return 0, err
 				}
 			}
 		}
@@ -1301,20 +1363,20 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 				if _, rerr := s.runs.RecordFailedStart(ctx, remoteReq, startFailureReason("LLM connection", err)); rerr != nil {
 					s.logger.Printf("binding service: record failed remote run for item=%d binding=%d: %v", itemID, binding.ID, rerr)
 				}
-				return err
+				return 0, err
 			}
 		}
 		runID, err := s.runs.Start(ctx, remoteReq)
 		if err != nil {
-			return fmt.Errorf("start remote run: %w", err)
+			return 0, fmt.Errorf("start remote run: %w", err)
 		}
 		s.logger.Printf("binding service: queued remote run=%d for item=%d binding=%d pool=%d", runID, itemID, binding.ID, *binding.TargetPoolID)
-		return nil
+		return runID, nil
 	}
 
 	env, err := s.buildRunEnv(ctx, workspaceID, itemID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req := RunRequest{
 		WorkspaceID:       workspaceID,
@@ -1326,7 +1388,7 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 		// Local path renders the instruction inline (the remote path re-derives
 		// it at claim from the persisted Trigger). Order matches remote: static
 		// prompt, then binding persona/skills, then the run's instruction last.
-		InitialPromptSuffix: s.promptSuffixForBinding(binding, skills) + renderInstruction(trigger),
+		InitialPromptSuffix: s.promptSuffixForRun(ctx, binding, skills, trigger, ""),
 	}
 	if binding.HasRepo() {
 		// Resolve a clone URL per bound repo, primary first (WI-449). HasRepo
@@ -1336,7 +1398,7 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 		// carry a free-form URL.
 		if s.scmCreds == nil {
 			s.logger.Printf("binding service: binding=%d wants repo prep but no SCMCredentialResolver is configured (dropping)", binding.ID)
-			return nil
+			return 0, nil
 		}
 		for _, br := range orderReposPrimaryFirst(binding) {
 			if br.SCMConnectionID == nil {
@@ -1346,7 +1408,7 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 				if _, rerr := s.runs.RecordFailedStart(ctx, req, startFailureReason("SCM connection", err)); rerr != nil {
 					s.logger.Printf("binding service: record failed run for item=%d binding=%d: %v", itemID, binding.ID, rerr)
 				}
-				return err
+				return 0, err
 			}
 			token, providerType, baseURL, err := s.scmCreds.ResolveForRunAsUser(ctx, *br.SCMConnectionID, triggeredByUserID)
 			var cloneURL string
@@ -1361,7 +1423,7 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 				if _, rerr := s.runs.RecordFailedStart(ctx, req, startFailureReason("SCM connection", err)); rerr != nil {
 					s.logger.Printf("binding service: record failed run for item=%d binding=%d: %v", itemID, binding.ID, rerr)
 				}
-				return err
+				return 0, err
 			}
 			s.logger.Printf("binding service: derived %s clone url for binding=%d slug=%s", providerType, binding.ID, br.RepoSlug)
 			// Token travels on RepoSpec as a separate field — never embed it in
@@ -1380,6 +1442,11 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 			if trigger.IsContinuation() && trigger.ContinueRepoSlug == br.RepoSlug {
 				spec.ContinueBranch = trigger.ContinueHeadBranch
 			}
+			if trigger.IsReview() && strings.EqualFold(trigger.Review.RepoSlug, br.RepoSlug) {
+				spec.ReviewHeadSHA = trigger.Review.HeadSHA
+				spec.ReviewBaseSHA = trigger.Review.BaseSHA
+				spec.ReviewFetchRefs = reviewFetchRefs(trigger.Review.HeadBranch, trigger.Review.PRNumber)
+			}
 			req.Repos = append(req.Repos, spec)
 		}
 		// The SCM token stays host-side: repoprep uses it (via a per-clone
@@ -1396,12 +1463,12 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 			if _, rerr := s.runs.RecordFailedStart(ctx, req, startFailureReason("LLM connection", err)); rerr != nil {
 				s.logger.Printf("binding service: record failed run for item=%d binding=%d: %v", itemID, binding.ID, rerr)
 			}
-			return err
+			return 0, err
 		}
 		applyLLMModelEnv(req.Env, llmCfg)
 		if suffix := visionPromptSuffix(llmCfg); suffix != "" {
 			// Keep the per-run instruction last; it is the most specific guidance.
-			req.InitialPromptSuffix = s.promptSuffixForBinding(binding, skills) + suffix + renderInstruction(trigger)
+			req.InitialPromptSuffix = s.promptSuffixForRun(ctx, binding, skills, trigger, suffix)
 		}
 	}
 	// Mint a per-run ws token + snapshot the run's access-layer grants
@@ -1409,13 +1476,23 @@ func (s *BindingService) startRunForBinding(ctx context.Context, binding *models
 	// both transports derive identical inputs (WI-195). The git ref is filled
 	// at claim from the prepared worktree branch.
 	req.Token, req.Grants = s.bindingTokenAndGrants(binding, itemID, triggeredByUserID, skills)
+	if trigger.IsReview() && req.Token != nil {
+		// Review runs inspect and report; they never mutate the workspace or
+		// push. Never widen an explicitly scoped binding while narrowing it to
+		// the read-only surface; an empty intersection fails closed.
+		scopes, ok := reviewRunScopes(req.Token.Scopes)
+		if !ok {
+			return 0, errors.New("review run requires at least one read-only binding scope")
+		}
+		req.Token.Scopes = scopes
+	}
 
 	runID, err := s.runs.Start(ctx, req)
 	if err != nil {
-		return fmt.Errorf("start run: %w", err)
+		return 0, fmt.Errorf("start run: %w", err)
 	}
 	s.logger.Printf("binding service: started run=%d for item=%d binding=%d acting_user=%d", runID, itemID, binding.ID, binding.ActingUserID)
-	return nil
+	return runID, nil
 }
 
 // orderReposPrimaryFirst returns the binding's repos with the primary first,
@@ -1539,7 +1616,7 @@ func (s *BindingService) StartPRCommentContinuationDetailed(ctx context.Context,
 		ContinueCommentID:  in.CommentID,
 		ContinueEventID:    in.EventID,
 	}
-	if err := s.startRunForBinding(ctx, binding, in.WorkspaceID, in.ItemID, triggeredBy, trigger); err != nil {
+	if _, err := s.startRunForBinding(ctx, binding, in.WorkspaceID, in.ItemID, triggeredBy, trigger); err != nil {
 		if errors.Is(err, ErrBindingBudgetExceeded) {
 			return PRCommentStartResult{Terminal: true, Reason: "The coding agent's daily run budget is exhausted."}, nil
 		}
@@ -1573,6 +1650,9 @@ func (s *BindingService) RerunForItem(ctx context.Context, itemID, triggeredByUs
 	if latest == nil {
 		return false, ErrRerunNoPriorRun
 	}
+	if latest.Trigger.IsReview() {
+		return false, ErrRerunReviewUnsupported
+	}
 	if latest.BindingID == nil {
 		return false, ErrRerunNoBinding
 	}
@@ -1602,7 +1682,7 @@ func (s *BindingService) RerunForItem(ctx context.Context, itemID, triggeredByUs
 	// lands on that PR rather than forking a competing branch — same posture as
 	// the @mention trigger. Resolution failures degrade to a fresh run.
 	s.applyContinuation(ctx, rerunTrigger, binding, itemID, triggeredByUserID)
-	if err := s.startRunForBinding(ctx, binding, latest.WorkspaceID, itemID, triggeredByUserID, rerunTrigger); err != nil {
+	if _, err := s.startRunForBinding(ctx, binding, latest.WorkspaceID, itemID, triggeredByUserID, rerunTrigger); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -1713,18 +1793,27 @@ func (s *BindingService) ResolveRunInputs(ctx context.Context, run *models.Agent
 		}
 	}
 	// Re-derive the binding persona/skills suffix, then append the run's own
-	// instruction (the @mentioning comment, persisted on the run as Trigger) so
-	// the remote claim prepares the prompt identically to the local path.
-	promptSuffix := s.promptSuffixForBinding(binding, skills) + visionSuffix + renderInstruction(run.Trigger)
+	// instruction (the @mentioning comment or review contract, persisted on the
+	// run as Trigger) so the remote claim prepares the prompt identically to the
+	// local path.
+	promptSuffix := s.promptSuffixForRun(ctx, binding, skills, run.Trigger, visionSuffix)
 	spec, grants := s.bindingTokenAndGrants(binding, itemID, triggeredBy, skills)
 	if run.IsEphemeral && spec != nil {
 		spec.Scopes = append([]string(nil), auth.DefaultCodingAgentPrivateTestScopes...)
+	}
+	if run.Trigger.IsReview() && spec != nil {
+		scopes, ok := reviewRunScopes(spec.Scopes)
+		if !ok {
+			return nil, errors.New("review run requires at least one read-only binding scope")
+		}
+		spec.Scopes = scopes
 	}
 
 	// Repo-prep inputs for a remote runner, one per bound repo, primary first
 	// (WI-449). Unlike the local path, no SCM token travels here — the remote
 	// runner clones + pushes through the git-proxy with its per-run token.
 	var repos []JobRepo
+	reviewTargetFound := false
 	if binding.HasRepo() {
 		for _, br := range orderReposPrimaryFirst(binding) {
 			baseRef := br.RepoBaseRef
@@ -1735,6 +1824,7 @@ func (s *BindingService) ResolveRunInputs(ctx context.Context, run *models.Agent
 				WorkspaceID: run.WorkspaceID,
 				Slug:        br.RepoSlug,
 				BaseRef:     baseRef,
+				ReadOnly:    run.Trigger.IsReview(),
 			}
 			// Continuation targets exactly one repo's PR head branch (resolved
 			// and persisted on the trigger when the run was queued); only that
@@ -1742,8 +1832,20 @@ func (s *BindingService) ResolveRunInputs(ctx context.Context, run *models.Agent
 			if run.Trigger.IsContinuation() && run.Trigger.ContinueRepoSlug == br.RepoSlug {
 				jr.ContinueBranch = run.Trigger.ContinueHeadBranch
 			}
+			if run.Trigger.IsReview() && strings.EqualFold(run.Trigger.Review.RepoSlug, br.RepoSlug) {
+				if br.SCMConnectionID == nil || !s.workspaceRepositoryMatches(ctx, run.WorkspaceID, run.Trigger.Review.WorkspaceRepositoryID, run.Trigger.Review.RepoSlug, *br.SCMConnectionID) {
+					return nil, fmt.Errorf("resolve run inputs: %w: the binding's source-control connection no longer hosts the reviewed repository", ErrReviewRepoAccess)
+				}
+				jr.ReviewHeadSHA = run.Trigger.Review.HeadSHA
+				jr.ReviewBaseSHA = run.Trigger.Review.BaseSHA
+				jr.ReviewFetchRefs = reviewFetchRefs(run.Trigger.Review.HeadBranch, run.Trigger.Review.PRNumber)
+				reviewTargetFound = true
+			}
 			repos = append(repos, jr)
 		}
+	}
+	if run.Trigger.IsReview() && !reviewTargetFound {
+		return nil, fmt.Errorf("resolve run inputs: %w: the bound coding agent no longer has the reviewed repository", ErrReviewRepoAccess)
 	}
 	var repo *JobRepo
 	if len(repos) > 0 {

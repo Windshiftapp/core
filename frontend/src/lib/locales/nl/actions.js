@@ -32,6 +32,8 @@ export default {
       fromTemplate: 'Vanuit sjabloon',
       empty: 'Geen sjablonen beschikbaar.',
       help: 'Pas een blauwdruk toe op deze werkruimte. Elke toepassing maakt een nieuwe actie die je kunt bewerken.',
+      bindingHint: 'Kies de gereedstaande coding-agent die gekoppelde pull requests beoordeelt.',
+      bindingRequired: 'Selecteer een gereedstaande coding-agent om deze sjabloon toe te passen.',
       apply: 'Toepassen',
     },
 
@@ -90,6 +92,7 @@ export default {
       insertCannedResponse: 'Standaardantwoord invoegen',
       adjustLabels: 'Labels aanpassen',
       executeScript: 'Script uitvoeren',
+      runCodingAgent: 'Coding-agent uitvoeren',
       createItem: 'Werkitem aanmaken',
     },
 
@@ -99,6 +102,8 @@ export default {
       loadingName: 'naam laden', unavailableName: 'naam niet beschikbaar',
       status: 'Status', customField: 'Aangepast veld', user: 'Gebruiker', team: 'Team',
       capability: 'Mogelijkheid', response: 'Antwoord', label: 'Label', linkType: 'Koppelingstype',
+      binding: 'Coding-agent',
+      reviewOnly: 'Alleen-lezen beoordeling; geen push, PR of merge',
       trigger: 'Trigger', from: 'Van', to: 'Naar', field: 'Veld', value: 'Waarde',
       target: 'Doel', content: 'Inhoud', recipients: 'Ontvangers', message: 'Bericht',
       operator: 'Operator', relation: 'Relatie', direction: 'Richting', scope: 'Bereik',
@@ -222,6 +227,10 @@ export default {
       selectLabels: 'Labels selecteren...',
       noLabels: 'Nog geen werkruimtelabels.',
       adjustLabelsHint: 'Ontbrekende labels worden in het uitvoeringslogboek gemeld in plaats van de actie te laten mislukken.',
+      codingAgent: 'Coding-agent',
+      selectCodingAgent: 'Selecteer een gereedstaande coding-agent...',
+      noCodingAgents: 'Er is geen gereedstaande coding-agent in deze werkruimte.',
+      runCodingAgentHint: 'Voert een alleen-lezen beoordeling uit van de pull request die de actie heeft geactiveerd. De agent kan niet pushen, een andere pull request openen of mergen.',
       includeLink: 'Koppeling naar item opnemen',
       // Update Asset config
       sourceAssetField: 'Assetveld op item',

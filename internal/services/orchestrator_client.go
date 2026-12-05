@@ -53,6 +53,12 @@ type JobRepo struct {
 	BaseRef     string `json:"base_ref"` // branch to cut the run branch from
 	// ContinueBranch replaces BaseRef with an existing PR head.
 	ContinueBranch string `json:"continue_branch,omitempty"`
+	// ReadOnly marks a review checkout. No branch is pushed for the repo.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// Review fields pin the checkout to the exact PR revisions under review.
+	ReviewHeadSHA   string   `json:"review_head_sha,omitempty"`
+	ReviewBaseSHA   string   `json:"review_base_sha,omitempty"`
+	ReviewFetchRefs []string `json:"review_fetch_refs,omitempty"`
 }
 
 // ClaimedJob pairs a job's inputs with its runtime cancellation context.

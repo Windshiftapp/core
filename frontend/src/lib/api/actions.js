@@ -72,8 +72,9 @@ export const actions = {
 // instantiation into a workspace via snapshot copy.
 export const actionTemplates = {
   list: () => fetchV2Data('/action-templates'),
-  apply: (workspaceId, templateKey) =>
+  apply: (workspaceId, templateKey, bindingId) =>
     fetchV2Data(`/workspaces/${workspaceId}/action-templates/${templateKey}/apply`, {
       method: 'POST',
+      ...(bindingId ? { body: JSON.stringify({ binding_id: Number(bindingId) }) } : {}),
     }),
 };

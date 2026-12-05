@@ -26,12 +26,15 @@ var templateFS embed.FS
 // converts these into models.Action / models.ActionNode / models.ActionEdge
 // rows in a workspace.
 type Template struct {
-	Key           string                   `yaml:"key"`
-	Name          string                   `yaml:"name"`
-	Description   string                   `yaml:"description"`
-	Category      string                   `yaml:"category"`
-	TriggerType   models.ActionTriggerType `yaml:"trigger_type"`
-	TriggerConfig map[string]any           `yaml:"trigger_config"`
+	Key         string `yaml:"key"`
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Category    string `yaml:"category"`
+	// RequiresCodingAgentBinding marks a template whose run node must be bound
+	// to a ready Coding agent when it is applied (WI-2596).
+	RequiresCodingAgentBinding bool                     `yaml:"requires_coding_agent_binding,omitempty"`
+	TriggerType                models.ActionTriggerType `yaml:"trigger_type"`
+	TriggerConfig              map[string]any           `yaml:"trigger_config"`
 	// Triggers is the ordered trigger list (OR semantics). When present it
 	// supersedes the legacy TriggerType/TriggerConfig pair.
 	Triggers []TemplateTrigger `yaml:"triggers"`
@@ -162,6 +165,18 @@ func validate(t *Template) error {
 		}
 		if _, ok := nodeIDs[e.TargetNodeID]; !ok {
 			return fmt.Errorf("template %q edge references unknown target node %q", t.Key, e.TargetNodeID)
+		}
+	}
+	if t.RequiresCodingAgentBinding {
+		found := false
+		for _, nodeType := range nodeIDs {
+			if models.ActionNodeType(nodeType) == models.ActionNodeRunCodingAgent {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("template %q requires a coding agent but has no run_coding_agent node", t.Key)
 		}
 	}
 

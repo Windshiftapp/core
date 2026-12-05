@@ -10,6 +10,7 @@
   import X from '@lucide/svelte/icons/x';
   import { toHotkeyString, getShortcutDisplay } from '../../utils/keyboardShortcuts.js';
   import { actionCapabilities } from '../../api/ai.js';
+  import { agentBindings } from '../../api/agentBindings.js';
   import { actions } from '../../api/actions.js';
   import { milestones as milestonesApi } from '../../api/planning.js';
   import { teams as teamsApi } from '../../api/teams.js';
@@ -71,6 +72,9 @@
   let hasAssetUpdates = $derived(actionFlowStore.nodes.some((node) => node.type === 'update_asset'));
   let hasRunnerPools = $derived(actionFlowStore.nodes.some((node) => node.type === 'container_run' && node.data?.config?.pool_capability_id));
   let runnerPools = $state({ items: [], state: 'idle' });
+  let codingAgents = $derived((lookup('agentBindings').items || []).filter((binding) =>
+    binding.profile_type === 'coding' && binding.lifecycle === 'ready'
+  ));
 
   function sourceAssetSet(config) {
     if (!config?.source_field_id) return config?.asset_set_id || 0;
@@ -201,6 +205,7 @@
       customFields: lookup('customFields'), milestones: lookup('milestones'), roles: lookup('roles'),
       assetSets, assetDestinations, assetFieldsByType, assetReferenceFields, sourceAssetSet,
       capabilitiesByType: { docker_environment: lookup('docker_environment'), http_client: lookup('http_client'), llm_connection: lookup('llm_connection'), runner_pool: runnerPools },
+      codingAgents: { items: codingAgents, state: lookup('agentBindings').state },
       allowedRoleIds,
       nodeLabels: Object.fromEntries((catalog?.nodes ?? []).map((node) => [node.type, node.label])),
     };
@@ -230,6 +235,7 @@
       docker_environment: () => actionCapabilities.getForWorkspace(workspaceId, 'docker_environment'),
       http_client: () => actionCapabilities.getForWorkspace(workspaceId, 'http_client'),
       llm_connection: () => actionCapabilities.getForWorkspace(workspaceId, 'llm_connection'),
+      agentBindings: () => agentBindings.listCatalog(workspaceId),
     };
     lookups = Object.fromEntries(Object.keys(requests).map((key) => [key, { items: [], state: 'loading' }]));
     for (const [key, request] of Object.entries(requests)) {
@@ -266,6 +272,19 @@
       return [{ value: '', label: t('actions.config.noCapabilitiesForWorkspace') }];
     }
     return empty.concat(list.map((c) => ({ value: String(c.id), label: c.name })));
+  }
+
+  function codingAgentOptions() {
+    if (codingAgents.length === 0) {
+      return [{ value: '', label: t('actions.config.noCodingAgents') }];
+    }
+    return [
+      { value: '', label: t('actions.config.selectCodingAgent') },
+      ...codingAgents.map((binding) => ({
+        value: String(binding.id),
+        label: binding.name || binding.handle || `#${binding.id}`,
+      })),
+    ];
   }
 
   // Toggle a label ID in one of the adjust_labels config lists.
@@ -1218,6 +1237,18 @@
         label="Skip if already matching"
         size="small"
       />
+    {:else if selectedNode.type === 'run_coding_agent'}
+      <div>
+        <label for="config-coding-agent-binding" class="block text-xs font-medium mb-1">{t('actions.config.codingAgent')}</label>
+        <Select
+          id="config-coding-agent-binding"
+          options={codingAgentOptions()}
+          value={selectedNode.data?.config?.binding_id ? String(selectedNode.data.config.binding_id) : ''}
+          onchange={(v) => store.updateNodeConfig(selectedNode.id, { binding_id: v ? parseInt(v, 10) : 0 })}
+          size="small"
+        />
+        <p class="mt-2 text-xs sidebar-hints">{t('actions.config.runCodingAgentHint')}</p>
+      </div>
     {:else if selectedNode.type === 'container_run'}
       <div>
         <label for="config-container-cap" class="block text-xs font-medium mb-1">{t('actions.config.dockerCapability')}</label>

@@ -2,7 +2,7 @@ export default {
   actions: {
     preview: {
       notSelected: '未选择', notConfigured: '未配置', none: '无', clearValue: '清空值', loadingName: '正在加载名称', unavailableName: '名称不可用',
-      status: '状态', customField: '自定义字段', user: '用户', team: '团队', capability: '能力', response: '回复', label: '标签', linkType: '关联类型',
+      status: '状态', customField: '自定义字段', user: '用户', team: '团队', capability: '能力', binding: '编码智能体', reviewOnly: '只读审查；不推送、不创建拉取请求、不合并', response: '回复', label: '标签', linkType: '关联类型',
       trigger: '触发器', from: '从', to: '到', field: '字段', value: '值', target: '目标', content: '内容', recipients: '接收者', message: '消息',
       operator: '运算符', relation: '关系', direction: '方向', scope: '范围', mappings: '映射', title: '标题', upsertKey: '创建或更新键',
       name: '名称', tools: '工具', method: '方法', url: 'URL', input: '输入', output: '输出', addLabels: '添加标签', removeLabels: '移除标签', source: '源代码',
@@ -57,6 +57,8 @@ export default {
       fromTemplate: '使用模板',
       empty: '暂无可用模板。',
       help: '将内置的自动化模板应用到此工作区。每次应用都会创建一个新操作，你可以稍后进行编辑。',
+      bindingHint: '选择负责审查关联拉取请求的就绪编码智能体。',
+      bindingRequired: '请选择就绪的编码智能体以应用此模板。',
       apply: '应用',
     },
     trigger: {
@@ -94,6 +96,7 @@ export default {
       roundRobinAssign: '轮询分配',
       createMilestone: '创建里程碑',
       executeScript: '运行脚本',
+      runCodingAgent: '运行编码智能体',
     },
     aiUpdated: 'AI 已更新动作',
     addNodes: '添加节点',
@@ -128,6 +131,10 @@ export default {
       recipientType: '接收者',
       notifyMessage: '消息',
       notifyPlaceholder: '输入消息。使用 {{item.title}} 作为变量。',
+      codingAgent: '编码智能体',
+      selectCodingAgent: '选择就绪的编码智能体...',
+      noCodingAgents: '此工作区没有就绪的编码智能体。',
+      runCodingAgentHint: '对触发该操作的拉取请求运行只读审查。智能体无法推送、创建其他拉取请求或合并。',
       includeLink: '包含事项链接',
       sourceAssetField: '事项上的资产字段',
       selectAssetField: '选择资产字段...',

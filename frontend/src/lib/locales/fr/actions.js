@@ -8,6 +8,8 @@ export default {
       loadingName: 'chargement du nom', unavailableName: 'nom indisponible',
       status: 'Statut', customField: 'Champ personnalisé', user: 'Utilisateur', team: 'Équipe',
       capability: 'Capacité', response: 'Réponse', label: 'Étiquette', linkType: 'Type de lien',
+      binding: 'Agent de codage',
+      reviewOnly: 'Revue en lecture seule ; aucun push, PR ni fusion',
       trigger: 'Déclencheur', from: 'De', to: 'Vers', field: 'Champ', value: 'Valeur', target: 'Cible',
       content: 'Contenu', recipients: 'Destinataires', message: 'Message', operator: 'Opérateur',
       relation: 'Relation', direction: 'Direction', scope: 'Portée', mappings: 'Correspondances',
@@ -72,6 +74,8 @@ export default {
       fromTemplate: 'À partir d’un modèle',
       empty: 'Aucun modèle disponible.',
       help: 'Appliquez un modèle d’automatisation préconfiguré à cet espace de travail. Chaque application crée une nouvelle action que vous pouvez modifier ultérieurement.',
+      bindingHint: 'Choisissez l’agent de codage prêt qui examine les pull requests liées.',
+      bindingRequired: 'Sélectionnez un agent de codage prêt pour appliquer ce modèle.',
       apply: 'Appliquer',
     },
 
@@ -120,6 +124,7 @@ export default {
       roundRobinAssign: 'Attribution à tour de rôle',
       createMilestone: 'Créer un jalon',
       executeScript: 'Exécuter le script',
+      runCodingAgent: 'Exécuter l’agent de codage',
     },
 
     // Toast shown when the AI chat updates the open action via update_action.
@@ -172,6 +177,10 @@ export default {
       recipientType: 'Destinataire',
       notifyMessage: 'Message',
       notifyPlaceholder: 'Saisissez le message. Utilisez {{item.title}} pour les variables.',
+      codingAgent: 'Agent de codage',
+      selectCodingAgent: 'Sélectionner un agent de codage prêt...',
+      noCodingAgents: 'Aucun agent de codage prêt n’est disponible dans cet espace de travail.',
+      runCodingAgentHint: 'Lance une revue en lecture seule de la pull request qui a déclenché l’action. L’agent ne peut ni pousser, ni ouvrir une autre pull request, ni fusionner.',
       includeLink: 'Inclure le lien vers l’élément',
       // Update Asset config
       sourceAssetField: 'Champ d’actif sur l’élément',

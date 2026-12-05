@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -20,7 +21,16 @@ type ActionTemplateService struct {
 	db        database.Database
 	repo      *repository.ActionRepository
 	revisions *repository.ActionRevisionRepository
+	bindings  CodingAgentBindingResolver
 }
+
+// ErrCodingAgentBindingRequired rejects applying a coding-agent template
+// without a selected ready Coding agent.
+var ErrCodingAgentBindingRequired = errors.New("this action template requires a ready coding agent")
+
+// ErrCodingAgentBindingInvalid rejects a binding that is missing, paused,
+// removed, belongs to another workspace, or is not a Coding agent.
+var ErrCodingAgentBindingInvalid = errors.New("the selected coding agent is not a ready Coding agent in this workspace")
 
 // NewActionTemplateService constructs a template service backed by the
 // shared action repository.
@@ -30,6 +40,11 @@ func NewActionTemplateService(db database.Database, repo *repository.ActionRepos
 		repo:      repo,
 		revisions: repository.NewActionRevisionRepository(db),
 	}
+}
+
+// SetCodingAgentBindingResolver wires setup-time binding validation.
+func (s *ActionTemplateService) SetCodingAgentBindingResolver(resolver CodingAgentBindingResolver) {
+	s.bindings = resolver
 }
 
 // templateActionTriggers resolves a template's ordered trigger list, falling
@@ -83,9 +98,33 @@ func (s *ActionTemplateService) ApplyToWorkspace(
 	creatorUserID int,
 	meta ActionWriteMeta,
 ) (*ApplyToWorkspaceResult, error) {
+	return s.ApplyToWorkspaceWithBinding(ctx, templateKey, workspaceID, creatorUserID, 0, meta)
+}
+
+// ApplyToWorkspaceWithBinding instantiates a template and, when the template
+// requires a coding agent, binds the selected ready Coding profile to its
+// run_coding_agent node. The action runs as the applying user so SCM triggers
+// have a credential principal; this is the caller's own identity, not an
+// impersonation.
+func (s *ActionTemplateService) ApplyToWorkspaceWithBinding(
+	ctx context.Context,
+	templateKey string,
+	workspaceID int,
+	creatorUserID int,
+	bindingID int,
+	meta ActionWriteMeta,
+) (*ApplyToWorkspaceResult, error) {
 	tmpl, ok := actiontemplates.Get(templateKey)
 	if !ok {
 		return nil, fmt.Errorf("template not found: %q", templateKey)
+	}
+	if tmpl.RequiresCodingAgentBinding {
+		if bindingID <= 0 {
+			return nil, ErrCodingAgentBindingRequired
+		}
+		if s.bindings == nil || !s.bindings.HasReadyCodingAgent(workspaceID, bindingID) {
+			return nil, ErrCodingAgentBindingInvalid
+		}
 	}
 
 	triggers, err := templateActionTriggers(tmpl)
@@ -117,7 +156,15 @@ func (s *ActionTemplateService) ApplyToWorkspace(
 			return nil, fmt.Errorf("template contains duplicate node id %q", tn.ID)
 		}
 		knownNodeIDs[tn.ID] = struct{}{}
-		nodeConfigJSON, err := json.Marshal(tn.NodeConfig)
+		nodeConfig := tn.NodeConfig
+		if tmpl.RequiresCodingAgentBinding && models.ActionNodeType(tn.NodeType) == models.ActionNodeRunCodingAgent {
+			nodeConfig = make(map[string]any, len(tn.NodeConfig)+1)
+			for key, value := range tn.NodeConfig {
+				nodeConfig[key] = value
+			}
+			nodeConfig["binding_id"] = bindingID
+		}
+		nodeConfigJSON, err := json.Marshal(nodeConfig)
 		if err != nil {
 			return nil, fmt.Errorf("marshal node %q config: %w", tn.ID, err)
 		}
@@ -141,13 +188,17 @@ func (s *ActionTemplateService) ApplyToWorkspace(
 	var actionID int
 	err = database.WithTx(s.db, func(tx database.Tx) error {
 		now := time.Now()
+		actorUserID := creator
+		if !tmpl.RequiresCodingAgentBinding {
+			actorUserID = nil
+		}
 		if err := tx.QueryRowContext(ctx, `
 			INSERT INTO actions (
 				workspace_id, name, description, is_enabled, trigger_type,
-				trigger_config, created_by, template_key, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+				trigger_config, actor_user_id, created_by, template_key, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
 		`, workspaceID, tmpl.Name, tmpl.Description, true, primaryTrigger.TriggerType,
-			primaryTrigger.TriggerConfig, creator, tmpl.Key, now, now,
+			primaryTrigger.TriggerConfig, actorUserID, creator, tmpl.Key, now, now,
 		).Scan(&actionID); err != nil {
 			return fmt.Errorf("create action: %w", err)
 		}
@@ -190,7 +241,7 @@ func (s *ActionTemplateService) ApplyToWorkspace(
 		action := &models.Action{
 			ID: actionID, WorkspaceID: workspaceID, Name: tmpl.Name, Description: tmpl.Description,
 			IsEnabled: true, TriggerType: primaryTrigger.TriggerType, TriggerConfig: primaryTrigger.TriggerConfig,
-			Triggers: triggers, CreatedBy: creator,
+			Triggers: triggers, CreatedBy: creator, ActorUserID: actorUserID,
 		}
 		materializedNodes, err := s.repo.GetNodesByActionIDTx(tx, actionID)
 		if err != nil {

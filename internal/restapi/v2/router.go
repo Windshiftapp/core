@@ -103,16 +103,17 @@ type Route struct {
 	// ScopesAny. Empty means Scopes is the whole requirement. It exists for
 	// shared resources whose owning entity type is only known after the handler
 	// resolves it (e.g. attachment binaries that may belong to an item or a page).
-	ScopesAny         []string
-	RequestType       reflect.Type
-	ResponseType      reflect.Type
-	MetadataType      reflect.Type
-	RequestMediaType  string
-	ResponseMediaType string
-	SuccessStatus     int
-	ResponseShape     ResponseShape
-	Parameters        []ParameterMetadata
-	DocumentedErrors  []int
+	ScopesAny           []string
+	RequestType         reflect.Type
+	RequestBodyOptional bool
+	ResponseType        reflect.Type
+	MetadataType        reflect.Type
+	RequestMediaType    string
+	ResponseMediaType   string
+	SuccessStatus       int
+	ResponseShape       ResponseShape
+	Parameters          []ParameterMetadata
+	DocumentedErrors    []int
 	// Audit classifies how a mutating route reaches the audit log. It is set
 	// from auditSpecRegistry for mutating methods and empty for reads.
 	Audit AuditKind
@@ -281,8 +282,19 @@ func (b *routeBuilder) RawHandler(method, path, responseMediaType string, status
 }
 
 func (b *routeBuilder) RawDocument[Request, Response any](method, path string, status int, requestMediaType string, auth AuthClass, scopes []string, handler Handler) {
+	b.rawDocument[Request, Response](method, path, status, requestMediaType, auth, scopes, false, handler)
+}
+
+// RawDocumentOptional is RawDocument with a documented but optional request
+// body, for operations that must keep accepting bodyless legacy calls.
+func (b *routeBuilder) RawDocumentOptional[Request, Response any](method, path string, status int, requestMediaType string, auth AuthClass, scopes []string, handler Handler) {
+	b.rawDocument[Request, Response](method, path, status, requestMediaType, auth, scopes, true, handler)
+}
+
+func (b *routeBuilder) rawDocument[Request, Response any](method, path string, status int, requestMediaType string, auth AuthClass, scopes []string, optional bool, handler Handler) {
 	metadata := b.metadata(method, path, auth, scopes)
 	metadata.RequestType = reflect.TypeFor[Request]()
+	metadata.RequestBodyOptional = optional
 	metadata.ResponseType = reflect.TypeFor[Response]()
 	metadata.RequestMediaType = requestMediaType
 	metadata.ResponseMediaType = "application/json"
@@ -617,7 +629,7 @@ type agentRunApplication interface {
 
 type actionApplication interface {
 	ListTemplates() []services.ActionTemplateSummary
-	ApplyTemplate(context.Context, int, int, services.AuditActor, string) (*services.ApplyToWorkspaceResult, error)
+	ApplyTemplate(context.Context, int, int, services.AuditActor, string, int) (*services.ApplyToWorkspaceResult, error)
 	Catalog(int, int) (services.ActionCatalog, error)
 	Validate(int, int, models.CreateActionRequest) (actioncatalog.ValidationErrors, error)
 	List(int, int) ([]*models.Action, error)

@@ -24,6 +24,8 @@ export default {
       fromTemplate: 'Da modello',
       empty: 'Nessun modello disponibile.',
       help: 'Applica a questo workspace un modello di automazione predefinito. Ogni applicazione crea una nuova azione che potrai modificare in seguito.',
+      bindingHint: 'Scegli l’agente di codice pronto che esamina le pull request collegate.',
+      bindingRequired: 'Seleziona un agente di codice pronto per applicare questo modello.',
       apply: 'Applica',
     },
 
@@ -72,6 +74,7 @@ export default {
       roundRobinAssign: 'Assegnazione a rotazione',
       createMilestone: 'Crea milestone',
       executeScript: 'Esegui script',
+      runCodingAgent: 'Esegui agente di codice',
       notifyCustomer: 'Notifica cliente',
       insertCannedResponse: 'Inserisci risposta predefinita',
       adjustLabels: 'Modifica etichette',
@@ -148,6 +151,10 @@ export default {
       selectLabels: 'Seleziona etichette...',
       noLabels: 'Ancora nessuna etichetta nel workspace.',
       adjustLabelsHint: 'Le etichette mancanti vengono segnalate nel log di esecuzione invece di far fallire l’azione.',
+      codingAgent: 'Agente di codice',
+      selectCodingAgent: 'Seleziona un agente di codice pronto...',
+      noCodingAgents: 'Nessun agente di codice pronto è disponibile in questo spazio di lavoro.',
+      runCodingAgentHint: 'Esegue una revisione in sola lettura della pull request che ha attivato l’azione. L’agente non può eseguire push, aprire un’altra pull request o fare merge.',
       includeLink: 'Includi link all’elemento',
       // Update Asset config
       sourceAssetField: 'Campo asset dell’elemento',

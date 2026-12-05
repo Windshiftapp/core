@@ -25,6 +25,8 @@ export default {
       "fromTemplate": "از قالب",
       "empty": "هیچ قالبی در دسترس نیست",
       "help": "یک طرح اتوماسیون ارائه‌شده را در این فضای کاری اعمال کنید. هر طرح یک اقدام جدید ایجاد می‌کند که می توانید بعداً آن را ویرایش کنید.",
+      "bindingHint": "عامل کدنویسی آماده‌ای را انتخاب کنید که درخواست‌های کشش مرتبط را بررسی می‌کند.",
+      "bindingRequired": "برای اعمال این قالب، یک عامل کدنویسی آماده انتخاب کنید.",
       "apply": "اعمال"
     },
     "trigger": {
@@ -76,14 +78,15 @@ export default {
       "notifyCustomer": "به مشتری اطلاع دهید",
       "insertCannedResponse": "درج پاسخ آماده",
       "adjustLabels": "برچسب ها را تنظیم کنید",
-      "createItem": "ایجاد مورد کاری"
+      "createItem": "ایجاد مورد کاری",
+      "runCodingAgent": "اجرای عامل کدنویسی"
     },
     "preview": {
       "notSelected": "انتخاب نشده", "notConfigured": "پیکربندی نشده",
       "none": "هیچ‌کدام", "clearValue": "پاک کردن مقدار",
       "loadingName": "در حال بارگذاری نام", "unavailableName": "نام در دسترس نیست",
       "status": "وضعیت", "customField": "فیلد سفارشی", "user": "کاربر", "team": "تیم",
-      "capability": "قابلیت", "response": "پاسخ", "label": "برچسب", "linkType": "نوع پیوند",
+      "capability": "قابلیت", "binding": "عامل کدنویسی", "reviewOnly": "بررسی فقط‌خواندنی؛ بدون push، PR یا ادغام", "response": "پاسخ", "label": "برچسب", "linkType": "نوع پیوند",
       "trigger": "محرک", "from": "از", "to": "به", "field": "فیلد", "value": "مقدار",
       "target": "هدف", "content": "محتوا", "recipients": "گیرندگان", "message": "پیام",
       "operator": "عملگر", "relation": "رابطه", "direction": "جهت", "scope": "محدوده",
@@ -198,6 +201,10 @@ export default {
       "selectLabels": "انتخاب برچسب ها...",
       "noLabels": "هنوز برچسب فضای کاری وجود ندارد.",
       "adjustLabelsHint": "برچسب‌های گمشده به‌جای شکست در عملکرد، در گزارش اجرا گزارش می‌شوند.",
+      "codingAgent": "عامل کدنویسی",
+      "selectCodingAgent": "یک عامل کدنویسی آماده انتخاب کنید...",
+      "noCodingAgents": "هیچ عامل کدنویسی آماده‌ای در این فضای کاری موجود نیست.",
+      "runCodingAgentHint": "بررسی فقط‌خواندنی درخواست کششی را که این اقدام را فعال کرده اجرا می‌کند. عامل نمی‌تواند push کند، درخواست کشش دیگری باز کند یا ادغام کند.",
       "includeLink": "شامل پیوند به مورد",
       "sourceAssetField": "فیلد دارایی در مورد",
       "selectAssetField": "انتخاب فیلد دارایی...",

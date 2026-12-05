@@ -8,6 +8,8 @@ export default {
       loadingName: 'Name wird geladen', unavailableName: 'Name nicht verfügbar',
       status: 'Status', customField: 'Benutzerdefiniertes Feld', user: 'Benutzer', team: 'Team',
       capability: 'Fähigkeit', response: 'Antwort', label: 'Label', linkType: 'Verknüpfungstyp',
+      binding: 'Coding-Agent',
+      reviewOnly: 'Nur-Lese-Prüfung; kein Push, PR oder Merge',
       trigger: 'Auslöser', from: 'Von', to: 'Nach', field: 'Feld', value: 'Wert', target: 'Ziel',
       content: 'Inhalt', recipients: 'Empfänger', message: 'Nachricht', operator: 'Operator',
       relation: 'Beziehung', direction: 'Richtung', scope: 'Geltungsbereich', mappings: 'Zuordnungen',
@@ -75,6 +77,8 @@ export default {
       fromTemplate: 'Aus Vorlage',
       empty: 'Keine Vorlagen verfügbar.',
       help: 'Wenden Sie eine mitgelieferte Automatisierungsvorlage auf diesen Arbeitsbereich an. Jede Anwendung erstellt eine neue Aktion, die Sie anschließend bearbeiten können.',
+      bindingHint: 'Wählen Sie den bereiten Coding-Agenten, der verknüpfte Pull Requests prüft.',
+      bindingRequired: 'Wählen Sie einen bereiten Coding-Agenten, um diese Vorlage anzuwenden.',
       apply: 'Anwenden',
     },
 
@@ -117,6 +121,7 @@ export default {
       roundRobinAssign: 'Round-Robin zuweisen',
       createMilestone: 'Meilenstein erstellen',
       executeScript: 'Skript ausführen',
+      runCodingAgent: 'Coding-Agent ausführen',
     },
 
     aiUpdated: 'Aktion durch KI aktualisiert',
@@ -154,6 +159,10 @@ export default {
       recipientType: 'Empfänger',
       notifyMessage: 'Nachricht',
       notifyPlaceholder: 'Nachricht eingeben. Verwenden Sie {{item.title}} für Variablen.',
+      codingAgent: 'Coding-Agent',
+      selectCodingAgent: 'Bereiten Coding-Agenten auswählen...',
+      noCodingAgents: 'In diesem Workspace ist kein bereiter Coding-Agent verfügbar.',
+      runCodingAgentHint: 'Führt eine reine Lese-Prüfung des Pull Requests aus, der die Aktion ausgelöst hat. Der Agent kann nicht pushen, einen weiteren Pull Request öffnen oder mergen.',
       includeLink: 'Link zum Vorgang einfügen',
       // Asset aktualisieren Konfiguration
       sourceAssetField: 'Asset-Feld am Vorgang',

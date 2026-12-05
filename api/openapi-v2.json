@@ -1515,6 +1515,10 @@
                   "description": "The node count value.",
                   "type": "integer"
                 },
+                "requires_coding_agent_binding": {
+                  "description": "The requires coding agent binding value.",
+                  "type": "boolean"
+                },
                 "trigger_type": {
                   "description": "The trigger type value.",
                   "type": "string"
@@ -2638,6 +2642,71 @@
                   "kind": {
                     "description": "The kind value.",
                     "type": "string"
+                  },
+                  "review": {
+                    "additionalProperties": false,
+                    "description": "The review value.",
+                    "nullable": true,
+                    "properties": {
+                      "action_id": {
+                        "description": "The action id value.",
+                        "type": "integer"
+                      },
+                      "base_branch": {
+                        "description": "The base branch value.",
+                        "type": "string"
+                      },
+                      "base_sha": {
+                        "description": "The base sha value.",
+                        "type": "string"
+                      },
+                      "execution_log_id": {
+                        "description": "The execution log id value.",
+                        "type": "integer"
+                      },
+                      "head_branch": {
+                        "description": "The head branch value.",
+                        "type": "string"
+                      },
+                      "head_sha": {
+                        "description": "The head sha value.",
+                        "type": "string"
+                      },
+                      "item_id": {
+                        "description": "The item id value.",
+                        "type": "integer"
+                      },
+                      "pr_number": {
+                        "description": "The pr number value.",
+                        "type": "integer"
+                      },
+                      "pr_title": {
+                        "description": "The pr title value.",
+                        "type": "string"
+                      },
+                      "pr_url": {
+                        "description": "The pr url value.",
+                        "type": "string"
+                      },
+                      "repo_slug": {
+                        "description": "The repo slug value.",
+                        "type": "string"
+                      },
+                      "workspace_repository_id": {
+                        "description": "The workspace repository id value.",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action_id",
+                      "base_sha",
+                      "head_sha",
+                      "item_id",
+                      "pr_number",
+                      "repo_slug",
+                      "workspace_repository_id"
+                    ],
+                    "type": "object"
                   }
                 },
                 "type": "object"
@@ -12757,6 +12826,71 @@
                         "kind": {
                           "description": "The kind value.",
                           "type": "string"
+                        },
+                        "review": {
+                          "additionalProperties": false,
+                          "description": "The review value.",
+                          "nullable": true,
+                          "properties": {
+                            "action_id": {
+                              "description": "The action id value.",
+                              "type": "integer"
+                            },
+                            "base_branch": {
+                              "description": "The base branch value.",
+                              "type": "string"
+                            },
+                            "base_sha": {
+                              "description": "The base sha value.",
+                              "type": "string"
+                            },
+                            "execution_log_id": {
+                              "description": "The execution log id value.",
+                              "type": "integer"
+                            },
+                            "head_branch": {
+                              "description": "The head branch value.",
+                              "type": "string"
+                            },
+                            "head_sha": {
+                              "description": "The head sha value.",
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "description": "The item id value.",
+                              "type": "integer"
+                            },
+                            "pr_number": {
+                              "description": "The pr number value.",
+                              "type": "integer"
+                            },
+                            "pr_title": {
+                              "description": "The pr title value.",
+                              "type": "string"
+                            },
+                            "pr_url": {
+                              "description": "The pr url value.",
+                              "type": "string"
+                            },
+                            "repo_slug": {
+                              "description": "The repo slug value.",
+                              "type": "string"
+                            },
+                            "workspace_repository_id": {
+                              "description": "The workspace repository id value.",
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "action_id",
+                            "base_sha",
+                            "head_sha",
+                            "item_id",
+                            "pr_number",
+                            "repo_slug",
+                            "workspace_repository_id"
+                          ],
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -36096,6 +36230,71 @@
                         "kind": {
                           "description": "The kind value.",
                           "type": "string"
+                        },
+                        "review": {
+                          "additionalProperties": false,
+                          "description": "The review value.",
+                          "nullable": true,
+                          "properties": {
+                            "action_id": {
+                              "description": "The action id value.",
+                              "type": "integer"
+                            },
+                            "base_branch": {
+                              "description": "The base branch value.",
+                              "type": "string"
+                            },
+                            "base_sha": {
+                              "description": "The base sha value.",
+                              "type": "string"
+                            },
+                            "execution_log_id": {
+                              "description": "The execution log id value.",
+                              "type": "integer"
+                            },
+                            "head_branch": {
+                              "description": "The head branch value.",
+                              "type": "string"
+                            },
+                            "head_sha": {
+                              "description": "The head sha value.",
+                              "type": "string"
+                            },
+                            "item_id": {
+                              "description": "The item id value.",
+                              "type": "integer"
+                            },
+                            "pr_number": {
+                              "description": "The pr number value.",
+                              "type": "integer"
+                            },
+                            "pr_title": {
+                              "description": "The pr title value.",
+                              "type": "string"
+                            },
+                            "pr_url": {
+                              "description": "The pr url value.",
+                              "type": "string"
+                            },
+                            "repo_slug": {
+                              "description": "The repo slug value.",
+                              "type": "string"
+                            },
+                            "workspace_repository_id": {
+                              "description": "The workspace repository id value.",
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "action_id",
+                            "base_sha",
+                            "head_sha",
+                            "item_id",
+                            "pr_number",
+                            "repo_slug",
+                            "workspace_repository_id"
+                          ],
+                          "type": "object"
                         }
                       },
                       "type": "object"
@@ -95175,6 +95374,16 @@
         ],
         "type": "object"
       },
+      "PostWorkspacesWorkspaceIdActionTemplatesTemplateKeyApplyPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "binding_id": {
+            "description": "The binding id value.",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "PostWorkspacesWorkspaceIdActionTemplatesTemplateKeyApplyResult": {
         "additionalProperties": false,
         "properties": {
@@ -130591,6 +130800,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWorkspacesWorkspaceIdActionTemplatesTemplateKeyApplyPayload"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "201": {
             "content": {
@@ -130602,6 +130821,9 @@
             },
             "description": "Apply action template response."
           },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequestError"
+          },
           "401": {
             "$ref": "#/components/responses/AuthenticationError"
           },
@@ -130610,6 +130832,12 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLargeError"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaTypeError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
