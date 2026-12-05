@@ -65,6 +65,7 @@ export default {
         'Non è configurato alcuno spazio di archiviazione per gli allegati. Imposta il parametro --attachment-path all’avvio del server per abilitare l’importazione degli allegati.',
     },
     projects: {
+      repeatMissing: 'Alcuni progetti dell’importazione precedente non sono disponibili: {projects}. Controlla la selezione per proseguire.',
       selected: 'Seleziona i progetti da importare ({selected} di {total} selezionati)',
       openIssuesOnly: 'Importa solo le issue aperte',
       openIssuesOnlyDesc: 'Esclude le issue con categoria di stato "Done"',
@@ -72,6 +73,10 @@ export default {
       issues: '{count} issue',
     },
     mapping: {
+      autoMap: 'Mappa automaticamente',
+      autoMapResult: 'Mappature compilate: {count}',
+      repeatReview: 'Prima di proseguire, controlla le scelte precedenti, le mappature segnalate e le integrazioni Jira facoltative.',
+      reviewChoice: 'Verifica mappatura',
       workspaces: 'Workspace',
       workspacesDesc: 'Ogni progetto Jira viene importato in un workspace Windshift nuovo o esistente',
       createNewWorkspace: 'Crea un nuovo workspace',

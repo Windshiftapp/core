@@ -194,6 +194,7 @@ export default withEnglishAdminOperations({
     deleteData: '删除数据',
     unavailable: '不可用',
     removeFromList: '从列表中移除',
+    repeatImport: '重复导入',
     importRemovedFromHistory: '已从历史中移除导入记录',
     dataDeleted: '已删除导入的 Jira 数据。您可以重新运行导入。',
     deleteImportedTitle: '删除导入的 Jira 数据',

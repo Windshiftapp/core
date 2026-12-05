@@ -3073,6 +3073,11 @@ func (h *JiraImportHandler) ensureStatuses(_ context.Context, jobID string, mapp
 
 	for _, m := range mappings {
 		if !m.CreateNew && m.WindshiftID != nil {
+			if err := h.recordEntityMappings(jobID, "status", m.JiraIDs, m.JiraName, *m.WindshiftID, map[string]any{
+				"action": "reuse_existing",
+			}); err != nil {
+				return nil, fmt.Errorf("record Jira mapped status: %w", err)
+			}
 			for _, jiraID := range m.JiraIDs {
 				result[jiraID] = *m.WindshiftID
 			}
@@ -3153,6 +3158,11 @@ func (h *JiraImportHandler) ensureItemTypes(_ context.Context, jobID string, map
 
 	for _, m := range mappings {
 		if !m.CreateNew && m.WindshiftID != nil {
+			if err := h.recordEntityMappings(jobID, "item_type", m.JiraIDs, m.JiraName, *m.WindshiftID, map[string]any{
+				"action": "reuse_existing",
+			}); err != nil {
+				return nil, fmt.Errorf("record Jira mapped item type: %w", err)
+			}
 			for _, jiraID := range m.JiraIDs {
 				result[jiraID] = *m.WindshiftID
 			}

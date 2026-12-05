@@ -6,6 +6,7 @@
   import JiraImportWizard from './JiraImportWizard.svelte';
   import JiraCsvWizard from './JiraCsvWizard.svelte';
   import { jiraCsv } from '../api/jiraCsv.js';
+  import { jiraImport as jiraImportApi } from '../api/misc.js';
   import Button from '../components/Button.svelte';
   import AlertBox from '../components/AlertBox.svelte';
   import Input from '../components/Input.svelte';
@@ -29,6 +30,7 @@
   import XCircle from '@lucide/svelte/icons/x-circle';
   import Loader from '@lucide/svelte/icons/loader';
   import PlayCircle from '@lucide/svelte/icons/play-circle';
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import PageHeader from '../layout/PageHeader.svelte';
   import { addToast } from '../stores/toasts.svelte.js';
@@ -39,6 +41,7 @@
 
   // State
   let showWizard = $state(false);
+  let loadingRepeat = $state(false);
   let sourcePicker = $state(false);
   let csvOpen = $state(false);
   let csvJob = $state('');
@@ -55,7 +58,6 @@
     csvJob = id;
     csvOpen = true;
   }
-  let selectedConnectionId = $state(null);
   let deleteJob = $state(null);
   let deleteConfirmation = $state('');
   let isDeletingImportedData = $state(false);
@@ -83,7 +85,6 @@
   });
 
   function openWizard(connectionId = null) {
-    selectedConnectionId = connectionId;
     jiraImport.reset();
     if (connectionId) {
       const conn = savedConnections.items.find(c => c.id === connectionId);
@@ -96,7 +97,6 @@
 
   function closeWizard() {
     showWizard = false;
-    selectedConnectionId = null;
     // Refresh the lists after wizard closes
     jiraImport.loadSavedConnections();
     jiraImport.loadImportJobs();
@@ -251,6 +251,21 @@
     return job && !['queued', 'running'].includes(job.status);
   }
 
+  async function repeatImport(job) {
+    if (loadingRepeat || showWizard) return;
+    loadingRepeat = true;
+    try {
+      const plan = await jiraImportApi.getRepeatPlan(job.connection_id, job.id);
+      if (showWizard) return;
+      openWizard(job.connection_id);
+      await jiraImport.prepareRepeat(plan);
+    } catch (error) {
+      addToast({ message: error.message, variant: 'error' });
+    } finally {
+      loadingRepeat = false;
+    }
+  }
+
   function importJobActions(job) {
     /** @type {any[]} */
     const items = [
@@ -262,6 +277,21 @@
         onClick: () => hideImportJob(job)
       }
     ];
+    if (
+      job.scope === 'work_items' &&
+      job.project_keys?.length &&
+      ['completed', 'completed_with_errors', 'failed', 'timed_out'].includes(job.status) &&
+      savedConnections.items.some((connection) => connection.id === job.connection_id)
+    ) {
+      items.unshift({
+        id: 'repeat',
+        icon: RotateCcw,
+        title: t('systemImport.repeatImport'),
+        testid: `jira-import-history-repeat-${job.id}`,
+        disabled: loadingRepeat,
+        onClick: () => repeatImport(job)
+      });
+    }
     if (canDeleteImportedData(job)) {
       items.push(
         { type: 'divider' },

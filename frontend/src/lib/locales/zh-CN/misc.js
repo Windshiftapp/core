@@ -57,6 +57,7 @@ export default {
       noAttachmentsDesc: '未配置附件存储。启动服务器时设置 --attachment-path 参数以启用附件导入。',
     },
     projects: {
+      repeatMissing: '此次导入的部分项目不可用：{projects}。请检查所选项目后继续。',
       selected: '选择要导入的项目（已选 {selected} / {total}）',
       openIssuesOnly: '仅导入开放的问题',
       openIssuesOnlyDesc: '排除状态分类为"已完成"的问题',
@@ -64,6 +65,10 @@ export default {
       issues: '{count} 个问题',
     },
     mapping: {
+      autoMap: '自动映射',
+      autoMapResult: '已填充的映射：{count}',
+      repeatReview: '继续前请检查上次的选择、标记的映射和可选的 Jira 集成。',
+      reviewChoice: '检查映射',
       workspaces: '工作区',
       workspacesDesc: '每个 Jira 项目将变成一个 Windshift 工作区',
       issueTypes: '问题类型',

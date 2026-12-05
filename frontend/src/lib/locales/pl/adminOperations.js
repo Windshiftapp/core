@@ -439,6 +439,7 @@ export default withEnglishAdminOperations({
     deleteData: 'Usuń dane',
     unavailable: 'Niedostępne',
     removeFromList: 'Usuń z listy',
+    repeatImport: 'Powtórz import',
     importRemovedFromHistory: 'Import usunięty z historii',
     dataDeleted: 'Zaimportowane dane Jira usunięte. Możesz ponownie uruchomić import.',
     deleteImportedTitle: 'Usuń zaimportowane dane Jira',

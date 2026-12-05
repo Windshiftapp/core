@@ -68,6 +68,7 @@ export default {
         'Er is geen opslag voor bijlagen geconfigureerd. Stel de parameter --attachment-path in bij het starten van de server om bijlagen te importeren.',
     },
     projects: {
+      repeatMissing: 'Sommige projecten uit deze import zijn niet beschikbaar: {projects}. Controleer de selectie om verder te gaan.',
       selected: 'Selecteer projecten om te importeren ({selected} van {total} geselecteerd)',
       openIssuesOnly: 'Alleen openstaande items importeren',
       openIssuesOnlyDesc: 'Sluit items met statuscategorie “Gereed” uit',
@@ -75,6 +76,10 @@ export default {
       issues: '{count} items',
     },
     mapping: {
+      autoMap: 'Automatisch toewijzen',
+      autoMapResult: 'Ingevulde toewijzingen: {count}',
+      repeatReview: 'Controleer de eerdere keuzes, gemarkeerde toewijzingen en optionele Jira-integraties voordat je verdergaat.',
+      reviewChoice: 'Toewijzing controleren',
       workspaces: 'Werkruimten',
       workspacesDesc: 'Elk Jira-project wordt geïmporteerd in een nieuwe of bestaande Windshift-werkruimte',
       createNewWorkspace: 'Een nieuwe werkruimte aanmaken',
