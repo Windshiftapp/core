@@ -1,4 +1,5 @@
 <script>
+  import { t } from '../stores/i18n.svelte.js';
   const instanceId = $props.id();
   import X from '@lucide/svelte/icons/x';
   import Spinner from './Spinner.svelte';
@@ -56,7 +57,7 @@
           onclick={close}
           class="modal-close p-1.5 rounded transition-colors"
           data-testid="ai-modal-close"
-          aria-label="Close"
+          aria-label={t('aria.close')}
         >
           <X class="w-5 h-5" />
         </button>

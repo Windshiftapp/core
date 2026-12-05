@@ -112,7 +112,7 @@ export default {
       missingHistory:
         '{count} elementi attualmente completati sono stati esclusi perché manca la cronologia del completamento.',
       missingHistory_one:
-        '1 elemento attualmente completato è stato escluso perché manca la cronologia del completamento.',
+        '{count} elemento attualmente completato è stato escluso perché manca la cronologia del completamento.',
       missingHistory_other:
         '{count} elementi attualmente completati sono stati esclusi perché manca la cronologia del completamento.',
       definition:

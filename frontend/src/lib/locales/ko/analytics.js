@@ -103,7 +103,7 @@ export default {
       "completedDate": "최초 완료",
       "duration": "완료 소요 시간",
       "missingHistory": "완료 이력이 없어 현재 완료된 작업 {count}개를 제외했습니다.",
-      "missingHistory_one": "완료 이력이 없어 현재 완료된 작업 1개를 제외했습니다.",
+      "missingHistory_one": "완료 이력이 없어 현재 완료된 작업 {count}개를 제외했습니다.",
       "missingHistory_other": "완료 이력이 없어 현재 완료된 작업 {count}개를 제외했습니다.",
       "definition": "작업 생성부터 완료 상태로 처음 전환될 때까지 측정합니다. 이후 다시 열어도 값은 바뀌지 않습니다."
     },

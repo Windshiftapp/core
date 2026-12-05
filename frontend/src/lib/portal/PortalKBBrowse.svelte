@@ -1,4 +1,5 @@
 <script>
+  import { t } from '../stores/i18n.svelte.js';
   import { onMount } from 'svelte';
   import BookOpen from '@lucide/svelte/icons/book-open';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -79,7 +80,7 @@
       message="No articles are available in this knowledge base right now."
     />
   {:else}
-    <nav class="kb-tree" aria-label="Knowledge base articles">
+    <nav class="kb-tree" aria-label={t('aria.knowledgeBaseArticles')}>
       {@render rows(roots, 0)}
     </nav>
   {/if}

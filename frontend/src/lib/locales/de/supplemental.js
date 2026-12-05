@@ -660,8 +660,6 @@ export default {
     "agentLogEmpty": "Für diesen Vorgang wird noch kein Agent ausgeführt",
     "agentLogTriggeredBy": "ausgelöst durch",
     "agentLogWaiting": "Warten auf Ausgabe…",
-    "agentRunSingular": "Ausführen",
-    "agentRunPlural": "wird ausgeführt",
     "agentRerunLabel": "Agent erneut ausführen",
     "agentRerunStarting": "Startet…",
     "agentRerunBusy": "Ausführung läuft",

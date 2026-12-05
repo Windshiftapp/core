@@ -943,7 +943,7 @@
                     type="button"
                     class="chip-remove"
                     onclick={() => removeRecipient(selectedNode.id, selectedNode.data?.config, idStr)}
-                    aria-label="Remove recipient"
+                    aria-label={t('aria.removeRecipient')}
                   >
                     <X class="w-3 h-3" />
                   </button>
@@ -1409,7 +1409,7 @@
                   type="button"
                   class="chip-remove"
                   onclick={() => removeInputField(selectedNode.id, selectedNode.data?.config, fieldName)}
-                  aria-label="Remove input field"
+                  aria-label={t('aria.removeInputField')}
                 >
                   <X class="w-3 h-3" />
                 </button>

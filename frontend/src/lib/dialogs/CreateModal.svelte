@@ -814,7 +814,7 @@
           onmouseout={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
           onfocus={(e) => e.currentTarget.style.backgroundColor = 'var(--ds-background-neutral-hovered)'}
           onblur={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
-          aria-label="Close"
+          aria-label={t('aria.close')}
         >
           <X size={16} />
         </button>

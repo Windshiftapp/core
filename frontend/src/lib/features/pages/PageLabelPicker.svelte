@@ -210,7 +210,7 @@
 
     {#if canCreate}
       <div class="create-row">
-        <div class="palette" role="group" aria-label="Color">
+        <div class="palette" role="group" aria-label={t('common.color')}>
           {#each palette as hex}
             <button
               type="button"
@@ -229,14 +229,14 @@
             class="swatch-btn swatch-btn--custom"
             class:swatch-btn--active={customColorActive}
             style={customColorActive ? `background: ${createColor};` : ''}
-            aria-label="Custom color"
+            aria-label={t('aria.customColor')}
             data-testid="page-label-picker-custom-swatch"
           >
             <input
               type="color"
               class="color-input"
               bind:value={createColor}
-              aria-label="Pick a custom color"
+              aria-label={t('aria.pickCustomColor')}
             />
           </label>
         </div>

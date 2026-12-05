@@ -214,11 +214,11 @@
     </div>
     <main class="main" data-testid="api-docs-main" bind:this={mainPanel}>
       {#if selectedEntry}
-        <nav class="operation-nav" aria-label="Operation navigation">
+        <nav class="operation-nav" aria-label={t('aria.operationNavigation')}>
           <button
             type="button"
             disabled={!previousEntry}
-            aria-label="Previous operation"
+            aria-label={t('aria.previousOperation')}
             data-testid="api-docs-previous-operation"
             onclick={() => previousEntry && handleSelect(previousEntry)}
           >
@@ -232,7 +232,7 @@
           <button
             type="button"
             disabled={!nextEntry}
-            aria-label="Next operation"
+            aria-label={t('aria.nextOperation')}
             data-testid="api-docs-next-operation"
             onclick={() => nextEntry && handleSelect(nextEntry)}
           >

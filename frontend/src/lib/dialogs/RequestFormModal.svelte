@@ -449,7 +449,7 @@
         onclick={handleClose}
         class="absolute top-4 right-4 p-1.5 rounded-md transition-colors"
         style="color: {hasPortalVisual ? 'rgba(255,255,255,0.88)' : 'var(--ds-text-subtle)'};"
-        aria-label="Close"
+        aria-label={t('aria.close')}
       >
         <X class="w-5 h-5" />
       </button>

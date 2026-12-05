@@ -535,7 +535,7 @@
           <button
             class="terminal-tab-close ml-1 rounded hover:bg-white/10 p-0.5 cursor-pointer"
             onclick={(e) => { e.stopPropagation(); closeTab(tab.id); }}
-            aria-label="Close tab"
+            aria-label={t('aria.closeTab')}
           >
             <IconX class="w-3 h-3" />
           </button>
@@ -545,7 +545,7 @@
     <button
       class="terminal-tab-add p-1 rounded hover:bg-white/10 ml-1 cursor-pointer"
       onclick={addTab}
-      aria-label="New terminal"
+      aria-label={t('aria.newTerminal')}
     >
       <IconPlus class="w-3.5 h-3.5" style="color: #565f89;" />
     </button>
@@ -583,7 +583,7 @@
     <button
       class="p-1 rounded hover:bg-white/10 cursor-pointer {workspace && route.params?.id ? '' : 'ml-auto'}"
       onclick={() => terminalStore.hide()}
-      aria-label="Close terminal"
+      aria-label={t('aria.closeTerminal')}
     >
       <IconX class="w-3.5 h-3.5" style="color: #565f89;" />
     </button>

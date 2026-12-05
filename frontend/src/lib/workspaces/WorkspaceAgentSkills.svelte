@@ -7,6 +7,7 @@
   // the content.
 
   import { onMount } from 'svelte';
+  import { t } from '../stores/i18n.svelte.js';
   import StateDisplay from '../components/StateDisplay.svelte';
 import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 import BookOpen from '@lucide/svelte/icons/book-open';
@@ -324,7 +325,7 @@ import X from '@lucide/svelte/icons/x';
                   type="button"
                   onclick={() => removePage(page.id)}
                   class="p-0.5 rounded-full hover:bg-[var(--ds-background-neutral-hovered)] text-[var(--ds-text-subtle)]"
-                  aria-label={`Remove ${page.title || 'page'}`}
+                  aria-label={page.title ? t('aria.removeNamed', { name: page.title }) : t('aria.removePage')}
                   data-testid="agent-skill-page-remove"
                 >
                   <X class="w-3 h-3" />

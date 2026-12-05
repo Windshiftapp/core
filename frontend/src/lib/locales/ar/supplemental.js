@@ -692,8 +692,6 @@ export default {
     "agentLogEmpty": "لم يتم تشغيل أي وكيل لهذا العنصر بعد",
     "agentLogTriggeredBy": "تم تشغيله بواسطة",
     "agentLogWaiting": "في انتظار الإخراج...",
-    "agentRunSingular": "تشغيل",
-    "agentRunPlural": "عمليات التشغيل",
     "agentRerunLabel": "إعادة تشغيل الوكيل",
     "agentRerunStarting": "جارٍ البدء...",
     "agentRerunBusy": "التشغيل قيد التقدم",

@@ -341,7 +341,7 @@
         <!-- Pie chart -->
         <Card variant="outlined" padding="default" class="flex items-center justify-center">
           <div class="pie-section">
-            <svg viewBox="0 0 140 140" role="img" aria-label="Coverage breakdown">
+            <svg viewBox="0 0 140 140" role="img" aria-label={t('aria.coverageBreakdown')}>
               <PieChartSegments segments={pieSegments} {radius} />
               <text class="pie-percent" x="70" y="68">{Math.round(coverageRate)}%</text>
               <text class="pie-label" x="70" y="84">{t('testing.covered').toLowerCase()}</text>

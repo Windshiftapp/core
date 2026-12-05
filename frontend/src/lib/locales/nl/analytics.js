@@ -111,7 +111,7 @@ export default {
       duration: 'Levertijd',
       missingHistory: '{count} momenteel voltooide items zijn uitgesloten omdat hun voltooiingsgeschiedenis ontbreekt.',
       missingHistory_one:
-        '1 momenteel voltooid item is uitgesloten omdat de voltooiingsgeschiedenis ontbreekt.',
+        '{count} momenteel voltooid item is uitgesloten omdat de voltooiingsgeschiedenis ontbreekt.',
       missingHistory_other:
         '{count} momenteel voltooide items zijn uitgesloten omdat hun voltooiingsgeschiedenis ontbreekt.',
       definition:

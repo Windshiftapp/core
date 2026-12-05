@@ -1082,7 +1082,7 @@
             {#each multiUserObjects() as selectedUser (selectedUser.id)}
               <span class="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs" style="background: var(--ds-background-neutral); color: var(--ds-text);">
                 {selectedUser.name}
-                <button type="button" class="hover:opacity-70" onclick={() => removeMultiUser(selectedUser.id)} aria-label={`Remove ${selectedUser.name}`}>×</button>
+                <button type="button" class="hover:opacity-70" onclick={() => removeMultiUser(selectedUser.id)} aria-label={t('aria.removeNamed', { name: selectedUser.name })}>×</button>
               </span>
             {/each}
           </div>

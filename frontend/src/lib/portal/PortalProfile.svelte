@@ -373,7 +373,7 @@
       type="button"
       onclick={closeAddModal}
       class="absolute top-3 right-3 p-2 rounded hover:bg-black/5 transition-colors"
-      aria-label="Close"
+      aria-label={t('aria.close')}
       disabled={registering}
     >
       <X class="w-4 h-4" style="color: var(--ds-text);" />

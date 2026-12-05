@@ -24,7 +24,7 @@
   data-testid="page-label-row"
 >
   {#if editable}
-    <div class="appearance-actions group inline-flex items-center gap-0" aria-label="Page icon">
+    <div class="appearance-actions group inline-flex items-center gap-0" aria-label={t('aria.pageIcon')}>
       <IconSelector
         dataTestid="page-icon-picker"
         bind:selectedIcon={pickerIcon}
@@ -42,8 +42,8 @@
           class="pointer-events-none ml-0.5 inline-flex h-6 w-4 items-center justify-center rounded-sm border-0 bg-transparent p-0 text-ds-text-subtle opacity-0 transition-[opacity,background-color,color] duration-120 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-ds-background-neutral-hovered hover:text-ds-text disabled:cursor-not-allowed disabled:opacity-50"
           onclick={() => onClearAppearance()}
           disabled={appearanceSaving}
-          aria-label="Remove page icon"
-          title="Remove page icon"
+          aria-label={t('aria.removePageIcon')}
+          title={t('aria.removePageIcon')}
         >
           <IconX size={12} />
         </button>

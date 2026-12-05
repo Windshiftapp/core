@@ -331,7 +331,7 @@
         type="button"
         class="admin-navigation-close"
         data-testid="admin-navigation-close"
-        aria-label="Close admin navigation"
+        aria-label={t('aria.closeAdminNavigation')}
         onclick={() => closeAdminNavigation(true)}
       >
         <IconX size={20} stroke={1.5} aria-hidden="true" />
@@ -379,7 +379,7 @@
         type="button"
         class="admin-navigation-backdrop"
         data-testid="admin-navigation-backdrop"
-        aria-label="Close admin navigation"
+        aria-label={t('aria.closeAdminNavigation')}
         onclick={() => closeAdminNavigation(true)}
       ></button>
     {/if}
@@ -388,13 +388,13 @@
       id="admin-navigation"
       class="admin-sidebar w-64 border-r flex-shrink-0 {adminNavigationOpen ? 'admin-navigation-open' : ''}"
       style="border-color: var(--ds-border); background-color: var(--ds-surface-raised);"
-      aria-label="Admin settings"
+      aria-label={t('aria.adminSettings')}
       header={adminSidebarHeader}
       scrollClass="px-6"
       scrollTestid="admin-navigation-scroll"
     >
       <!-- Navigation -->
-      <nav class="space-y-6 pb-6" aria-label="Admin settings">
+      <nav class="space-y-6 pb-6" aria-label={t('aria.adminSettings')}>
         {#each filteredGroups as group (group.id)}
           <div role="group" aria-labelledby="group-{group.id}">
             <!-- Group Header -->
@@ -461,7 +461,7 @@
           class="admin-navigation-toggle"
           data-testid="admin-navigation-toggle"
           bind:this={adminNavigationToggle}
-          aria-label="Open admin navigation"
+          aria-label={t('aria.openAdminNavigation')}
           aria-controls="admin-navigation"
           aria-expanded={adminNavigationOpen}
           onclick={openAdminNavigation}

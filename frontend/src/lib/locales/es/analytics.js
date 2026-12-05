@@ -110,7 +110,7 @@ export default {
       completedDate: 'Primera finalización',
       duration: 'Tiempo de entrega',
       missingHistory_one:
-        'Se excluyó 1 elemento actualmente completado porque falta su historial de finalización.',
+        'Se excluyó {count} elemento actualmente completado porque falta su historial de finalización.',
       missingHistory_other:
         'Se excluyeron {count} elementos actualmente completados porque falta su historial de finalización.',
       definition:

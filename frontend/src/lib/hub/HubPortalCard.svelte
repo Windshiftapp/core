@@ -106,7 +106,7 @@
     <div class="flex items-center justify-between">
       <span class="text-xs flex items-center gap-1" style="color: var(--ds-text-subtle);">
         <FileText class="w-3 h-3" />
-        {portal.request_type_count || 0} {t('hub.requestTypes', 'request types')}
+        {t('hub.requestTypeCount', { count: portal.request_type_count || 0 })}
       </span>
 
       {#if !hubStore.isEditing}
