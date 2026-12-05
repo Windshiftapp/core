@@ -137,6 +137,7 @@ func (s *BindingService) DispatchReview(ctx context.Context, req ReviewDispatchR
 		PRNumber:              req.PRNumber,
 		BaseSHA:               req.BaseSHA,
 		HeadSHA:               req.HeadSHA,
+		AuthorUserID:          binding.ActingUserID,
 	})
 	if err != nil {
 		return ReviewDispatchResult{}, err
@@ -171,6 +172,7 @@ func (s *BindingService) DispatchReview(ctx context.Context, req ReviewDispatchR
 			PRNumber:              req.PRNumber,
 			BaseSHA:               req.BaseSHA,
 			HeadSHA:               req.HeadSHA,
+			AuthorUserID:          binding.ActingUserID,
 		})
 		if err != nil {
 			return ReviewDispatchResult{}, err

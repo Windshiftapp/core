@@ -435,9 +435,12 @@ func (s *AgentPRService) completeReview(ctx context.Context, info PostRunInfo) {
 		s.logger.Printf("agent pr: review run=%d has no dispatch record", info.RunID)
 		return
 	}
-	authorID := info.TriggeredByUserID
-	if binding, berr := s.bindings.Get(ctx, info.BindingID); berr == nil && binding != nil && binding.ActingUserID > 0 {
-		authorID = binding.ActingUserID
+	authorID := review.AuthorUserID
+	if authorID <= 0 {
+		authorID = info.TriggeredByUserID
+		if binding, berr := s.bindings.Get(ctx, info.BindingID); berr == nil && binding != nil && binding.ActingUserID > 0 {
+			authorID = binding.ActingUserID
+		}
 	}
 	if commentID, cerr := s.reviews.CommentForReview(ctx, review.ItemID, review.ID, authorID); cerr == nil && commentID > 0 {
 		if err := s.reviews.Complete(ctx, review.ID, commentID); err != nil {

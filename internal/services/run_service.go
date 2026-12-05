@@ -324,6 +324,7 @@ func (s *RunService) CancelForBinding(ctx context.Context, bindingID int) error 
 			}
 			if canceled {
 				_ = s.repo.AppendEvent(ctx, runID, "lifecycle", `{"phase":"canceled","reason":"agent profile archived"}`)
+				s.CompleteReviewCancellation(ctx, runID, "canceled because the agent profile was archived")
 			}
 			continue
 		}
@@ -709,6 +710,36 @@ func applyLLMProxyEnv(env map[string]string, grants *models.RunGrants, runID int
 	}
 	env["LLM_BASE_URL"] = fmt.Sprintf("%s/llm-proxy/%d/complete", base, runID)
 	env["LLM_API_KEY"] = token
+}
+
+// CompleteReviewCancellation publishes the incomplete-coverage advisory for a
+// review run canceled before its worker could report. Report()/FinalizeRemote()
+// already invoke the hook for ordinary cancellations; this covers queued runs
+// that never had a worker and force-canceled remote runs whose late report is
+// ignored by the terminal CAS.
+func (s *RunService) CompleteReviewCancellation(ctx context.Context, runID int, reason string) {
+	run, err := s.repo.Get(ctx, runID)
+	if err != nil || run == nil || !run.Trigger.IsReview() {
+		return
+	}
+	bindingID := 0
+	if run.BindingID != nil {
+		bindingID = *run.BindingID
+	}
+	triggeredBy := 0
+	if run.TriggeredByUserID != nil {
+		triggeredBy = *run.TriggeredByUserID
+	}
+	s.invokePostRunHook(PostRunInfo{
+		RunID:             runID,
+		WorkspaceID:       run.WorkspaceID,
+		ItemID:            run.ItemID,
+		BindingID:         bindingID,
+		Status:            models.AgentRunStatusCanceled,
+		Error:             RedactString(reason),
+		TriggeredByUserID: triggeredBy,
+		Trigger:           run.Trigger,
+	})
 }
 
 // FailRemoteClaim marks a just-claimed remote run failed when claim enrichment

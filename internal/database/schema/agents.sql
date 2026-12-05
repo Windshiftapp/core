@@ -380,6 +380,8 @@ CREATE TABLE IF NOT EXISTS agent_pr_reviews (
     pr_number INTEGER NOT NULL,
     base_sha TEXT NOT NULL,
     head_sha TEXT NOT NULL,
+    -- migration: 20261220_agent_pr_reviews
+    author_user_id INTEGER, -- posting identity captured at dispatch
     marker TEXT NOT NULL UNIQUE, -- unguessable idempotency marker in the advisory comment
     agent_run_id INTEGER, -- soft ref to agent_runs
     status TEXT NOT NULL DEFAULT 'queued'

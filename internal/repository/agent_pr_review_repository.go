@@ -38,13 +38,14 @@ func (r *AgentPRReviewRepository) Reserve(ctx context.Context, review *models.Ag
 	err = r.db.QueryRowWriteContext(ctx, `
 		INSERT INTO agent_pr_reviews (
 			workspace_id, action_id, execution_log_id, item_id,
-			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha, marker, status
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')
+			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha,
+			author_user_id, marker, status
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')
 		ON CONFLICT(action_id, item_id, workspace_repository_id, pr_number, head_sha) DO NOTHING
 		RETURNING id
 	`, review.WorkspaceID, review.ActionID, review.ExecutionLogID, review.ItemID,
 		review.WorkspaceRepositoryID, review.RepoSlug, review.PRNumber, review.BaseSHA, review.HeadSHA,
-		review.Marker,
+		nullPositiveIntArgForReview(review.AuthorUserID), review.Marker,
 	).Scan(&id)
 	if err == nil {
 		return id, true, nil
@@ -53,14 +54,21 @@ func (r *AgentPRReviewRepository) Reserve(ctx context.Context, review *models.Ag
 		return 0, false, fmt.Errorf("reserve agent PR review: %w", err)
 	}
 	err = r.db.QueryRowReadContext(ctx, `
-		SELECT id, marker FROM agent_pr_reviews
+		SELECT id, marker, COALESCE(author_user_id, 0) FROM agent_pr_reviews
 		WHERE action_id = ? AND item_id = ? AND workspace_repository_id = ?
 		  AND pr_number = ? AND head_sha = ?
-	`, review.ActionID, review.ItemID, review.WorkspaceRepositoryID, review.PRNumber, review.HeadSHA).Scan(&id, &review.Marker)
+	`, review.ActionID, review.ItemID, review.WorkspaceRepositoryID, review.PRNumber, review.HeadSHA).Scan(&id, &review.Marker, &review.AuthorUserID)
 	if err != nil {
 		return 0, false, fmt.Errorf("load reserved agent PR review: %w", err)
 	}
 	return id, false, nil
+}
+
+func nullPositiveIntArgForReview(value int) any {
+	if value > 0 {
+		return value
+	}
+	return nil
 }
 
 func newReviewMarker() (string, error) {
@@ -138,7 +146,8 @@ func (r *AgentPRReviewRepository) ReleaseStale(ctx context.Context, reviewID int
 func (r *AgentPRReviewRepository) CommentForReview(ctx context.Context, itemID, reviewID, authorID int) (int, error) {
 	var marker string
 	var recorded sql.NullInt64
-	err := r.db.QueryRowReadContext(ctx, `SELECT marker, comment_id FROM agent_pr_reviews WHERE id = ?`, reviewID).Scan(&marker, &recorded)
+	var rowAuthor sql.NullInt64
+	err := r.db.QueryRowReadContext(ctx, `SELECT marker, comment_id, author_user_id FROM agent_pr_reviews WHERE id = ?`, reviewID).Scan(&marker, &recorded, &rowAuthor)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
@@ -150,6 +159,9 @@ func (r *AgentPRReviewRepository) CommentForReview(ctx context.Context, itemID, 
 	}
 	if marker == "" {
 		marker = fmt.Sprintf("%d", reviewID)
+	}
+	if rowAuthor.Valid && rowAuthor.Int64 > 0 {
+		authorID = int(rowAuthor.Int64)
 	}
 	query := `SELECT id FROM comments WHERE item_id = ? AND content LIKE ?`
 	args := []any{itemID, fmt.Sprintf("%%<!-- windshift-pr-review:%s -->%%", marker)}
@@ -221,7 +233,8 @@ func (r *AgentPRReviewRepository) Load(ctx context.Context, key *models.ReviewRu
 	var lastError sql.NullString
 	err := r.db.QueryRowReadContext(ctx, `
 		SELECT id, workspace_id, action_id, COALESCE(execution_log_id, 0), item_id,
-			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha, marker,
+			workspace_repository_id, repo_slug, pr_number, base_sha, head_sha,
+			COALESCE(author_user_id, 0), marker,
 			agent_run_id, status, comment_id, COALESCE(last_error, ''), attempts,
 			created_at, updated_at
 		FROM agent_pr_reviews
@@ -229,7 +242,8 @@ func (r *AgentPRReviewRepository) Load(ctx context.Context, key *models.ReviewRu
 		  AND pr_number = ? AND head_sha = ?
 	`, key.ActionID, key.ItemID, key.WorkspaceRepositoryID, key.PRNumber, key.HeadSHA).Scan(
 		&review.ID, &review.WorkspaceID, &review.ActionID, &executionLogID, &review.ItemID,
-		&review.WorkspaceRepositoryID, &review.RepoSlug, &review.PRNumber, &review.BaseSHA, &review.HeadSHA, &review.Marker,
+		&review.WorkspaceRepositoryID, &review.RepoSlug, &review.PRNumber, &review.BaseSHA, &review.HeadSHA,
+		&review.AuthorUserID, &review.Marker,
 		&runID, &review.Status, &commentID, &lastError, &review.Attempts,
 		&review.CreatedAt, &review.UpdatedAt,
 	)

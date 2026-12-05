@@ -335,6 +335,8 @@ CREATE TABLE IF NOT EXISTS agent_pr_reviews (
     pr_number INTEGER NOT NULL,
     base_sha TEXT NOT NULL,
     head_sha TEXT NOT NULL,
+    -- migration: 20261220_agent_pr_reviews
+    author_user_id INTEGER, -- posting identity captured at dispatch
     marker TEXT NOT NULL UNIQUE,
     agent_run_id INTEGER,
     status TEXT NOT NULL DEFAULT 'queued'

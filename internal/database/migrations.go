@@ -4312,6 +4312,7 @@ END $$;
 				pr_number INTEGER NOT NULL,
 				base_sha TEXT NOT NULL,
 				head_sha TEXT NOT NULL,
+				author_user_id INTEGER,
 				marker TEXT NOT NULL UNIQUE,
 				agent_run_id INTEGER,
 				status TEXT NOT NULL DEFAULT 'queued'
@@ -4341,6 +4342,7 @@ END $$;
 				pr_number INTEGER NOT NULL,
 				base_sha TEXT NOT NULL,
 				head_sha TEXT NOT NULL,
+				author_user_id INTEGER,
 				marker TEXT NOT NULL UNIQUE,
 				agent_run_id INTEGER,
 				status TEXT NOT NULL DEFAULT 'queued'
