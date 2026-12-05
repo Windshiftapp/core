@@ -1,0 +1,60 @@
+/** Workspace agents and Agent Studio. */
+
+export default {
+  workspaceAgents: {
+    availability: {
+      ready: 'Готовий',
+      offline: 'Офлайн · завдання стають у чергу',
+      needsSetup: 'Потребує налаштування',
+      draft: 'Чернетка',
+      paused: 'Призупинено',
+      invalid: 'Недійсний',
+      archived: 'Архівовано',
+      unavailable: 'Недоступний',
+    },
+    types: {
+      standard: 'Стандартний',
+      coding: 'Програміст',
+      legacy: 'Застарілий',
+    },
+    runtimes: {
+      windshift: 'Вбудоване середовище виконання Windshift',
+      authorizedRunner: 'Авторизований ранер для програмування',
+      legacyLocal: 'Застаріле локальне середовище виконання',
+    },
+    identities: {
+      workspaceManaged: 'Керується робочим простором',
+      centralizedService: 'Центральний сервісний обліковий запис',
+      userOwned: 'Обліковий запис користувача',
+    },
+    runStatuses: {
+      queued: 'у черзі',
+      running: 'виконується',
+      succeeded: 'завершено',
+      completed: 'завершено',
+      failed: 'помилка',
+      cancelled: 'скасовано',
+    },
+    catalog: {
+      title: 'Агенти',
+      subtitle: 'Фахівці, доступні в цьому робочому просторі',
+      createAgent: 'Створити агента',
+      searchPlaceholder: 'Шукати агентів',
+      loading: 'Завантаження агентів робочого простору…',
+      loadErrorTitle: 'Не вдалося завантажити агентів',
+      loadErrorMessage: 'Не вдалося завантажити агентів.',
+      emptyTitle: 'Агентів ще немає',
+      emptyAdminDescription: 'Створіть стандартного агента або агента-програміста для цього робочого простору.',
+      emptyMemberDescription: 'Адміністратор робочого простору може додати сюди фахівців.',
+      noMatchesTitle: 'Немає відповідних агентів',
+      noMatchesDescription: 'Спробуйте інше ім’я, псевдонім, призначення або тип профілю.',
+      defaultPurpose: 'Фахівець робочого простору, налаштований вашими адміністраторами.',
+      ownedBy: 'Власник: {name}',
+      modelUnavailable: 'Модель недоступна',
+      standardInteraction: 'Призначення, згадки та чат робочого простору',
+      codingInteraction: 'Пряме призначення та згадки',
+      lastRun: 'Останній запуск: {status}',
+      viewProfileVersion: 'Переглянути профіль · Версія {version}',
+    },
+  },
+};

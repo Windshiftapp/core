@@ -37,7 +37,7 @@
     name: '',
     description: '',
     hourly_rate: 0,
-    active: true
+    status: 'Active'
   });
 
   let createdCustomer = $state(null);
@@ -101,7 +101,7 @@
       return true;
     } catch (err) {
       console.error('Failed to create project:', err);
-      error = t('time.onboarding.failedToCreateProject');
+      error = err?.message || t('time.onboarding.failedToCreateProject');
       return false;
     } finally {
       loading = false;
